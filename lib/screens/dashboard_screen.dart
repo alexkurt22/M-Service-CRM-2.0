@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:flutter_ringtone_player/flutter_ringtone_player.dart';
 
 import 'users_screen.dart';
 import 'orders_screen.dart';
@@ -14,7 +15,7 @@ import 'statistics_screen.dart';
 import 'tasks_screen.dart'; 
 import 'bulk_push_screen.dart'; 
 import 'admin_notes_screen.dart';
-import 'content_manager_screen.dart'; // Подключен Контент-завод
+import 'content_manager_screen.dart'; 
 import 'store_management_screen.dart';
 import 'cash_register_screen.dart'; 
 import 'marketing_screen.dart'; 
@@ -88,6 +89,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     });
 
     FirebaseMessaging.onMessage.listen((RemoteMessage message) {
+      FlutterRingtonePlayer().playNotification(); // Оживили звук!
       HapticFeedback.heavyImpact();
     });
   }
@@ -177,7 +179,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   if (_hasPermission('manage_settings')) ...[
                     ListTile(leading: Icon(Icons.storefront, color: isDark ? Colors.green[300] : Colors.green[700]), title: Text('Магазин и Склад', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black87)), onTap: () { Navigator.pop(context); Navigator.push(context, MaterialPageRoute(builder: (_) => const StoreManagementScreen())); }),
                     
-                    // --- НОВАЯ КНОПКА: КОНТЕНТ-ЗАВОД ---
                     ListTile(
                       leading: Icon(Icons.dynamic_feed, color: isDark ? Colors.pink[300] : Colors.pink[600]), 
                       title: Text('Контент-завод', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black87)), 
@@ -242,14 +243,42 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
-  Widget _buildStreamStat({required Stream<QuerySnapshot> stream, required Color color, bool Function(DocumentSnapshot)? filter}) {
+  // --- ОБНОВЛЕННЫЙ ВЫВОД СТАТИСТИКИ СО ВСТРОЕННЫМ КРАСНЫМ БЕЙДЖИКОМ ---
+  Widget _buildStreamStat({
+    required Stream<QuerySnapshot> stream, 
+    required Color color, 
+    bool Function(DocumentSnapshot)? filter,
+    bool showUnreadBadge = false,
+  }) {
     return StreamBuilder<QuerySnapshot>(
       stream: stream,
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) return const SizedBox(height: 24, width: 24, child: CircularProgressIndicator(strokeWidth: 2));
+        
         int count = 0;
-        if (snapshot.hasData) count = filter != null ? snapshot.data!.docs.where(filter).length : snapshot.data!.docs.length;
-        return Text(count.toString(), style: TextStyle(fontSize: 26, color: color, fontWeight: FontWeight.w900));
+        int unreadCount = 0;
+        
+        if (snapshot.hasData) {
+          final docs = filter != null ? snapshot.data!.docs.where(filter).toList() : snapshot.data!.docs;
+          count = docs.length;
+          
+          if (showUnreadBadge) {
+            unreadCount = docs.where((d) => (d.data() as Map<String, dynamic>)['has_unread_update'] == true).length;
+          }
+        }
+
+        Widget numberWidget = Text(count.toString(), style: TextStyle(fontSize: 26, color: color, fontWeight: FontWeight.w900));
+
+        if (showUnreadBadge && unreadCount > 0) {
+          return Badge(
+            label: Text(unreadCount.toString(), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+            backgroundColor: Colors.red,
+            offset: const Offset(12, -8),
+            child: numberWidget,
+          );
+        }
+
+        return numberWidget;
       },
     );
   }
@@ -264,11 +293,28 @@ class _DashboardScreenState extends State<DashboardScreen> {
         backgroundColor: isDark ? Colors.grey[900] : Colors.blueGrey[900], foregroundColor: Colors.white,
         title: const Text('Сводка CRM', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)), elevation: 0,
         leading: StreamBuilder<QuerySnapshot>(
-          stream: FirebaseFirestore.instance.collection('orders').where('status', isEqualTo: 'incoming').snapshots(),
+          // ИСПРАВЛЕН ЗАПРОС: Ищет новые и ожидающие
+          stream: FirebaseFirestore.instance.collection('orders').where('status', whereIn: ['new', 'awaiting_approval']).snapshots(),
           builder: (context, snapshot) {
             int unreadCount = 0;
-            if (snapshot.hasData) unreadCount = snapshot.data!.docs.where((d) => (d.data() as Map<String, dynamic>)['has_unread_update'] == true && (_hasPermission('view_all_orders') || (d.data() as Map<String, dynamic>)['assigned_to'] == _myPhone)).length;
-            return Builder(builder: (ctx) => IconButton(icon: Badge(isLabelVisible: unreadCount > 0, label: Text('$unreadCount', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)), backgroundColor: Colors.red, child: const Icon(Icons.menu)), onPressed: () => Scaffold.of(ctx).openDrawer()));
+            if (snapshot.hasData) {
+              unreadCount = snapshot.data!.docs.where((d) {
+                final data = d.data() as Map<String, dynamic>;
+                return data['has_unread_update'] == true && 
+                      (_hasPermission('view_all_orders') || data['assigned_to'] == _myPhone);
+              }).length;
+            }
+            return Builder(
+              builder: (ctx) => IconButton(
+                icon: Badge(
+                  isLabelVisible: unreadCount > 0, 
+                  label: Text('$unreadCount', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)), 
+                  backgroundColor: Colors.red, 
+                  child: const Icon(Icons.menu)
+                ), 
+                onPressed: () => Scaffold.of(ctx).openDrawer()
+              )
+            );
           },
         ),
         actions: [
@@ -330,7 +376,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
               Row(children: [Icon(Icons.home_repair_service, color: isDark ? Colors.blueGrey[300] : Colors.blueGrey[800]), const SizedBox(width: 8), Text('Заказы (Новая структура)', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: isDark ? Colors.white : Colors.blueGrey[900], letterSpacing: 1.2))]),
               const SizedBox(height: 12),
               
-              // --- ОБНОВЛЕННАЯ СЕТКА ИЗ 3-Х КВАДРАТОВ ЗАКАЗОВ ---
               GridView.count(
                 crossAxisCount: 2, shrinkWrap: true, physics: const NeverScrollableScrollPhysics(), mainAxisSpacing: 12, crossAxisSpacing: 12, childAspectRatio: 1.1,
                 children: [
@@ -339,7 +384,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     child: _buildStreamStat(
                       stream: FirebaseFirestore.instance.collection('orders').where('status', whereIn: ['new', 'awaiting_approval']).snapshots(), 
                       color: isDark ? Colors.blue[300]! : Colors.blue[800]!, 
-                      filter: (doc) => _hasPermission('view_all_orders') || (doc.data() as Map<String, dynamic>)['assigned_to'] == _myPhone
+                      filter: (doc) => _hasPermission('view_all_orders') || (doc.data() as Map<String, dynamic>)['assigned_to'] == _myPhone,
+                      showUnreadBadge: true, // Включен бейджик!
                     ), 
                     onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const OrdersScreen(status: 'incoming', title: 'Поступившие')))
                   ),
@@ -348,7 +394,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     child: _buildStreamStat(
                       stream: FirebaseFirestore.instance.collection('orders').where('status', isEqualTo: 'in_progress').snapshots(), 
                       color: isDark ? Colors.orange[300]! : Colors.orange[800]!, 
-                      filter: (doc) => _hasPermission('view_all_orders') || (doc.data() as Map<String, dynamic>)['assigned_to'] == _myPhone
+                      filter: (doc) => _hasPermission('view_all_orders') || (doc.data() as Map<String, dynamic>)['assigned_to'] == _myPhone,
+                      showUnreadBadge: true, // Включен бейджик!
                     ), 
                     onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const OrdersScreen(status: 'in_progress', title: 'Готово к исполнению')))
                   ),
@@ -357,7 +404,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     child: _buildStreamStat(
                       stream: FirebaseFirestore.instance.collection('orders').where('status', whereIn: ['completed', 'canceled']).snapshots(), 
                       color: isDark ? Colors.teal[300]! : Colors.teal[800]!, 
-                      filter: (doc) => _hasPermission('view_all_orders') || (doc.data() as Map<String, dynamic>)['assigned_to'] == _myPhone
+                      filter: (doc) => _hasPermission('view_all_orders') || (doc.data() as Map<String, dynamic>)['assigned_to'] == _myPhone,
+                      showUnreadBadge: true, // Включен бейджик!
                     ), 
                     onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const OrdersScreen(status: 'archive', title: 'Архив')))
                   ),
@@ -387,4 +435,3 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 }
-
