@@ -4,7 +4,6 @@ import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
-import 'package:flutter_ringtone_player/flutter_ringtone_player.dart';
 
 import 'users_screen.dart';
 import 'orders_screen.dart';
@@ -89,7 +88,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
     });
 
     FirebaseMessaging.onMessage.listen((RemoteMessage message) {
-      FlutterRingtonePlayer().playNotification(); // Оживили звук!
       HapticFeedback.heavyImpact();
     });
   }
@@ -243,7 +241,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
-  // --- ОБНОВЛЕННЫЙ ВЫВОД СТАТИСТИКИ СО ВСТРОЕННЫМ КРАСНЫМ БЕЙДЖИКОМ ---
   Widget _buildStreamStat({
     required Stream<QuerySnapshot> stream, 
     required Color color, 
@@ -293,7 +290,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
         backgroundColor: isDark ? Colors.grey[900] : Colors.blueGrey[900], foregroundColor: Colors.white,
         title: const Text('Сводка CRM', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)), elevation: 0,
         leading: StreamBuilder<QuerySnapshot>(
-          // ИСПРАВЛЕН ЗАПРОС: Ищет новые и ожидающие
           stream: FirebaseFirestore.instance.collection('orders').where('status', whereIn: ['new', 'awaiting_approval']).snapshots(),
           builder: (context, snapshot) {
             int unreadCount = 0;
@@ -385,7 +381,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       stream: FirebaseFirestore.instance.collection('orders').where('status', whereIn: ['new', 'awaiting_approval']).snapshots(), 
                       color: isDark ? Colors.blue[300]! : Colors.blue[800]!, 
                       filter: (doc) => _hasPermission('view_all_orders') || (doc.data() as Map<String, dynamic>)['assigned_to'] == _myPhone,
-                      showUnreadBadge: true, // Включен бейджик!
+                      showUnreadBadge: true, 
                     ), 
                     onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const OrdersScreen(status: 'incoming', title: 'Поступившие')))
                   ),
@@ -395,7 +391,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       stream: FirebaseFirestore.instance.collection('orders').where('status', isEqualTo: 'in_progress').snapshots(), 
                       color: isDark ? Colors.orange[300]! : Colors.orange[800]!, 
                       filter: (doc) => _hasPermission('view_all_orders') || (doc.data() as Map<String, dynamic>)['assigned_to'] == _myPhone,
-                      showUnreadBadge: true, // Включен бейджик!
+                      showUnreadBadge: true, 
                     ), 
                     onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const OrdersScreen(status: 'in_progress', title: 'Готово к исполнению')))
                   ),
@@ -405,7 +401,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       stream: FirebaseFirestore.instance.collection('orders').where('status', whereIn: ['completed', 'canceled']).snapshots(), 
                       color: isDark ? Colors.teal[300]! : Colors.teal[800]!, 
                       filter: (doc) => _hasPermission('view_all_orders') || (doc.data() as Map<String, dynamic>)['assigned_to'] == _myPhone,
-                      showUnreadBadge: true, // Включен бейджик!
+                      showUnreadBadge: true, 
                     ), 
                     onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const OrdersScreen(status: 'archive', title: 'Архив')))
                   ),
