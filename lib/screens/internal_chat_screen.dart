@@ -24,6 +24,9 @@ class _InternalChatScreenState extends State<InternalChatScreen> {
   final TextEditingController _searchController = TextEditingController();
 
   final ImagePicker _imagePicker = ImagePicker();
+  
+  // Переменная для хранения выбранного фото (Превью)
+  File? _selectedImage;
 
   @override
   void initState() {
@@ -49,40 +52,71 @@ class _InternalChatScreenState extends State<InternalChatScreen> {
     }
   }
 
-  Future<void> _sendTextMessage() async {
-    if (_msgController.text.trim().isEmpty) return;
-    final text = _msgController.text.trim();
-    _msgController.clear();
-    await _sendMessageToDb(text: text);
-  }
-
-  Future<void> _pickAndSendImage() async {
+  // Выбор фото в превью (Без моментальной отправки)
+  Future<void> _pickImage() async {
     try {
       final pickedFile = await _imagePicker.pickImage(source: ImageSource.gallery, imageQuality: 40, maxWidth: 800, maxHeight: 800);
       if (pickedFile != null) {
-        final bytes = await File(pickedFile.path).readAsBytes();
-        final base64Image = base64Encode(bytes);
-        await _sendMessageToDb(text: '📷 Фотография', imageBase64: base64Image);
+        setState(() {
+          _selectedImage = File(pickedFile.path);
+        });
       }
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Ошибка: $e')));
     }
   }
 
-  Future<void> _sendMessageToDb({required String text, String? imageBase64}) async {
+  // Единая функция отправки (Текст + Фото)
+  Future<void> _sendMessage() async {
+    final text = _msgController.text.trim();
+    
+    // Если пусто и нет фото — ничего не делаем
+    if (text.isEmpty && _selectedImage == null) return;
+
+    String? base64Image;
+    if (_selectedImage != null) {
+      final bytes = await _selectedImage!.readAsBytes();
+      base64Image = base64Encode(bytes);
+    }
+
+    _msgController.clear();
+    setState(() {
+      _selectedImage = null; // Очищаем превью после отправки
+    });
+
     await FirebaseFirestore.instance.collection('internal_chat').add({
       'sender_name': _employeeName,
       'sender_phone': _employeePhone,
-      'text': text,
+      'text': text.isNotEmpty ? text : (base64Image != null ? '📷 Фотография' : ''),
       'created_at': FieldValue.serverTimestamp(),
-      if (imageBase64 != null) 'image_base64': imageBase64,
+      if (base64Image != null) 'image_base64': base64Image,
     });
 
     try {
-      await PushService.sendPushToAdmins('Чат сотрудников', '$_employeeName: $text');
+      await PushService.sendPushToAdmins('Общая рация', '$_employeeName: ${text.isNotEmpty ? text : '📷 Фото'}');
     } catch (e) {
       debugPrint('Ошибка Push: $e');
     }
+  }
+
+  void _showDeleteDialog(String messageId) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Удалить сообщение?', style: TextStyle(fontWeight: FontWeight.bold)),
+        content: const Text('Оно будет удалено у всех участников чата.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Отмена', style: TextStyle(color: Colors.grey))),
+          TextButton(
+            onPressed: () async {
+              Navigator.pop(ctx);
+              await FirebaseFirestore.instance.collection('internal_chat').doc(messageId).delete();
+            },
+            child: const Text('Удалить', style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold)),
+          )
+        ],
+      )
+    );
   }
 
   String _getFriendlyDate(DateTime date) {
@@ -96,37 +130,82 @@ class _InternalChatScreenState extends State<InternalChatScreen> {
   }
 
   Widget _buildMessageBubble(Map<String, dynamic> data, String messageId, bool isMe, DateTime dt, bool isSending, bool isDark) {
-    return Align(
-      alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
-      child: Container(
-        margin: EdgeInsets.only(left: isMe ? 50 : 10, right: isMe ? 10 : 50, top: 4, bottom: 4),
-        padding: const EdgeInsets.all(12),
-        constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.75),
-        decoration: BoxDecoration(
-          color: isMe ? (isDark ? Colors.orange[900] : Colors.orange[100]) : (isDark ? Colors.grey[800] : Colors.white),
-          borderRadius: BorderRadius.only(
-            topLeft: const Radius.circular(16), topRight: const Radius.circular(16),
-            bottomLeft: Radius.circular(isMe ? 16 : 4), bottomRight: Radius.circular(isMe ? 4 : 16),
-          ),
-          boxShadow: [BoxShadow(color: Colors.black.withOpacity(isDark ? 0.3 : 0.05), blurRadius: 2, offset: const Offset(0, 1))]
-        ),
-        child: Column(
-          crossAxisAlignment: isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+    final String senderName = data['sender_name'] ?? 'Коллега';
+    final String initial = senderName.isNotEmpty ? senderName[0].toUpperCase() : '?';
+
+    return GestureDetector(
+      onLongPress: isMe && !isSending ? () => _showDeleteDialog(messageId) : null,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        child: Row(
+          mainAxisAlignment: isMe ? MainAxisAlignment.end : MainAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.end,
           children: [
-            if (!isMe)
-              Padding(padding: const EdgeInsets.only(bottom: 4), child: Text(data['sender_name'] ?? 'Коллега', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.blue[700]))),
-            
-            if (data['image_base64'] != null)
-              GestureDetector(
-                onTap: () => showDialog(context: context, builder: (_) => Dialog(backgroundColor: Colors.transparent, child: InteractiveViewer(child: ClipRRect(borderRadius: BorderRadius.circular(12), child: Image.memory(base64Decode(data['image_base64']), fit: BoxFit.contain))))),
-                child: Padding(padding: const EdgeInsets.only(bottom: 8.0), child: ClipRRect(borderRadius: BorderRadius.circular(8), child: Image.memory(base64Decode(data['image_base64']), height: 150, width: double.infinity, fit: BoxFit.cover))),
+            if (!isMe) ...[
+              CircleAvatar(
+                radius: 14,
+                backgroundColor: isDark ? Colors.blue[900] : Colors.blue[100],
+                child: Text(initial, style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.blue[800])),
               ),
+              const SizedBox(width: 8),
+            ],
             
-            if (data['image_base64'] == null)
-              Text(data['text'] ?? '', style: TextStyle(fontSize: 16, color: isDark ? Colors.white : Colors.black87)),
-            
-            const SizedBox(height: 4),
-            Text(isSending ? 'Отправка...' : DateFormat('HH:mm').format(dt), style: TextStyle(fontSize: 10, color: isDark ? Colors.white54 : Colors.grey[600])),
+            Flexible(
+              child: Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: isMe ? (isDark ? Colors.orange[900] : Colors.orange[100]) : (isDark ? Colors.grey[800] : Colors.white),
+                  borderRadius: BorderRadius.only(
+                    topLeft: const Radius.circular(16), topRight: const Radius.circular(16),
+                    bottomLeft: Radius.circular(isMe ? 16 : 4), bottomRight: Radius.circular(isMe ? 4 : 16),
+                  ),
+                  boxShadow: [BoxShadow(color: Colors.black.withOpacity(isDark ? 0.3 : 0.05), blurRadius: 2, offset: const Offset(0, 1))]
+                ),
+                child: Column(
+                  crossAxisAlignment: isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+                  children: [
+                    if (!isMe)
+                      Padding(padding: const EdgeInsets.only(bottom: 4), child: Text(senderName, style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: isDark ? Colors.blue[300] : Colors.blue[700]))),
+                    
+                    // Вывод миниатюры картинки в чате
+                    if (data['image_base64'] != null)
+                      GestureDetector(
+                        onTap: () => showDialog(
+                          context: context, 
+                          builder: (_) => Dialog(
+                            backgroundColor: Colors.transparent, 
+                            child: InteractiveViewer(
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(12), 
+                                child: Image.memory(base64Decode(data['image_base64']), fit: BoxFit.contain)
+                              )
+                            )
+                          )
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.only(bottom: 8.0), 
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(8), 
+                            child: Image.memory(
+                              base64Decode(data['image_base64']), 
+                              height: 150, // Маленькое окно в чате
+                              width: 200, 
+                              fit: BoxFit.cover
+                            )
+                          )
+                        ),
+                      ),
+                    
+                    // Вывод текста под картинкой (если он есть) или отдельно
+                    if (data['text'] != null && data['text'] != '📷 Фотография')
+                      Text(data['text'], style: TextStyle(fontSize: 15, color: isDark ? Colors.white : Colors.black87)),
+                    
+                    const SizedBox(height: 4),
+                    Text(isSending ? 'Отправка...' : DateFormat('HH:mm').format(dt), style: TextStyle(fontSize: 10, color: isDark ? Colors.white54 : Colors.grey[600])),
+                  ],
+                ),
+              ),
+            ),
           ],
         ),
       ),
@@ -164,12 +243,14 @@ class _InternalChatScreenState extends State<InternalChatScreen> {
               builder: (context, snapshot) {
                 if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
                 var messages = snapshot.data!.docs.toList();
+                
                 if (_searchQuery.isNotEmpty) {
                   messages = messages.where((doc) {
                     final data = doc.data() as Map<String, dynamic>;
                     return (data['text'] ?? '').toString().toLowerCase().contains(_searchQuery);
                   }).toList();
                 }
+                
                 if (messages.isEmpty) return Center(child: Text(_searchQuery.isNotEmpty ? 'Ничего не найдено' : 'Нет сообщений', style: const TextStyle(color: Colors.grey)));
 
                 return ListView.builder(
@@ -215,27 +296,77 @@ class _InternalChatScreenState extends State<InternalChatScreen> {
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 8.0, vertical: 8.0),
               decoration: BoxDecoration(color: Theme.of(context).cardColor, boxShadow: [BoxShadow(color: Colors.black.withOpacity(isDark ? 0.3 : 0.05), blurRadius: 5, offset: const Offset(0, -2))]),
-              child: Row(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  IconButton(icon: Icon(Icons.attach_file, color: isDark ? Colors.grey[400] : Colors.grey[600]), onPressed: _pickAndSendImage),
-                  Expanded(
-                    child: TextField(
-                      controller: _msgController, style: TextStyle(color: isDark ? Colors.white : Colors.black87),
-                      decoration: InputDecoration(hintText: 'Сообщение в общую рацию...', hintStyle: TextStyle(color: isDark ? Colors.white54 : Colors.grey), border: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide.none), filled: true, fillColor: isDark ? Colors.grey[800] : Colors.grey[200], contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10)),
-                      maxLines: 3, minLines: 1, textCapitalization: TextCapitalization.sentences,
-                      onChanged: (text) => setState(() {}),
-                    )
-                  ),
-                  const SizedBox(width: 8),
-                  Container(
-                    decoration: BoxDecoration(
-                      color: _msgController.text.trim().isNotEmpty ? Colors.orange[600] : Colors.grey[400], 
-                      shape: BoxShape.circle
-                    ), 
-                    child: IconButton(
-                      icon: const Icon(Icons.send, color: Colors.white), 
-                      onPressed: _msgController.text.trim().isNotEmpty ? _sendTextMessage : null,
-                    )
+                  // --- ПРЕВЬЮ ВЫБРАННОГО ФОТО ---
+                  if (_selectedImage != null)
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 8.0, left: 8.0, right: 8.0),
+                      alignment: Alignment.centerLeft,
+                      child: Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(8),
+                            child: Image.file(_selectedImage!, height: 80, width: 80, fit: BoxFit.cover),
+                          ),
+                          Positioned(
+                            right: -10,
+                            top: -10,
+                            child: GestureDetector(
+                              onTap: () => setState(() => _selectedImage = null),
+                              child: Container(
+                                padding: const EdgeInsets.all(4),
+                                decoration: const BoxDecoration(color: Colors.red, shape: BoxShape.circle),
+                                child: const Icon(Icons.close, color: Colors.white, size: 16),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  
+                  // --- СТРОКА ВВОДА ---
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      IconButton(
+                        icon: Icon(Icons.attach_file, color: isDark ? Colors.grey[400] : Colors.grey[600]), 
+                        onPressed: _pickImage
+                      ),
+                      Expanded(
+                        child: TextField(
+                          controller: _msgController, 
+                          style: TextStyle(color: isDark ? Colors.white : Colors.black87),
+                          decoration: InputDecoration(
+                            hintText: 'Сообщение в рацию...', 
+                            hintStyle: TextStyle(color: isDark ? Colors.white54 : Colors.grey), 
+                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide.none), 
+                            filled: true, 
+                            fillColor: isDark ? Colors.grey[800] : Colors.grey[200], 
+                            contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10)
+                          ),
+                          maxLines: 3, 
+                          minLines: 1, 
+                          textCapitalization: TextCapitalization.sentences,
+                          onChanged: (text) => setState(() {}),
+                        )
+                      ),
+                      const SizedBox(width: 8),
+                      Container(
+                        margin: const EdgeInsets.only(bottom: 2),
+                        decoration: BoxDecoration(
+                          // Кнопка активна, если есть либо текст, либо фото
+                          color: (_msgController.text.trim().isNotEmpty || _selectedImage != null) ? Colors.orange[600] : Colors.grey[400], 
+                          shape: BoxShape.circle
+                        ), 
+                        child: IconButton(
+                          icon: const Icon(Icons.send, color: Colors.white), 
+                          onPressed: (_msgController.text.trim().isNotEmpty || _selectedImage != null) ? _sendMessage : null,
+                        )
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -246,4 +377,3 @@ class _InternalChatScreenState extends State<InternalChatScreen> {
     );
   }
 }
-
