@@ -23,11 +23,6 @@ dependencies:
   firebase_storage: ^12.4.10
   firebase_messaging: ^15.2.10
   
-  # --- Google API (Push Notifications & Monitoring) ---
-  googleapis_auth: ^1.4.1
-  googleapis: ^13.0.0
-  http: ^1.2.0
-  
   # --- Media, Files & Hardware ---
   image_picker: ^1.1.2
   file_picker: ^8.0.0
@@ -42,5 +37,3 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
-  assets:
-    - assets/firebase_credentials.json

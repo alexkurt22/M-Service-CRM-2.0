@@ -87,21 +87,11 @@ jobs:
           
           find /home/runner/.pub-cache/hosted -path "*/jni-*/android/build.gradle" -exec perl -0777 -pi -e 's/kotlin\s*\{[^}]*\}//g' {} + || true
 
-      # === ГЕНЕРАЦИЯ ВРЕМЕННОГО КЛЮЧА И УМНАЯ РАСШИФРОВКА FIREBASE ===
-      - name: Inject Secret Keys and Generate Keystore
+      # === ГЕНЕРАЦИЯ КЛЮЧА ПОДПИСИ ===
+      - name: Configure Android Signing
         env:
-          FIREBASE_SECRET: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           GOOGLE_SERVICES: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
-          mkdir -p assets
-          
-          # Умная проверка для Firebase Service Account
-          if echo "$FIREBASE_SECRET" | tr -d '\n\r ' | base64 -d > /dev/null 2>&1; then
-            echo "$FIREBASE_SECRET" | tr -d '\n\r ' | base64 -d > assets/firebase_credentials.json
-          else
-            echo "$FIREBASE_SECRET" > assets/firebase_credentials.json
-          fi
-          
           # Умная проверка для Google Services JSON
           if [ -n "$GOOGLE_SERVICES" ]; then
             if echo "$GOOGLE_SERVICES" | tr -d '\n\r ' | base64 -d > /dev/null 2>&1; then

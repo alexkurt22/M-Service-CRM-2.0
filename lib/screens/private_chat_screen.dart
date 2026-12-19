@@ -5,7 +5,6 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:intl/intl.dart';
 import 'package:image_picker/image_picker.dart';
-import '../services/push_service.dart';
 
 class PrivateChatScreen extends StatefulWidget {
   final String roomId;
@@ -110,34 +109,6 @@ class _PrivateChatScreenState extends State<PrivateChatScreen> {
       'unread_count': FieldValue.increment(1), 
       'last_sender': _myPhone,
     });
-
-    try {
-      final roomDoc = await FirebaseFirestore.instance.collection('chat_rooms').doc(widget.roomId).get();
-      final roomData = roomDoc.data();
-      if (roomData == null) return;
-
-      final parts = List<String>.from(roomData['participants'] ?? []);
-      final isGroup = roomData['is_group'] == true;
-      final groupName = roomData['group_name'] ?? widget.targetName;
-
-      for (String targetPhone in parts) {
-        if (targetPhone == _myPhone) continue;
-        if (widget.roomId.contains('team_') || isGroup) {
-          final empDoc = await FirebaseFirestore.instance.collection('employees').doc(targetPhone).get();
-          if (empDoc.exists && empDoc.data()?['fcm_token'] != null) {
-            String pushTitle = isGroup ? 'Группа "$groupName"' : 'Сообщение от $_myName';
-            await PushService.sendPushToToken(empDoc.data()!['fcm_token'], pushTitle, text);
-          }
-        } else {
-          final clientDoc = await FirebaseFirestore.instance.collection('clients').doc(targetPhone).get();
-          if (clientDoc.exists && clientDoc.data()?['fcm_token'] != null) {
-            await PushService.sendPushToToken(clientDoc.data()!['fcm_token'], 'Ответ от мастера', text);
-          }
-        }
-      }
-    } catch (e) {
-      debugPrint('Ошибка Push: $e');
-    }
   }
 
   void _editMessage(String messageId, String currentText) {

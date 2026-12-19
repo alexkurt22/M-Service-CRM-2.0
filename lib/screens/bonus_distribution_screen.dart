@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
-import '../services/fcm_service.dart'; // <--- ОБЯЗАТЕЛЬНЫЙ ИМПОРТ СЕРВИСА ПУШЕЙ
 
 class BonusDistributionScreen extends StatefulWidget {
   const BonusDistributionScreen({super.key});
@@ -117,10 +116,6 @@ class _BonusDistributionScreenState extends State<BonusDistributionScreen> {
                           int opCount = 0;
 
                           for (String phone in _selectedPhones) {
-                            final clientDoc = _allClients.firstWhere((doc) => doc.id == phone);
-                            final data = clientDoc.data() as Map<String, dynamic>;
-                            final fcmToken = data['fcm_token'] as String?;
-
                             final clientRef = db.collection('clients').doc(phone);
                             final historyRef = clientRef.collection('bonus_history').doc();
 
@@ -130,16 +125,6 @@ class _BonusDistributionScreenState extends State<BonusDistributionScreen> {
                               'description': reason,
                               'created_at': FieldValue.serverTimestamp(),
                             });
-
-                            // 🔥 ВОТ ОН - ВЫЗОВ ПУШ-УВЕДОМЛЕНИЯ 🔥
-                            if (fcmToken != null && fcmToken.isNotEmpty) {
-                              await FCMService.sendPushNotification(
-                                fcmToken,
-                                points > 0 ? 'Вам начислен бонус! 🎉' : 'Списание баллов',
-                                points > 0 ? 'Мы подарили вам $points баллов. Причина: $reason' : 'С вашего счета списано ${points.abs()} баллов. Причина: $reason',
-                                'bonus', 
-                              );
-                            }
 
                             opCount += 2;
                             if (opCount >= 490) {

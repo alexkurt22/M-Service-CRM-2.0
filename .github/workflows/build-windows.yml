@@ -30,14 +30,6 @@ jobs:
         run: flutter pub get
         shell: bash
 
-      - name: Inject Secret Keys
-        env:
-          FIREBASE_SECRET: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
-        run: |
-          mkdir -p assets
-          echo -n "$FIREBASE_SECRET" | tr -d '\n\r ' | base64 -d -i > assets/firebase_credentials.json
-        shell: bash
-
       - name: Fix CMake and Visual Studio errors
         run: |
           echo 'set(CMAKE_POLICY_VERSION_MINIMUM "3.5" CACHE STRING "Fix Firebase" FORCE)' > temp.txt

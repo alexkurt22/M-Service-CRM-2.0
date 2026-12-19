@@ -5,7 +5,6 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:intl/intl.dart';
 import 'package:image_picker/image_picker.dart';
-import '../services/push_service.dart'; 
 
 class InternalChatScreen extends StatefulWidget {
   const InternalChatScreen({super.key});
@@ -91,12 +90,6 @@ class _InternalChatScreenState extends State<InternalChatScreen> {
       'created_at': FieldValue.serverTimestamp(),
       if (base64Image != null) 'image_base64': base64Image,
     });
-
-    try {
-      await PushService.sendPushToAdmins('Общая рация', '$_employeeName: ${text.isNotEmpty ? text : '📷 Фото'}');
-    } catch (e) {
-      debugPrint('Ошибка Push: $e');
-    }
   }
 
   void _showDeleteDialog(String messageId) {

@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:intl/intl.dart';
-import 'package:mservice_crm/services/fcm_service.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class BulkPushScreen extends StatefulWidget {
   const BulkPushScreen({super.key});
@@ -17,7 +17,7 @@ class _BulkPushScreenState extends State<BulkPushScreen> {
   String _selectedGender = 'Все';
   String _sortOrder = 'Сначала новые';
   
-  Set<String> _selectedTokens = {};
+  Set<String> _selectedClientIds = {};
   bool _selectAll = false;
   bool _isSending = false;
 
@@ -32,24 +32,20 @@ class _BulkPushScreenState extends State<BulkPushScreen> {
     setState(() {
       _selectAll = val ?? false;
       if (_selectAll) {
-        _selectedTokens = filteredDocs
-            .map((d) => (d.data() as Map<String, dynamic>)['fcm_token'] as String?)
-            .where((t) => t != null && t.isNotEmpty)
-            .cast<String>()
-            .toSet();
+        _selectedClientIds = filteredDocs.map((d) => d.id).toSet();
       } else {
-        _selectedTokens.clear();
+        _selectedClientIds.clear();
       }
     });
   }
 
-  void _toggleClient(String token) {
+  void _toggleClient(String clientId) {
     setState(() {
-      if (_selectedTokens.contains(token)) {
-        _selectedTokens.remove(token);
+      if (_selectedClientIds.contains(clientId)) {
+        _selectedClientIds.remove(clientId);
         _selectAll = false; // Снимаем общую галочку, если сняли хоть одну ручную
       } else {
-        _selectedTokens.add(token);
+        _selectedClientIds.add(clientId);
       }
     });
   }
@@ -63,7 +59,7 @@ class _BulkPushScreenState extends State<BulkPushScreen> {
       return;
     }
 
-    if (_selectedTokens.isEmpty) {
+    if (_selectedClientIds.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Выберите хотя бы одного клиента!'), backgroundColor: Colors.orange));
       return;
     }
@@ -71,15 +67,22 @@ class _BulkPushScreenState extends State<BulkPushScreen> {
     setState(() => _isSending = true);
 
     try {
-      int successCount = 0;
-      for (String token in _selectedTokens) {
-        // Отправляем пуши по одному (маркетинговый тип)
-        await FCMService.sendPushNotification(token, title, body, 'marketing');
-        successCount++;
-      }
+      final prefs = await SharedPreferences.getInstance();
+      final createdBy = prefs.getString('employee_phone') ?? 'admin';
+      final count = _selectedClientIds.length;
+
+      // Отправляем задание на сервер (Cloud Function onPushCampaignCreated)
+      await FirebaseFirestore.instance.collection('push_campaigns').add({
+        'title': title,
+        'body': body,
+        'target_client_ids': _selectedClientIds.toList(),
+        'created_by': createdBy,
+        'status': 'pending',
+        'created_at': FieldValue.serverTimestamp(),
+      });
 
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Рассылка успешно отправлена $successCount клиентам!'), backgroundColor: Colors.green));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Рассылка поставлена в очередь для $count клиентов!'), backgroundColor: Colors.green));
         Navigator.pop(context);
       }
     } catch (e) {
@@ -156,7 +159,7 @@ class _BulkPushScreenState extends State<BulkPushScreen> {
                       border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
                     ),
                     items: ['Все', 'Мужской', 'Женский'].map((s) => DropdownMenuItem(value: s, child: Text(s))).toList(),
-                    onChanged: (v) => setState(() { _selectedGender = v!; _selectAll = false; _selectedTokens.clear(); }),
+                    onChanged: (v) => setState(() { _selectedGender = v!; _selectAll = false; _selectedClientIds.clear(); }),
                   ),
                 ),
                 const SizedBox(width: 12),
@@ -238,8 +241,8 @@ class _BulkPushScreenState extends State<BulkPushScreen> {
                       child: ListView.builder(
                         itemCount: docs.length,
                         itemBuilder: (context, index) {
+                          final docId = docs[index].id;
                           final data = docs[index].data() as Map<String, dynamic>;
-                          final token = data['fcm_token'] as String;
                           final name = data['name'] ?? 'Без имени';
                           final phone = data['phone'] ?? '';
                           final gender = data['gender'] ?? 'Не указан';
@@ -250,7 +253,7 @@ class _BulkPushScreenState extends State<BulkPushScreen> {
                             dateStr = DateFormat('dd.MM.yy').format(dt);
                           }
 
-                          bool isChecked = _selectedTokens.contains(token);
+                          bool isChecked = _selectedClientIds.contains(docId);
 
                           return Column(
                             children: [
@@ -261,7 +264,7 @@ class _BulkPushScreenState extends State<BulkPushScreen> {
                                 selected: isChecked,
                                 title: Text(name, style: TextStyle(fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black87)),
                                 subtitle: Text('$phone • $gender • Рег: $dateStr', style: TextStyle(color: isDark ? Colors.white54 : Colors.grey[700], fontSize: 12)),
-                                onChanged: (val) => _toggleClient(token),
+                                onChanged: (val) => _toggleClient(docId),
                               ),
                               Divider(height: 1, color: isDark ? Colors.grey[800] : Colors.grey[300]),
                             ],
@@ -301,7 +304,7 @@ class _BulkPushScreenState extends State<BulkPushScreen> {
                     ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
                     : const Icon(Icons.send),
                 label: Text(
-                  _isSending ? 'ОТПРАВКА...' : 'ОТПРАВИТЬ (${_selectedTokens.length} КЛИЕНТАМ)', 
+                  _isSending ? 'ОТПРАВКА...' : 'ОТПРАВИТЬ (${_selectedClientIds.length} КЛИЕНТАМ)', 
                   style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, letterSpacing: 1.0)
                 ),
               ),

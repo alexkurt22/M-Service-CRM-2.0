@@ -6,7 +6,6 @@ import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
-import 'package:mservice_crm/services/fcm_service.dart';
 import 'client_profile_screen.dart';
 import 'private_chat_screen.dart';
 
@@ -346,6 +345,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
       if (isCanceled) {
         batch.update(orderRef, {
           'status': 'canceled',
+          'canceled_by': 'admin',
           'cancel_reason': cancelReason,
           'cancel_sum': cancelSum,
           'canceled_at': FieldValue.serverTimestamp(),
