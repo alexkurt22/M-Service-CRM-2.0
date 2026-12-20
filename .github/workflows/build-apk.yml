@@ -51,16 +51,6 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
-      # === ВЫРАВНИВАЕМ ВЕРСИИ PROTOBUF ===
-      - name: Fix Protobuf Duplicate Classes
-        run: |
-          cat << 'EOF' >> android/app/build.gradle.kts
-          
-          configurations.all {
-              resolutionStrategy.force("com.google.protobuf:protobuf-javalite:3.21.7")
-          }
-          EOF
-
       # === ЗАЩИТА ОТ УДАЛЕНИЯ КЛАССОВ ПРИ СЖАТИИ R8 (PROGUARD) ===
       - name: Add ProGuard Rules
         run: |
@@ -122,7 +112,14 @@ jobs:
 
           echo -n "$KEYSTORE_SECRET" | tr -d '\n\r ' | base64 -d > android/app/upload-keystore.jks
 
-          printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=upload\nstoreFile=upload-keystore.jks\n' "$KEYSTORE_PASSWORD" "$KEYSTORE_PASSWORD" > android/key.properties
+          CLEAN_PASSWORD=$(printf '%s' "$KEYSTORE_PASSWORD" | tr -d '\r\n')
+          if ! keytool -list -keystore android/app/upload-keystore.jks -storepass "$CLEAN_PASSWORD" -alias upload > /dev/null 2>&1; then
+            echo "::error::KEYSTORE_PASSWORD не подходит к KEYSTORE_BASE64 (или отсутствует alias 'upload')! Проверьте секреты KEYSTORE_BASE64 и KEYSTORE_PASSWORD в GitHub Secrets (скопируйте только сам пароль без префикса и пробелов)."
+            exit 1
+          fi
+          echo "OK: Keystore и пароль проверены через keytool (alias: upload)"
+
+          printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=upload\nstoreFile=upload-keystore.jks\n' "$CLEAN_PASSWORD" "$CLEAN_PASSWORD" > android/key.properties
 
           cat << 'EOF' > setup_signing.dart
           import 'dart:io';

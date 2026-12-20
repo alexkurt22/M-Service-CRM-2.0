@@ -39,6 +39,22 @@ void logWindowsError(String source, Object error, StackTrace? stackTrace) {
   } catch (_) {}
 }
 
+/// Удаляет старый кэш LevelDB Firestore (%LOCALAPPDATA%\firestore), оставшийся от
+/// предыдущих сборок с cloud_firestore 5.x (где persistenceEnabled: false игнорировался).
+void _clearLegacyWindowsFirestoreCache() {
+  if (kIsWeb || !Platform.isWindows) return;
+  try {
+    final localAppData = Platform.environment['LOCALAPPDATA'];
+    if (localAppData == null || localAppData.isEmpty) return;
+    final firestoreDir = Directory('$localAppData\\firestore');
+    if (firestoreDir.existsSync()) {
+      firestoreDir.deleteSync(recursive: true);
+    }
+  } catch (e, st) {
+    logWindowsError('CLEAR_FIRESTORE_CACHE', e, st);
+  }
+}
+
 void main() {
   runZonedGuarded(() async {
     WidgetsFlutterBinding.ensureInitialized();
@@ -54,6 +70,8 @@ void main() {
     };
 
     try {
+      _clearLegacyWindowsFirestoreCache();
+
       await Firebase.initializeApp(
         options: (kIsWeb || Platform.isWindows)
             ? DefaultFirebaseOptions.web
