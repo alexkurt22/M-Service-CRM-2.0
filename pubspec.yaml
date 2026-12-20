@@ -26,6 +26,7 @@ dependencies:
   image_picker: ^1.1.2
   file_picker: ^8.0.0
   path_provider: ^2.1.2
+  open_filex: ^4.7.0
   mobile_scanner: ^7.0.0        
   permission_handler: ^11.3.1   
 

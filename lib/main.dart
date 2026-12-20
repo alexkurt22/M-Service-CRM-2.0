@@ -157,8 +157,16 @@ class _MyAppState extends State<MyApp> {
   void _handlePushMessage(RemoteMessage message) {
     final type = message.data['type'];
     if (type == 'chat') {
-      navigatorKey.currentState
-          ?.push(MaterialPageRoute(builder: (_) => const TeamChatsListScreen()));
+      final roomId = (message.data['room_id'] ?? '').toString();
+      if (roomId.startsWith('private_')) {
+        navigatorKey.currentState?.push(
+          MaterialPageRoute(builder: (_) => const ClientChatsListScreen()),
+        );
+      } else {
+        navigatorKey.currentState?.push(
+          MaterialPageRoute(builder: (_) => const TeamChatsListScreen()),
+        );
+      }
     } else if (type == 'negotiation') {
       navigatorKey.currentState?.push(MaterialPageRoute(
           builder: (_) => const OrdersScreen(

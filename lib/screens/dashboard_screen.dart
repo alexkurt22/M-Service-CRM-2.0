@@ -36,11 +36,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
   String _myRole = 'Сотрудник';
   List<dynamic> _myPermissions = [];
 
-  // 4 единые стабильные подписки вместо 10 дубликатов внутри build()
+  // Единые стабильные подписки (включая живую подписку на права сотрудника)
+  StreamSubscription<DocumentSnapshot>? _employeeSub;
   StreamSubscription<QuerySnapshot>? _ordersSub;
   StreamSubscription<QuerySnapshot>? _clientsSub;
   StreamSubscription<QuerySnapshot>? _tasksSub;
   StreamSubscription<QuerySnapshot>? _chatsSub;
+  StreamSubscription<String>? _tokenRefreshSub;
+  StreamSubscription<RemoteMessage>? _fcmOnMessageSub;
+
+  bool _pushInitialized = false;
+  bool? _subscribedToAdminsTopic;
+  bool _isLoggingOut = false;
 
   List<QueryDocumentSnapshot> _ordersDocs = [];
   List<QueryDocumentSnapshot> _clientsDocs = [];
@@ -59,11 +66,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   @override
   void dispose() {
+    _cancelAllSubscriptions();
+    super.dispose();
+  }
+
+  void _cancelAllSubscriptions() {
+    _employeeSub?.cancel();
     _ordersSub?.cancel();
     _clientsSub?.cancel();
     _tasksSub?.cancel();
     _chatsSub?.cancel();
-    super.dispose();
+    _tokenRefreshSub?.cancel();
+    _fcmOnMessageSub?.cancel();
   }
 
   void _startFirestoreListeners() {
@@ -128,48 +142,70 @@ class _DashboardScreenState extends State<DashboardScreen> {
     try {
       final prefs = await SharedPreferences.getInstance();
       final phone = prefs.getString('employee_phone') ?? 'admin';
-      String role = 'Сотрудник';
-      List<dynamic> permissions = [];
-
-      if (phone != 'admin') {
-        final doc = await FirebaseFirestore.instance
-            .collection('employees')
-            .doc(phone)
-            .get();
-        if (!doc.metadata.isFromCache &&
-            (!doc.exists || doc.data()?['is_approved'] != true)) {
-          await prefs.remove('employee_phone');
-          if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text('Доступ к аккаунту не подтверждён или отозван'),
-                backgroundColor: Colors.red,
-              ),
-            );
-            Navigator.pushAndRemoveUntil(
-              context,
-              MaterialPageRoute(builder: (_) => const LoginScreen()),
-              (route) => false,
-            );
-          }
-          return;
-        }
-        role = doc.data()?['role'] ?? 'Сотрудник';
-        permissions = doc.data()?['permissions'] ?? [];
-      }
-
       if (mounted) {
-        setState(() {
-          _myPhone = phone;
-          _myRole = role;
-          _myPermissions = permissions;
-        });
+        setState(() => _myPhone = phone);
       }
 
-      // Firebase Messaging поддерживается только на Android/iOS (на Windows вызывает краш!)
-      if (!kIsWeb && !Platform.isWindows) {
-        await _setupPushNotifications();
+      if (phone == 'admin') {
+        if (!kIsWeb && !Platform.isWindows) {
+          await _initPushNotificationsOnce();
+          await _syncAdminTopicSubscription();
+        }
+        return;
       }
+
+      await _employeeSub?.cancel();
+      _employeeSub = FirebaseFirestore.instance
+          .collection('employees')
+          .doc(phone)
+          .snapshots()
+          .listen(
+        (doc) async {
+          if (!doc.metadata.isFromCache &&
+              (!doc.exists || doc.data()?['is_approved'] != true)) {
+            if (_isLoggingOut) return;
+            _isLoggingOut = true;
+            _cancelAllSubscriptions();
+            await prefs.remove('employee_phone');
+            if (mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text('Доступ к аккаунту не подтверждён или отозван'),
+                  backgroundColor: Colors.red,
+                ),
+              );
+              Navigator.pushAndRemoveUntil(
+                context,
+                MaterialPageRoute(builder: (_) => const LoginScreen()),
+                (route) => false,
+              );
+            }
+            return;
+          }
+
+          if (doc.exists) {
+            final data = doc.data();
+            final role = (data?['role'] ?? 'Сотрудник').toString();
+            final permissions = (data?['permissions'] as List<dynamic>?) ?? [];
+            if (mounted) {
+              setState(() {
+                _myRole = role;
+                _myPermissions = permissions;
+              });
+            }
+          }
+
+          // Firebase Messaging поддерживается только на Android/iOS (на Windows вызывает краш!)
+          if (!kIsWeb && !Platform.isWindows) {
+            await _initPushNotificationsOnce();
+            await _syncAdminTopicSubscription();
+          }
+        },
+        onError: (e, st) {
+          debugPrint('Ошибка живой подписки сотрудника: $e');
+          logWindowsError('DASHBOARD_EMPLOYEE_STREAM', e, st);
+        },
+      );
     } catch (e, st) {
       debugPrint('Ошибка загрузки данных сотрудника: $e');
       logWindowsError('DASHBOARD_LOAD_USER', e, st);
@@ -181,30 +217,25 @@ class _DashboardScreenState extends State<DashboardScreen> {
     return _myPermissions.contains(permission);
   }
 
-  Future<void> _setupPushNotifications() async {
-    if (kIsWeb || Platform.isWindows) return;
+  Future<void> _initPushNotificationsOnce() async {
+    if (kIsWeb || Platform.isWindows || _pushInitialized) return;
+    _pushInitialized = true;
 
     try {
       FirebaseMessaging messaging = FirebaseMessaging.instance;
       await messaging.requestPermission();
 
-      if (_hasPermission('manage_clients') ||
-          _hasPermission('view_all_orders')) {
-        await messaging.subscribeToTopic('admins');
-      } else {
-        await messaging.unsubscribeFromTopic('admins');
-      }
-
       String? token = await messaging.getToken();
-      if (token != null && _myPhone.isNotEmpty) {
+      if (token != null && _myPhone.isNotEmpty && _myPhone != 'admin') {
         await FirebaseFirestore.instance
             .collection('employees')
             .doc(_myPhone)
             .set({'fcm_token': token}, SetOptions(merge: true));
       }
 
-      messaging.onTokenRefresh.listen((newToken) async {
-        if (_myPhone.isNotEmpty) {
+      _tokenRefreshSub?.cancel();
+      _tokenRefreshSub = messaging.onTokenRefresh.listen((newToken) async {
+        if (_myPhone.isNotEmpty && _myPhone != 'admin') {
           await FirebaseFirestore.instance
               .collection('employees')
               .doc(_myPhone)
@@ -212,12 +243,35 @@ class _DashboardScreenState extends State<DashboardScreen> {
         }
       });
 
-      FirebaseMessaging.onMessage.listen((RemoteMessage message) {
+      _fcmOnMessageSub?.cancel();
+      _fcmOnMessageSub =
+          FirebaseMessaging.onMessage.listen((RemoteMessage message) {
         HapticFeedback.heavyImpact();
       });
     } catch (e, st) {
+      _pushInitialized = false;
       debugPrint('Ошибка инициализации Push: $e');
       logWindowsError('DASHBOARD_PUSH_SETUP', e, st);
+    }
+  }
+
+  Future<void> _syncAdminTopicSubscription() async {
+    if (kIsWeb || Platform.isWindows) return;
+    final bool shouldSubscribe =
+        _hasPermission('manage_clients') || _hasPermission('view_all_orders');
+    if (_subscribedToAdminsTopic == shouldSubscribe) return;
+
+    try {
+      final messaging = FirebaseMessaging.instance;
+      if (shouldSubscribe) {
+        await messaging.subscribeToTopic('admins');
+      } else {
+        await messaging.unsubscribeFromTopic('admins');
+      }
+      _subscribedToAdminsTopic = shouldSubscribe;
+    } catch (e, st) {
+      debugPrint('Ошибка подписки на топик admins: $e');
+      logWindowsError('DASHBOARD_TOPIC_SYNC', e, st);
     }
   }
 
@@ -245,6 +299,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
 
     if (confirm == true) {
+      _isLoggingOut = true;
+      _cancelAllSubscriptions();
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove('employee_phone');
 
@@ -623,15 +679,27 @@ class _DashboardScreenState extends State<DashboardScreen> {
     for (var doc in _chatRoomDocs) {
       final data = doc.data() as Map<String, dynamic>;
       final int count = data['unread_count'] as int? ?? 0;
-      final lastSender = data['last_sender'];
-      if (count > 0 && lastSender != _myPhone && lastSender != 'admin') {
-        if (data['type'] == 'private' && _hasPermission('manage_clients')) {
+      if (count <= 0) continue;
+
+      final lastSender = data['last_sender']?.toString();
+      final participants = (data['participants'] as List? ?? [])
+          .map((e) => e.toString())
+          .toList();
+
+      if (data['type'] == 'private' && _hasPermission('manage_clients')) {
+        // Считаем непрочитанным только если последнее сообщение написал сам клиент
+        final clientPhone = participants.firstWhere(
+          (p) => p != 'admin' && p != _myPhone,
+          orElse: () => '',
+        );
+        if (clientPhone.isNotEmpty && lastSender == clientPhone) {
           unreadClientChats += count;
         }
-        if (data['type'] == 'team' &&
-            (data['participants'] as List? ?? []).contains(_myPhone)) {
-          unreadTeamChats += count;
-        }
+      }
+      if (data['type'] == 'team' &&
+          lastSender != _myPhone &&
+          participants.contains(_myPhone)) {
+        unreadTeamChats += count;
       }
     }
 
