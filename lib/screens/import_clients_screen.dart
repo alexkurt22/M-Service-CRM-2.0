@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:file_picker/file_picker.dart'; 
 import 'package:share_plus/share_plus.dart'; // Пакет для кнопки "Поделиться"
+import '../utils/phone_helper.dart';
 
 class ParsedContact {
   String phone;
@@ -146,22 +147,18 @@ class _ImportClientsScreenState extends State<ImportClientsScreen> {
       final Set<String> seenPhonesInText = {};
       final lines = text.split('\n');
 
-      final phoneExp = RegExp(r'(\+?993|8)?[\s\-]?\(?(6\d)\)?[\s\-]?(\d{2})[\s\-]?(\d{2})[\s\-]?(\d{2})');
+      final phoneExp = kTmPhoneExtractRegex;
 
       for (String line in lines) {
         if (line.trim().isEmpty) continue;
 
         final match = phoneExp.firstMatch(line);
         if (match != null) {
-          _totalFound++;
           String rawMatched = match.group(0)!;
-          
-          String digits = rawMatched.replaceAll(RegExp(r'\D'), '');
-          String cleanPhone = '';
-          if (digits.length == 8) cleanPhone = '+993$digits';
-          else if (digits.length == 9 && digits.startsWith('8')) cleanPhone = '+993${digits.substring(1)}';
-          else if (digits.length == 11 && digits.startsWith('993')) cleanPhone = '+$digits';
-          else cleanPhone = '+$digits';
+          final cleanPhone = normalizeTmPhone(rawMatched);
+          if (cleanPhone == null) continue;
+
+          _totalFound++;
 
           if (seenPhonesInText.contains(cleanPhone)) {
             _duplicatesInText++;
@@ -222,21 +219,29 @@ class _ImportClientsScreenState extends State<ImportClientsScreen> {
     setState(() => _isProcessing = true);
 
     try {
-      final batch = FirebaseFirestore.instance.batch();
       final collection = FirebaseFirestore.instance.collection('clients');
 
-      for (var contact in toImport) {
-        final docRef = collection.doc();
-        batch.set(docRef, {
-          'name': contact.nameController.text.trim(),
-          'phone': contact.phone,
-          'is_offline': true,
-          'is_approved': false,
-          'created_at': FieldValue.serverTimestamp(),
-        });
-      }
+      // Дробим по 450 записей (лимит WriteBatch = 500) и используем doc(normalizedPhone)
+      for (int i = 0; i < toImport.length; i += 450) {
+        final batch = FirebaseFirestore.instance.batch();
+        final end = (i + 450 < toImport.length) ? i + 450 : toImport.length;
+        final chunk = toImport.sublist(i, end);
 
-      await batch.commit();
+        for (var contact in chunk) {
+          final normalizedPhone = normalizeTmPhone(contact.phone);
+          if (normalizedPhone == null) continue;
+          final docRef = collection.doc(normalizedPhone);
+          batch.set(docRef, {
+            'name': contact.nameController.text.trim(),
+            'phone': normalizedPhone,
+            'is_offline': true,
+            'is_approved': false,
+            'created_at': FieldValue.serverTimestamp(),
+          }, SetOptions(merge: true));
+        }
+
+        await batch.commit();
+      }
       setState(() => _isProcessing = false);
 
       if (toDelay.isNotEmpty && context.mounted) {

@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'dart:math';
 import 'dashboard_screen.dart';
+import '../utils/phone_helper.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -217,8 +218,7 @@ class _LoginScreenState extends State<LoginScreen> {
             validator: (val) {
               if (val == null || val.isEmpty) return 'Введите номер';
               if (val.length != 8) return 'Введите 8 цифр';
-              final validCodes = ['61', '62', '63', '64', '65', '71'];
-              if (!validCodes.contains(val.substring(0, 2))) return 'Неверный код оператора';
+              if (!isValidTmShortPhone(val)) return 'Неверный код оператора (60–65, 70–72)';
               return null;
             },
           ),

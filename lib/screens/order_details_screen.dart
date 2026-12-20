@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -8,6 +9,7 @@ import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'client_profile_screen.dart';
 import 'private_chat_screen.dart';
+import '../utils/chat_helper.dart';
 
 class OrderDetailsScreen extends StatefulWidget {
   final String orderId;
@@ -34,6 +36,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
   ];
   
   late TextEditingController _internalNotesCtrl;
+  late Map<String, dynamic> _orderData;
+  StreamSubscription<DocumentSnapshot>? _orderSub;
   bool _isLoading = false;
   String? _myPhone;
 
@@ -52,8 +56,19 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
   @override
   void initState() {
     super.initState();
-    _internalNotesCtrl = TextEditingController(text: widget.orderData['internal_notes'] ?? '');
+    _orderData = Map<String, dynamic>.from(widget.orderData);
+    _internalNotesCtrl = TextEditingController(text: _orderData['internal_notes'] ?? '');
     _loadUserData();
+    _orderSub = FirebaseFirestore.instance
+        .collection('orders')
+        .doc(widget.orderId)
+        .snapshots()
+        .listen((doc) {
+      if (!mounted || !doc.exists || doc.data() == null) return;
+      setState(() {
+        _orderData = Map<String, dynamic>.from(doc.data()!);
+      });
+    });
   }
 
   Future<void> _loadUserData() async {
@@ -67,6 +82,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
 
   @override
   void dispose() {
+    _orderSub?.cancel();
     for (var opt in _options) {
       opt['description']?.dispose();
       opt['price']?.dispose();
@@ -97,17 +113,22 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
   }
 
   Future<void> _openClientProfile() async {
-    final String? phone = widget.orderData['phone'];
+    final String? phone = _orderData['phone'];
     if (phone == null || phone.isEmpty) return;
 
     setState(() => _isLoading = true);
     try {
+      final directDoc = await FirebaseFirestore.instance.collection('clients').doc(phone).get();
+      if (directDoc.exists && directDoc.data() != null) {
+        if (mounted) Navigator.push(context, MaterialPageRoute(builder: (_) => ClientProfileScreen(clientId: directDoc.id, clientData: directDoc.data()!)));
+        return;
+      }
       final querySnapshot = await FirebaseFirestore.instance.collection('clients').where('phone', isEqualTo: phone).get();
       if (querySnapshot.docs.isNotEmpty) {
         final clientDoc = querySnapshot.docs.first;
         if (mounted) Navigator.push(context, MaterialPageRoute(builder: (_) => ClientProfileScreen(clientId: clientDoc.id, clientData: clientDoc.data())));
       } else {
-        if (mounted) Navigator.push(context, MaterialPageRoute(builder: (_) => ClientProfileScreen(clientId: 'unknown_client', clientData: {'name': widget.orderData['client_name'] ?? 'Без имени', 'phone': phone, 'is_offline': true})));
+        if (mounted) Navigator.push(context, MaterialPageRoute(builder: (_) => ClientProfileScreen(clientId: phone, clientData: {'name': _orderData['client_name'] ?? 'Без имени', 'phone': phone, 'is_offline': true})));
       }
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Ошибка: $e')));
@@ -118,8 +139,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
 
   void _showEditOrderDialog() {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final deviceCtrl = TextEditingController(text: widget.orderData['device_type'] ?? '');
-    final problemCtrl = TextEditingController(text: widget.orderData['problem'] ?? '');
+    final deviceCtrl = TextEditingController(text: _orderData['device_type'] ?? '');
+    final problemCtrl = TextEditingController(text: _orderData['problem'] ?? '');
 
     showDialog(
       context: context,
@@ -153,8 +174,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                   'problem': problemCtrl.text.trim(),
                 });
                 setState(() {
-                  widget.orderData['device_type'] = deviceCtrl.text.trim();
-                  widget.orderData['problem'] = problemCtrl.text.trim();
+                  _orderData['device_type'] = deviceCtrl.text.trim();
+                  _orderData['problem'] = problemCtrl.text.trim();
                 });
                 ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Заказ обновлен!'), backgroundColor: Colors.green));
               } catch (e) {
@@ -174,11 +195,11 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final String orderText = '''
 🛒 НОВЫЙ ЗАКАЗ #${widget.orderId.substring(0, 5).toUpperCase()}
-📱 Устройство: ${widget.orderData['device_type'] ?? 'Не указано'}
-⚠️ Проблема: ${widget.orderData['problem'] ?? 'Не указана'}
-👤 Клиент: ${widget.orderData['client_name'] ?? 'Без имени'}
-📞 Телефон: ${widget.orderData['phone'] ?? 'Не указан'}
-💳 Оплата: ${widget.orderData['payment_method'] ?? 'Наличные'}
+📱 Устройство: ${_orderData['device_type'] ?? 'Не указано'}
+⚠️ Проблема: ${_orderData['problem'] ?? 'Не указана'}
+👤 Клиент: ${_orderData['client_name'] ?? 'Без имени'}
+📞 Телефон: ${_orderData['phone'] ?? 'Не указан'}
+💳 Оплата: ${_orderData['payment_method'] ?? 'Наличные'}
     '''.trim();
 
     showModalBottomSheet(
@@ -289,9 +310,9 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
 
       if (mounted) {
         setState(() {
-          widget.orderData['assigned_to'] = empPhone;
-          widget.orderData['assigned_name'] = empName;
-          widget.orderData['master_accepted'] = false;
+          _orderData['assigned_to'] = empPhone;
+          _orderData['assigned_name'] = empName;
+          _orderData['master_accepted'] = false;
         });
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Мастер $empName назначен!'), backgroundColor: Colors.green));
       }
@@ -313,9 +334,9 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
       });
       if (mounted) {
          setState(() {
-           widget.orderData['master_accepted'] = true;
-           widget.orderData['status'] = 'in_progress';
-           widget.orderData['accepted_at'] = Timestamp.now();
+           _orderData['master_accepted'] = true;
+           _orderData['status'] = 'in_progress';
+           _orderData['accepted_at'] = Timestamp.now();
          });
          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Заказ принят в работу!'), backgroundColor: Colors.green));
       }
@@ -375,7 +396,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
           if (!isTimely) updates['is_just_delayed'] = true;
 
           final newOrderRef = FirebaseFirestore.instance.collection('orders').doc();
-          Map<String, dynamic> newOrderData = Map<String, dynamic>.from(widget.orderData);
+          Map<String, dynamic> newOrderData = Map<String, dynamic>.from(_orderData);
           newOrderData.remove('status');
           newOrderData.remove('assigned_to');
           newOrderData.remove('assigned_name');
@@ -440,8 +461,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
       );
       if (picked != null) {
         await FirebaseFirestore.instance.collection('tasks').add({
-          'title': 'Связь с клиентом: ${widget.orderData['client_name']}',
-          'description': 'Узнать как работает ${widget.orderData['device_type']} после ремонта. Телефон: ${widget.orderData['phone']}',
+          'title': 'Связь с клиентом: ${_orderData['client_name']}',
+          'description': 'Узнать как работает ${_orderData['device_type']} после ремонта. Телефон: ${_orderData['phone']}',
           'due_date': Timestamp.fromDate(picked),
           'is_completed': false,
           'created_at': FieldValue.serverTimestamp(),
@@ -537,17 +558,29 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                         Navigator.pop(ctx);
                         setState(() => _isLoading = true);
                         try {
-                          await FirebaseFirestore.instance.collection('orders').doc(widget.orderId).update({
+                          final Map<String, dynamic> updatePayload = {
                             'status': 'awaiting_approval',
                             'options': optionsData,
                             'selected_option_index': FieldValue.delete(),
                             'has_unread_update': true,
-                          });
-                          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Варианты отправлены клиенту!'), backgroundColor: Colors.green));
+                          };
+                          final prevOptions = _orderData['options'];
+                          if (prevOptions is List && prevOptions.isNotEmpty) {
+                            updatePayload['history'] = FieldValue.arrayUnion([
+                              {
+                                'options': prevOptions,
+                                'archived_at': Timestamp.now(),
+                              }
+                            ]);
+                          }
+                          await FirebaseFirestore.instance.collection('orders').doc(widget.orderId).update(updatePayload);
+                          if (mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Варианты отправлены клиенту!'), backgroundColor: Colors.green));
+                          }
                         } catch(e) {
-                          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Ошибка: $e'), backgroundColor: Colors.red));
+                          if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Ошибка: $e'), backgroundColor: Colors.red));
                         } finally {
-                          setState(() => _isLoading = false);
+                          if (mounted) setState(() => _isLoading = false);
                         }
                       },
                       child: const Text('ОТПРАВИТЬ КЛИЕНТУ'),
@@ -615,16 +648,16 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    String status = widget.orderData['status'] ?? 'new';
+    String status = _orderData['status'] ?? 'new';
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
-    bool isAssignedMaster = widget.orderData['assigned_to'] == _myPhone;
-    bool isAwaitingAcceptance = widget.orderData['assigned_to'] != null && widget.orderData['master_accepted'] == false;
+    bool isAssignedMaster = _orderData['assigned_to'] == _myPhone;
+    bool isAwaitingAcceptance = _orderData['assigned_to'] != null && _orderData['master_accepted'] == false;
     bool isLockedForMe = isAwaitingAcceptance && isAssignedMaster;
 
     String formattedDate = '—';
-    if (widget.orderData['created_at'] != null) {
-       formattedDate = DateFormat('dd.MM.yyyy в HH:mm').format((widget.orderData['created_at'] as Timestamp).toDate());
+    if (_orderData['created_at'] != null) {
+       formattedDate = DateFormat('dd.MM.yyyy в HH:mm').format((_orderData['created_at'] as Timestamp).toDate());
     }
 
     return Scaffold(
@@ -662,7 +695,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                       children: [
                                         Icon(Icons.person, color: isDark ? Colors.grey[400] : Colors.blueGrey[400]),
                                         const SizedBox(width: 8),
-                                        Text('${widget.orderData['client_name'] ?? 'Без имени'}', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: isDark ? Colors.white : Colors.black87)),
+                                        Text('${_orderData['client_name'] ?? 'Без имени'}', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: isDark ? Colors.white : Colors.black87)),
                                       ],
                                     ),
                                     if (!widget.fromProfile) const Icon(Icons.chevron_right, color: Colors.grey), 
@@ -675,20 +708,25 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                 children: [
                                   const Icon(Icons.phone, size: 18, color: Colors.grey),
                                   const SizedBox(width: 8),
-                                  Text('${widget.orderData['phone'] ?? 'Не указан'}', style: TextStyle(fontSize: 16, color: isDark ? Colors.white70 : Colors.black87)),
+                                  Text('${_orderData['phone'] ?? 'Не указан'}', style: TextStyle(fontSize: 16, color: isDark ? Colors.white70 : Colors.black87)),
                                   const Spacer(),
-                                  if (widget.orderData['phone'] != null) ...[
+                                  if (_orderData['phone'] != null) ...[
                                     IconButton(
                                       icon: const Icon(Icons.call, color: Colors.green),
-                                      onPressed: () => launchUrl(Uri.parse('tel:${widget.orderData['phone']}')),
+                                      onPressed: () => launchUrl(Uri.parse('tel:${_orderData['phone']}')),
                                     ),
                                     IconButton(
                                       icon: const Icon(Icons.chat, color: Colors.blue),
-                                      onPressed: () {
-                                        Navigator.push(context, MaterialPageRoute(builder: (_) => PrivateChatScreen(
-                                          roomId: widget.orderData['phone'] ?? 'unknown',
-                                          targetName: widget.orderData['client_name'] ?? 'Клиент',
-                                        )));
+                                      onPressed: () async {
+                                        final phone = _orderData['phone']?.toString() ?? '';
+                                        if (phone.isEmpty) return;
+                                        final roomId = await getOrCreateClientChatRoom(phone);
+                                        if (context.mounted) {
+                                          Navigator.push(context, MaterialPageRoute(builder: (_) => PrivateChatScreen(
+                                            roomId: roomId,
+                                            targetName: _orderData['client_name'] ?? 'Клиент',
+                                          )));
+                                        }
                                       },
                                     ),
                                   ]
@@ -714,7 +752,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                       children: [
                                         Expanded(
-                                          child: Text('Устройство: ${widget.orderData['device_type'] ?? 'Не указано'}', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black87)),
+                                          child: Text('Устройство: ${_orderData['device_type'] ?? 'Не указано'}', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black87)),
                                         ),
                                         IconButton(icon: const Icon(Icons.edit, size: 20, color: Colors.blueGrey), onPressed: _showEditOrderDialog, padding: EdgeInsets.zero, constraints: const BoxConstraints()),
                                       ],
@@ -725,14 +763,14 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                       children: [
                                         const Icon(Icons.warning_amber_rounded, color: Colors.deepOrange, size: 20),
                                         const SizedBox(width: 8),
-                                        Expanded(child: Text('${widget.orderData['problem'] ?? 'Не указана'}', style: TextStyle(fontSize: 15, color: isDark ? Colors.white : Colors.black87))),
+                                        Expanded(child: Text('${_orderData['problem'] ?? 'Не указана'}', style: TextStyle(fontSize: 15, color: isDark ? Colors.white : Colors.black87))),
                                       ],
                                     ),
                                   ],
                                 ),
                               ),
                               
-                              if (widget.orderData['assigned_name'] != null) ...[
+                              if (_orderData['assigned_name'] != null) ...[
                                 const SizedBox(height: 12),
                                 Container(
                                   padding: const EdgeInsets.all(12),
@@ -741,7 +779,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                     children: [
                                       Icon(Icons.engineering, color: isDark ? Colors.blueGrey[300] : Colors.blueGrey),
                                       const SizedBox(width: 8),
-                                      Text('Мастер: ${widget.orderData['assigned_name']}', style: TextStyle(fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black87)),
+                                      Text('Мастер: ${_orderData['assigned_name']}', style: TextStyle(fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black87)),
                                     ]
                                   ),
                                 )
@@ -751,7 +789,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                         ),
                       ),
                       
-                      if (widget.orderData['assigned_to'] == null) ...[
+                      if (_orderData['assigned_to'] == null) ...[
                         const SizedBox(height: 16),
                         OutlinedButton.icon(
                           style: OutlinedButton.styleFrom(
@@ -787,6 +825,13 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                             ],
                           ),
                         ),
+                        const SizedBox(height: 12),
+                        OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 14), side: const BorderSide(color: Colors.orange), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
+                          onPressed: _showTorgBottomSheet,
+                          icon: const Icon(Icons.local_offer, color: Colors.orange),
+                          label: const Text('ПРЕДЛОЖИТЬ ДРУГИЕ ВАРИАНТЫ (НОВЫЙ РАУНД)', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.orange)),
+                        ),
                       ],
 
                       if (status == 'in_progress') ...[
@@ -801,7 +846,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                             ],
                           ),
                         ),
-                        _buildAuditTrail(widget.orderData, isDark),
+                        _buildAuditTrail(_orderData, isDark),
                       ],
 
                       if (status == 'completed') ...[
@@ -816,7 +861,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                             ],
                           ),
                         ),
-                        _buildAuditTrail(widget.orderData, isDark),
+                        _buildAuditTrail(_orderData, isDark),
                       ],
 
                       if (status == 'canceled') ...[
@@ -832,7 +877,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     const Text('Заказ отменен', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.red, fontSize: 16)),
-                                    if (widget.orderData['cancel_reason'] != null) Text('Причина: ${widget.orderData['cancel_reason']}', style: TextStyle(color: Colors.red[800], fontSize: 14)),
+                                    if (_orderData['cancel_reason'] != null) Text('Причина: ${_orderData['cancel_reason']}', style: TextStyle(color: Colors.red[800], fontSize: 14)),
                                   ],
                                 )
                               ),
@@ -869,7 +914,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                       ),
 
                       // ВСТРОЕННЫЕ ЧЕКБОКСЫ ЗАКРЫТИЯ ЗАКАЗА
-                      if (status == 'in_progress' && widget.orderData['assigned_to'] != null) ...[
+                      if (status == 'in_progress' && _orderData['assigned_to'] != null) ...[
                         const SizedBox(height: 40),
                         Container(
                           padding: const EdgeInsets.all(16),

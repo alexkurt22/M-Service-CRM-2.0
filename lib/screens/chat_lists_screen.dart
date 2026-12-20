@@ -86,10 +86,14 @@ class _ClientChatsListScreenState extends State<ClientChatsListScreen> {
               final data = rooms[i].data() as Map<String, dynamic>;
               final participants = data['participants'] as List<dynamic>? ?? [];
               String clientPhone = 'Клиент';
-              if (participants.isNotEmpty) clientPhone = participants.firstWhere((p) => p != _myPhone, orElse: () => participants.last).toString();
+              if (participants.isNotEmpty) {
+                clientPhone = participants
+                    .firstWhere((p) => p != _myPhone && p != 'admin', orElse: () => participants.last)
+                    .toString();
+              }
 
               int unreadCount = data['unread_count'] as int? ?? 0;
-              bool isClientSender = data['last_sender'] != _myPhone;
+              bool isClientSender = data['last_sender'] == clientPhone;
 
               return FutureBuilder<QuerySnapshot>(
                 future: FirebaseFirestore.instance.collection('clients').where('phone', isEqualTo: clientPhone).limit(1).get(),

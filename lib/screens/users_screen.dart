@@ -4,7 +4,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart'; 
 import 'private_chat_screen.dart'; 
 import 'import_clients_screen.dart';
-import 'client_profile_screen.dart'; 
+import 'client_profile_screen.dart';
+import '../utils/chat_helper.dart';
+import '../utils/phone_helper.dart';
 import 'package:intl/intl.dart'; // Нужно для форматирования даты
 
 class UsersScreen extends StatefulWidget {
@@ -166,26 +168,7 @@ class _UsersScreenState extends State<UsersScreen> {
   }
 
   Future<void> _openPrivateChat(BuildContext context, String targetPhone, String targetName) async {
-    final prefs = await SharedPreferences.getInstance();
-    final myPhone = prefs.getString('employee_phone') ?? 'admin';
-
-    List<String> participants = [myPhone, targetPhone];
-    participants.sort();
-    String roomId = 'private_${participants[0]}_${participants[1]}';
-
-    final roomRef = FirebaseFirestore.instance.collection('chat_rooms').doc(roomId);
-    final doc = await roomRef.get();
-
-    if (!doc.exists) {
-      await roomRef.set({
-        'type': 'private',
-        'participants': participants,
-        'created_at': FieldValue.serverTimestamp(),
-        'last_message': 'Чат создан',
-        'last_message_time': FieldValue.serverTimestamp(),
-      });
-    }
-
+    final roomId = await getOrCreateClientChatRoom(targetPhone);
     if (context.mounted) {
       Navigator.push(context, MaterialPageRoute(
         builder: (_) => PrivateChatScreen(roomId: roomId, targetName: targetName)
@@ -209,20 +192,31 @@ class _UsersScreenState extends State<UsersScreen> {
           builder: (context, setModalState) {
             
             void checkPhone(String currentPhone) async {
-              if (currentPhone.length < 11) {
+              final normalized = normalizeTmPhone(currentPhone);
+              if (normalized == null) {
                 setModalState(() => warningMessage = '');
                 return;
               }
               setModalState(() { isChecking = true; warningMessage = ''; });
-              
-              final existingCheck = await FirebaseFirestore.instance
+
+              final directDoc = await FirebaseFirestore.instance
                   .collection('clients')
-                  .where('phone', isEqualTo: currentPhone)
+                  .doc(normalized)
                   .get();
+              final existingCheck = directDoc.exists
+                  ? null
+                  : await FirebaseFirestore.instance
+                      .collection('clients')
+                      .where('phone', isEqualTo: normalized)
+                      .limit(1)
+                      .get();
 
               setModalState(() {
                 isChecking = false;
-                if (existingCheck.docs.isNotEmpty) {
+                if (directDoc.exists) {
+                  final clientName = directDoc.data()?['name'] ?? 'Неизвестно';
+                  warningMessage = 'Этот номер уже принадлежит клиенту: $clientName';
+                } else if (existingCheck != null && existingCheck.docs.isNotEmpty) {
                   final clientName = existingCheck.docs.first.data()['name'] ?? 'Неизвестно';
                   warningMessage = 'Этот номер уже принадлежит клиенту: $clientName';
                 }
@@ -282,23 +276,28 @@ class _UsersScreenState extends State<UsersScreen> {
                   style: ElevatedButton.styleFrom(backgroundColor: warningMessage.isNotEmpty ? Colors.grey : Colors.blueGrey[900]),
                   onPressed: (isSaving || warningMessage.isNotEmpty) ? null : () async {
                     final name = nameController.text.trim();
-                    final phone = phoneController.text.trim();
+                    final normalizedPhone = normalizeTmPhone(phoneController.text.trim());
 
-                    if (name.isEmpty || phone.isEmpty || phone.length < 8) {
-                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Заполните корректно Телефон и Имя')));
+                    if (name.isEmpty || normalizedPhone == null) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('Укажите имя и корректный номер (+993 + коды 60–65, 70–72)')),
+                      );
                       return;
                     }
 
                     setModalState(() => isSaving = true);
 
                     try {
-                      await FirebaseFirestore.instance.collection('clients').add({
+                      await FirebaseFirestore.instance
+                          .collection('clients')
+                          .doc(normalizedPhone)
+                          .set({
                         'name': name,
-                        'phone': phone,
+                        'phone': normalizedPhone,
                         'is_offline': true, 
                         'is_approved': false,
                         'created_at': FieldValue.serverTimestamp(),
-                      });
+                      }, SetOptions(merge: true));
 
                       Navigator.pop(context);
                       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Оффлайн клиент успешно добавлен!'), backgroundColor: Colors.green));

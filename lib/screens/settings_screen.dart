@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../main.dart' show crmThemeNotifier;
 import 'categories_management_screen.dart'; 
 import 'catalog_editor_screen.dart'; 
 import 'employees_management_screen.dart'; 
@@ -21,11 +22,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _pushOnNegotiation = true;
   bool _pushOnBonus = true;
   bool _pushOnChat = true;
+  bool _isWelcomeBonusEnabled = false;
   bool _isDarkMode = false;
 
-  String _userRole = 'master'; // По умолчанию считаем мастером для безопасности
+  String _userRole = 'Исполнитель (Мастер)'; // По умолчанию считаем мастером для безопасности
+  List<dynamic> _userPermissions = [];
   bool _isLoading = true;
   bool _isSaving = false;
+
+  bool get _isAdmin {
+    final lower = _userRole.toLowerCase();
+    return _userRole == 'Владелец' ||
+        _userRole == 'Администратор' ||
+        _userRole == 'Менеджер' ||
+        lower == 'admin' ||
+        _userPermissions.contains('manage_settings');
+  }
 
   @override
   void initState() {
@@ -50,18 +62,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
       if (myPhone.isNotEmpty) {
         final empDoc = await FirebaseFirestore.instance.collection('employees').doc(myPhone).get();
         if (empDoc.exists && empDoc.data() != null) {
-          _userRole = (empDoc.data()!['role'] ?? 'master').toString().toLowerCase();
+          _userRole = (empDoc.data()!['role'] ?? 'Исполнитель (Мастер)').toString();
+          _userPermissions = empDoc.data()!['permissions'] ?? [];
         }
       }
 
       // 2. Если это Админ/Владелец, загружаем системные настройки
-      if (_userRole != 'master') {
+      if (_isAdmin) {
         final loyaltyDoc = await FirebaseFirestore.instance.collection('settings').doc('loyalty').get();
         if (loyaltyDoc.exists && loyaltyDoc.data() != null) {
           final data = loyaltyDoc.data()!;
+          _isWelcomeBonusEnabled = data['is_welcome_bonus_enabled'] ?? false;
           _welcomeController.text = (data['welcome_points'] ?? 10).toString();
           _discountController.text = (data['max_discount_percent'] ?? 30).toString();
         } else {
+          _isWelcomeBonusEnabled = false;
           _welcomeController.text = '10';
           _discountController.text = '30';
         }
@@ -84,17 +99,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _toggleTheme(bool value) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool('is_dark_mode', value);
+    crmThemeNotifier.value = value ? ThemeMode.dark : ThemeMode.light;
     setState(() {
       _isDarkMode = value;
     });
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Тема изменена. Перезапустите приложение, чтобы применить ко всем экранам.'),
-          duration: Duration(seconds: 3),
-        )
-      );
-    }
   }
 
   Future<void> _saveAllSettings() async {
@@ -111,6 +119,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       WriteBatch batch = db.batch();
 
       batch.set(db.collection('settings').doc('loyalty'), {
+        'is_welcome_bonus_enabled': _isWelcomeBonusEnabled,
         'welcome_points': welcome,
         'max_discount_percent': discount,
         'updated_at': FieldValue.serverTimestamp(),
@@ -145,7 +154,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final bool isAdmin = _userRole != 'master'; // Проверка роли
+    final bool isAdmin = _isAdmin; // Проверка роли
 
     return Scaffold(
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
@@ -171,7 +180,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   child: SwitchListTile(
                     secondary: Icon(_isDarkMode ? Icons.dark_mode : Icons.light_mode, color: _isDarkMode ? Colors.amber : Colors.blue),
                     title: Text('Тёмная тема', style: TextStyle(fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black87)),
-                    subtitle: Text('Применится после перезапуска', style: TextStyle(color: isDark ? Colors.white54 : Colors.grey[600])),
+                    subtitle: Text('Переключается мгновенно', style: TextStyle(color: isDark ? Colors.white54 : Colors.grey[600])),
                     activeColor: Colors.orange,
                     value: _isDarkMode,
                     onChanged: (val) {
@@ -305,7 +314,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text('Автоматические правила', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: isDark ? Colors.white : Colors.black87)),
-                          const SizedBox(height: 16),
+                          const SizedBox(height: 8),
+                          SwitchListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: Text('Приветственный бонус', style: TextStyle(fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black87)),
+                            subtitle: Text('Начислять новым клиентам при регистрации', style: TextStyle(color: isDark ? Colors.white54 : Colors.grey[600], fontSize: 12)),
+                            activeColor: Colors.green,
+                            value: _isWelcomeBonusEnabled,
+                            onChanged: (val) => setState(() => _isWelcomeBonusEnabled = val),
+                          ),
+                          const SizedBox(height: 12),
                           TextField(
                             controller: _welcomeController,
                             keyboardType: TextInputType.number,

@@ -37,6 +37,8 @@ jobs:
             var additions = '''
             <queries><intent><action android:name="android.intent.action.VIEW"/><data android:scheme="sms"/></intent></queries>
             <uses-permission android:name="android.permission.CAMERA" />
+            <uses-feature android:name="android.hardware.camera" android:required="false" />
+            <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
             <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
             <application
             ''';
@@ -70,6 +72,16 @@ jobs:
           -keep class com.google.type.** { *; }
           -dontwarn com.google.rpc.**
           -dontwarn com.google.type.**
+
+          # CameraX & ML Kit Barcode Scanning (mobile_scanner)
+          -keep class androidx.camera.** { *; }
+          -dontwarn androidx.camera.**
+          -keep class com.google.mlkit.** { *; }
+          -dontwarn com.google.mlkit.**
+          -keep class com.google.android.gms.vision.** { *; }
+          -dontwarn com.google.android.gms.vision.**
+          -keep class dev.steenbakker.mobile_scanner.** { *; }
+          -dontwarn dev.steenbakker.mobile_scanner.**
           EOF
 
       - name: Fix Android SDK versions and kill JNI bug
@@ -87,12 +99,19 @@ jobs:
           
           find /home/runner/.pub-cache/hosted -path "*/jni-*/android/build.gradle" -exec perl -0777 -pi -e 's/kotlin\s*\{[^}]*\}//g' {} + || true
 
-      # === ГЕНЕРАЦИЯ КЛЮЧА ПОДПИСИ ===
+      # === ПОСТОЯННЫЙ КЛЮЧ ПОДПИСИ (KEYSTORE_BASE64 + KEYSTORE_PASSWORD) ===
       - name: Configure Android Signing
         env:
+          KEYSTORE_SECRET: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           GOOGLE_SERVICES: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
-          # Умная проверка для Google Services JSON
+          if [ -z "$KEYSTORE_SECRET" ] || [ -z "$KEYSTORE_PASSWORD" ]; then
+            echo "::error::Задайте секреты KEYSTORE_BASE64 и KEYSTORE_PASSWORD в GitHub Secrets репозитория M-Service-CRM-2.0!"
+            exit 1
+          fi
+
+          # Умная проверка для Google Services JSON (опционально)
           if [ -n "$GOOGLE_SERVICES" ]; then
             if echo "$GOOGLE_SERVICES" | tr -d '\n\r ' | base64 -d > /dev/null 2>&1; then
               echo "$GOOGLE_SERVICES" | tr -d '\n\r ' | base64 -d > android/app/google-services.json
@@ -100,10 +119,11 @@ jobs:
               echo "$GOOGLE_SERVICES" > android/app/google-services.json
             fi
           fi
-          
-          # СОЗДАЕМ ОДНОРАЗОВЫЙ КЛЮЧ (KEYSTORE ИЗ СЕКРЕТОВ БОЛЬШЕ НЕ НУЖЕН!)
-          keytool -genkey -v -keystore android/app/upload-keystore.jks -keyalg RSA -keysize 2048 -validity 1000 -alias upload -storepass mservice123 -keypass mservice123 -dname "CN=Test, OU=Test, O=MService, L=Ashgabat, S=Ahal, C=TM"
-          
+
+          echo -n "$KEYSTORE_SECRET" | tr -d '\n\r ' | base64 -d > android/app/upload-keystore.jks
+
+          printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=upload\nstoreFile=upload-keystore.jks\n' "$KEYSTORE_PASSWORD" "$KEYSTORE_PASSWORD" > android/key.properties
+
           cat << 'EOF' > setup_signing.dart
           import 'dart:io';
           void main() {
@@ -111,22 +131,49 @@ jobs:
             var gradle = File('android/app/build.gradle');
             if (kts.existsSync()) {
               var text = kts.readAsStringSync();
+              text = 'import java.util.Properties\nimport java.io.FileInputStream\n' + text;
+              text = text.replaceFirst(
+                'android {',
+                'val keystoreProperties = Properties()\nval keystorePropertiesFile = rootProject.file("key.properties")\nif (keystorePropertiesFile.exists()) {\n    keystoreProperties.load(FileInputStream(keystorePropertiesFile))\n}\n\nandroid {'
+              );
               text = text.replaceFirst(
                 'buildTypes {',
-                'signingConfigs {\n        create("release") {\n            storeFile = file("upload-keystore.jks")\n            storePassword = "mservice123"\n            keyAlias = "upload"\n            keyPassword = "mservice123"\n        }\n    }\n    buildTypes {'
+                'signingConfigs {\n        create("release") {\n            storeFile = file(keystoreProperties.getProperty("storeFile"))\n            storePassword = keystoreProperties.getProperty("storePassword")\n            keyAlias = keystoreProperties.getProperty("keyAlias")\n            keyPassword = keystoreProperties.getProperty("keyPassword")\n        }\n    }\n    buildTypes {'
               );
-              text = text.replaceAll('signingConfigs.getByName("debug")', 'signingConfigs.getByName("release")');
-              text = text.replaceAll('signingConfig = signingConfigs.debug', 'signingConfig = signingConfigs.getByName("release")\n            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")');
+              text = text.replaceAll(
+                'signingConfig = signingConfigs.getByName("debug")',
+                'signingConfig = signingConfigs.getByName("release")\n            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")'
+              );
+              text = text.replaceAll(
+                'signingConfig = signingConfigs.debug',
+                'signingConfig = signingConfigs.getByName("release")\n            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")'
+              );
+              if (!text.contains('create("release")') || !text.contains('signingConfigs.getByName("release")') || !text.contains('proguard-rules.pro')) {
+                stderr.writeln('ERROR: Failed to patch build.gradle.kts for release signing / proguard!');
+                exit(1);
+              }
               kts.writeAsStringSync(text);
+              stdout.writeln('OK: Patched android/app/build.gradle.kts with release signing (key.properties) and proguard-rules.pro');
             } else if (gradle.existsSync()) {
               var text = gradle.readAsStringSync();
               text = text.replaceFirst(
-                'buildTypes {',
-                'signingConfigs {\n        release {\n            storeFile file("upload-keystore.jks")\n            storePassword "mservice123"\n            keyAlias "upload"\n            keyPassword "mservice123"\n        }\n    }\n    buildTypes {'
+                'android {',
+                'def keystoreProperties = new Properties()\ndef keystorePropertiesFile = rootProject.file("key.properties")\nif (keystorePropertiesFile.exists()) {\n    keystoreProperties.load(new FileInputStream(keystorePropertiesFile))\n}\n\nandroid {'
               );
-              text = text.replaceAll('signingConfig signingConfigs.debug', 'signingConfig signingConfigs.release');
+              text = text.replaceFirst(
+                'buildTypes {',
+                'signingConfigs {\n        release {\n            storeFile file(keystoreProperties["storeFile"])\n            storePassword keystoreProperties["storePassword"]\n            keyAlias keystoreProperties["keyAlias"]\n            keyPassword keystoreProperties["keyPassword"]\n        }\n    }\n    buildTypes {'
+              );
               text = text.replaceAll('signingConfig signingConfigs.debug', 'signingConfig signingConfigs.release\n            proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"');
+              if (!text.contains('signingConfigs.release') || !text.contains('proguard-rules.pro')) {
+                stderr.writeln('ERROR: Failed to patch build.gradle for release signing / proguard!');
+                exit(1);
+              }
               gradle.writeAsStringSync(text);
+              stdout.writeln('OK: Patched android/app/build.gradle with release signing (key.properties) and proguard-rules.pro');
+            } else {
+              stderr.writeln('ERROR: Neither build.gradle.kts nor build.gradle found!');
+              exit(1);
             }
           }
           EOF

@@ -4,7 +4,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:intl/intl.dart'; 
 import 'private_chat_screen.dart';
-import 'order_details_screen.dart'; 
+import 'order_details_screen.dart';
+import '../utils/chat_helper.dart';
 
 class ClientProfileScreen extends StatefulWidget {
   final String clientId;
@@ -30,24 +31,7 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
   }
 
   Future<void> _openPrivateChat(String targetPhone, String targetName) async {
-    final prefs = await SharedPreferences.getInstance();
-    final myPhone = prefs.getString('employee_phone') ?? 'admin';
-    List<String> participants = [myPhone, targetPhone];
-    participants.sort();
-    String roomId = 'private_${participants[0]}_${participants[1]}';
-
-    final roomRef = FirebaseFirestore.instance.collection('chat_rooms').doc(roomId);
-    final doc = await roomRef.get();
-    if (!doc.exists) {
-      await roomRef.set({
-        'type': 'private',
-        'participants': participants,
-        'created_at': FieldValue.serverTimestamp(),
-        'last_message': 'Чат создан',
-        'last_message_time': FieldValue.serverTimestamp(),
-      });
-    }
-
+    final roomId = await getOrCreateClientChatRoom(targetPhone);
     if (mounted) {
       Navigator.push(context, MaterialPageRoute(builder: (_) => PrivateChatScreen(roomId: roomId, targetName: targetName)));
     }
@@ -193,9 +177,9 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
           if (clientSnap.hasData && clientSnap.data!.exists) {
             final clientMap = clientSnap.data!.data() as Map<String, dynamic>?;
             if (clientMap != null) {
-              currentRefills = clientMap['cartridge_refills'] ?? 0;
-              currentBonuses = clientMap['points'] ?? 0;
-              lastActive = clientMap['last_active'] as Timestamp?;
+              currentRefills = ((clientMap['cartridge_refills'] ?? 0) as num).toInt();
+              currentBonuses = ((clientMap['bonus_points'] ?? clientMap['points'] ?? 0) as num).toInt();
+              lastActive = (clientMap['last_seen'] ?? clientMap['last_active']) as Timestamp?;
               isDeleted = clientMap['app_deleted'] == true;
             }
           }

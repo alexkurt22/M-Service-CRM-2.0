@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:convert';
 import 'dart:typed_data';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:image_picker/image_picker.dart';
@@ -17,6 +18,37 @@ class StoreManagementScreen extends StatefulWidget {
 class _StoreManagementScreenState extends State<StoreManagementScreen> {
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
+
+  Future<bool> _ensureCameraPermission() async {
+    var status = await Permission.camera.status;
+    if (!status.isGranted) {
+      status = await Permission.camera.request();
+    }
+    if (status.isGranted) return true;
+
+    if (!mounted) return false;
+    if (status.isPermanentlyDenied) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text('Доступ к камере заблокирован. Откройте настройки приложения.'),
+          backgroundColor: Colors.red[700],
+          action: SnackBarAction(
+            label: 'НАСТРОЙКИ',
+            textColor: Colors.white,
+            onPressed: () => openAppSettings(),
+          ),
+        ),
+      );
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Нет доступа к камере! Разрешите доступ для сканирования.'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
+    return false;
+  }
 
   // УНИВЕРСАЛЬНАЯ ФУНКЦИЯ: ДОБАВЛЕНИЕ ИЛИ РЕДАКТИРОВАНИЕ
   void _showProductDialog({DocumentSnapshot? existingDoc}) {
@@ -52,24 +84,26 @@ class _StoreManagementScreenState extends State<StoreManagementScreen> {
 
     // === ИНТЕГРАЦИЯ НОВОГО СКАНЕРА ПРИ ДОБАВЛЕНИИ ТОВАРА ===
     Future<void> openBarcodeScanner(StateSetter setModalState) async {
-      var status = await Permission.camera.request();
-      if (status.isGranted) {
-        if (!context.mounted) return;
-        
-        // Открываем наш новый экран сканирования
-        final result = await Navigator.push(
-          context,
-          MaterialPageRoute(builder: (context) => const SimpleBarcodeScannerPage()),
-        );
-        
-        // Если вернулся результат, записываем его в текстовое поле
-        if (result != null && result is String && result.isNotEmpty) {
-          setModalState(() => barcodeController.text = result);
-        }
-      } else {
+      if (kIsWeb || Platform.isWindows) {
         if (context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Нет доступа к камере! Разрешите в настройках.'), backgroundColor: Colors.red));
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Сканер камеры доступен только на Android. На ПК введите штрихкод вручную или через USB-сканер.'),
+            ),
+          );
         }
+        return;
+      }
+      final hasPermission = await _ensureCameraPermission();
+      if (!hasPermission || !context.mounted) return;
+
+      final result = await Navigator.push(
+        context,
+        MaterialPageRoute(builder: (context) => const SimpleBarcodeScannerPage()),
+      );
+
+      if (result != null && result is String && result.isNotEmpty) {
+        setModalState(() => barcodeController.text = result);
       }
     }
 
@@ -273,25 +307,29 @@ class _StoreManagementScreenState extends State<StoreManagementScreen> {
 
   // === ИНТЕГРАЦИЯ НОВОГО СКАНЕРА ДЛЯ ПОИСКА ТОВАРОВ ===
   Future<void> _scanBarcodeForSearch() async {
-    var status = await Permission.camera.request();
-    if (status.isGranted) {
-      if (!mounted) return;
-      
-      final result = await Navigator.push(
-        context,
-        MaterialPageRoute(builder: (context) => const SimpleBarcodeScannerPage()),
-      );
-      
-      if (result != null && result is String && result.isNotEmpty) {
-        setState(() {
-          _searchController.text = result;
-          _searchQuery = result.toLowerCase();
-        });
-      }
-    } else {
+    if (kIsWeb || Platform.isWindows) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Нет доступа к камере! Разрешите в настройках.'), backgroundColor: Colors.red));
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Сканер камеры доступен только на Android. На ПК введите штрихкод в строку поиска или используйте USB-сканер.'),
+          ),
+        );
       }
+      return;
+    }
+    final hasPermission = await _ensureCameraPermission();
+    if (!hasPermission || !mounted) return;
+
+    final result = await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (context) => const SimpleBarcodeScannerPage()),
+    );
+
+    if (result != null && result is String && result.isNotEmpty) {
+      setState(() {
+        _searchController.text = result;
+        _searchQuery = result.toLowerCase();
+      });
     }
   }
 
@@ -468,7 +506,7 @@ class _StoreManagementScreenState extends State<StoreManagementScreen> {
   }
 }
 
-// === НОВЫЙ ЭКРАН СКАНЕРА (MOBILE_SCANNER) ===
+// === ЭКРАН СКАНЕРА (MOBILE_SCANNER 7.x С КОНТРОЛЛЕРОМ И КАСТОМНЫМ ERROR BUILDER) ===
 class SimpleBarcodeScannerPage extends StatefulWidget {
   const SimpleBarcodeScannerPage({super.key});
 
@@ -477,24 +515,114 @@ class SimpleBarcodeScannerPage extends StatefulWidget {
 }
 
 class _SimpleBarcodeScannerPageState extends State<SimpleBarcodeScannerPage> {
-  bool _isScanned = false; // Защита от двойного считывания
+  // autoStart: true по умолчанию — виджет MobileScanner сам запускает камеру 1 раз (без двойного start())
+  late final MobileScannerController _controller;
+  bool _isScanned = false;
+  bool _torchOn = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = MobileScannerController(
+      detectionSpeed: DetectionSpeed.normal,
+      facing: CameraFacing.back,
+      torchEnabled: false,
+    );
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Future<void> _restartCamera() async {
+    try {
+      await _controller.stop();
+    } catch (_) {}
+    try {
+      await _controller.start();
+    } catch (_) {}
+  }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      backgroundColor: Colors.black,
       appBar: AppBar(
         title: const Text('Наведите камеру на штрихкод', style: TextStyle(fontSize: 16)),
         backgroundColor: Colors.blueGrey[900],
         foregroundColor: Colors.white,
+        actions: [
+          IconButton(
+            icon: Icon(_torchOn ? Icons.flash_on : Icons.flash_off),
+            tooltip: 'Фонарик',
+            onPressed: () async {
+              try {
+                await _controller.toggleTorch();
+                if (mounted) setState(() => _torchOn = !_torchOn);
+              } catch (_) {}
+            },
+          ),
+        ],
       ),
       body: MobileScanner(
-        onDetect: (capture) {
-          if (_isScanned) return; // Если уже сосканировали, игнорируем остальные кадры
-          
+        controller: _controller,
+        errorBuilder: (BuildContext context, MobileScannerException error) {
+          final String codeName = error.errorCode.name;
+          final String details = error.errorDetails?.message ?? 'Подробности отсутствуют';
+          return Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24.0),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.error_outline, color: Colors.redAccent, size: 56),
+                  const SizedBox(height: 16),
+                  const Text(
+                    'Ошибка запуска камеры',
+                    style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Код: $codeName\n$details',
+                    style: const TextStyle(color: Colors.white70, fontSize: 13),
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 20),
+                  Wrap(
+                    spacing: 12,
+                    runSpacing: 8,
+                    alignment: WrapAlignment.center,
+                    children: [
+                      ElevatedButton.icon(
+                        onPressed: _restartCamera,
+                        icon: const Icon(Icons.refresh),
+                        label: const Text('Повторить'),
+                      ),
+                      if (error.errorCode == MobileScannerErrorCode.permissionDenied)
+                        OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(foregroundColor: Colors.white),
+                          onPressed: () => openAppSettings(),
+                          icon: const Icon(Icons.settings),
+                          label: const Text('Настройки'),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+        onDetect: (BarcodeCapture capture) {
+          if (_isScanned) return;
           final barcodes = capture.barcodes;
           if (barcodes.isNotEmpty && barcodes.first.rawValue != null) {
+            final value = barcodes.first.rawValue!;
             _isScanned = true;
-            Navigator.pop(context, barcodes.first.rawValue); // Возвращаемся и передаем код
+            _controller.stop();
+            Navigator.pop(context, value);
           }
         },
       ),

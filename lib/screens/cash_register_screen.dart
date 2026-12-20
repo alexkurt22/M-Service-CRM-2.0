@@ -15,7 +15,17 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
 
   String _myPhone = '';
   String _myName = '';
-  String _myRole = 'master'; // По умолчанию ограничиваем права
+  String _myRole = 'Исполнитель (Мастер)'; // По умолчанию ограничиваем права
+  List<dynamic> _myPermissions = [];
+
+  bool get _isAdminOrFinance {
+    final roleLower = _myRole.toLowerCase();
+    return _myRole == 'Владелец' ||
+        _myRole == 'Администратор' ||
+        _myRole == 'Менеджер' ||
+        roleLower == 'admin' ||
+        _myPermissions.contains('view_finance');
+  }
 
   @override
   void initState() {
@@ -32,7 +42,8 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
       if (doc.exists && mounted) {
         setState(() {
           _myName = doc.data()?['name'] ?? 'Мастер';
-          _myRole = doc.data()?['role'] ?? 'master'; // 'admin' или 'master'
+          _myRole = doc.data()?['role'] ?? 'Исполнитель (Мастер)';
+          _myPermissions = doc.data()?['permissions'] ?? [];
         });
       }
     }
@@ -60,7 +71,7 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
   void _showAddTransactionDialog() {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     String transactionCategory = 'expense'; // 'expense', 'real_debt', 'realization'
-    String selectedRegister = _myRole == 'admin' ? 'Дневная касса (Офис)' : 'Выездная касса ($_myName)';
+    String selectedRegister = _isAdminOrFinance ? 'Дневная касса (Офис)' : 'Выездная касса ($_myName)';
     
     final List<String> adminRegisters = ['Дневная касса (Офис)', 'Глобальная (Безнал/Счет)'];
     
@@ -151,7 +162,7 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
                   
                   if (transactionCategory == 'expense') ...[
                     const SizedBox(height: 16),
-                    if (_myRole == 'admin')
+                    if (_isAdminOrFinance)
                       DropdownButtonFormField<String>(
                         value: selectedRegister,
                         dropdownColor: Theme.of(context).cardColor,
@@ -196,7 +207,7 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
                   try {
                     String finalRegister = '';
                     if (transactionCategory == 'expense') {
-                       finalRegister = _myRole == 'admin' ? selectedRegister : 'Выездная касса ($_myPhone)';
+                       finalRegister = _isAdminOrFinance ? selectedRegister : 'Выездная касса ($_myPhone)';
                     } else {
                        finalRegister = transactionCategory == 'real_debt' ? 'Долг (Деньги)' : 'Долг (Реализация)';
                     }
@@ -246,7 +257,7 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
       appBar: AppBar(
         backgroundColor: Colors.green[700],
         foregroundColor: Colors.white,
-        title: Text(_myRole == 'admin' ? 'Касса предприятия' : 'Моя выездная касса', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+        title: Text(_isAdminOrFinance ? 'Касса предприятия' : 'Моя выездная касса', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
         actions: [
            IconButton(
              icon: const Icon(Icons.add, size: 30),
@@ -320,8 +331,8 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
                           double paid = double.tryParse(data['paid_amount']?.toString() ?? '0') ?? 0;
                           String method = (data['payment_method'] ?? 'Наличные').toString().toLowerCase();
                           
-                          // Если это админ - считаем всё
-                          if (_myRole == 'admin') {
+                          // Если это админ/владелец - считаем всё
+                          if (_isAdminOrFinance) {
                             if (method.contains('карта') || method.contains('терминал') || method.contains('перечисл') || method.contains('бонус')) {
                               adminNonCashTotal += paid;
                             } else {
@@ -330,8 +341,7 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
                           } 
                           // Если это мастер - считаем ТОЛЬКО наличку по ЕГО заказам
                           else {
-                            // Предполагаем, что в заказе есть master_phone или employee_phone
-                            String orderMaster = data['master_phone'] ?? data['employee_phone'] ?? '';
+                            String orderMaster = data['assigned_to'] ?? data['master_phone'] ?? data['employee_phone'] ?? '';
                             if (orderMaster == _myPhone && !method.contains('карта') && !method.contains('перечисл')) {
                               masterCashTotal += paid;
                             }
@@ -359,7 +369,7 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
 
                         // Траты считаются с учетом фильтра дат
                         if (_isWithinPeriod(createdAt) && type == 'expense') {
-                          if (_myRole == 'admin') {
+                          if (_isAdminOrFinance) {
                             if (register.contains('Глобальная')) {
                               adminExpensesGlobal += amount;
                             } else {
@@ -375,7 +385,7 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
                       }
                     }
 
-                    double actualCashOnHand = _myRole == 'admin' 
+                    double actualCashOnHand = _isAdminOrFinance 
                         ? (adminCashTotal - adminExpensesCash) 
                         : (masterCashTotal - masterExpenses);
 
@@ -384,7 +394,7 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
                       children: [
                         
                         // ===== БЛОК ДЛЯ АДМИНА =====
-                        if (_myRole == 'admin') ...[
+                        if (_isAdminOrFinance) ...[
                           const Text('КАССА ОФИСА (НАЛИЧНЫЕ)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.green, letterSpacing: 1.2)),
                           const SizedBox(height: 8),
                           Card(
@@ -428,7 +438,7 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
                         ],
 
                         // ===== БЛОК ДЛЯ МАСТЕРА =====
-                        if (_myRole != 'admin') ...[
+                        if (!_isAdminOrFinance) ...[
                            const Text('МОЯ ВЫЕЗДНАЯ КАССА', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.green, letterSpacing: 1.2)),
                            const SizedBox(height: 8),
                            Card(

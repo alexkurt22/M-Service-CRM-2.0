@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:flutter/services.dart'; 
+import 'package:flutter/services.dart';
+import '../utils/phone_helper.dart';
 
 class OfflineOrderScreen extends StatefulWidget {
   const OfflineOrderScreen({super.key});
@@ -79,7 +80,14 @@ class _OfflineOrderScreenState extends State<OfflineOrderScreen> {
     
     setState(() => _isLoading = true);
     
-    String finalPhone = '+993${_phoneController.text.trim()}';
+    final finalPhone = normalizeTmPhone(_phoneController.text.trim());
+    if (finalPhone == null) {
+      setState(() => _isLoading = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Неверный номер телефона'), backgroundColor: Colors.red),
+      );
+      return;
+    }
     String clientName = _nameController.text.trim();
     String problemDesc = _issueController.text.trim();
 
@@ -96,22 +104,27 @@ class _OfflineOrderScreenState extends State<OfflineOrderScreen> {
         'is_offline': true, 
       });
 
-      // 2. Проверяем, есть ли такой клиент в базе (если вводили вручную)
-      final clientQuery = await FirebaseFirestore.instance
+      // 2. Проверяем, есть ли такой клиент в базе (по doc(phone) и по полю phone)
+      final directClient = await FirebaseFirestore.instance
           .collection('clients')
-          .where('phone', isEqualTo: finalPhone)
+          .doc(finalPhone)
           .get();
-      
-      if (clientQuery.docs.isEmpty) {
-         // Клиент новый - создаем
-         await FirebaseFirestore.instance.collection('clients').doc(finalPhone).set({
+      if (!directClient.exists) {
+        final clientQuery = await FirebaseFirestore.instance
+            .collection('clients')
+            .where('phone', isEqualTo: finalPhone)
+            .limit(1)
+            .get();
+        if (clientQuery.docs.isEmpty) {
+          await FirebaseFirestore.instance.collection('clients').doc(finalPhone).set({
             'name': clientName,
             'phone': finalPhone,
-            'is_approved': true, 
+            'is_approved': true,
             'is_offline': true,
             'created_at': FieldValue.serverTimestamp(),
             'source': 'Оффлайн',
-         });
+          }, SetOptions(merge: true));
+        }
       }
 
       if (mounted) {
@@ -208,11 +221,8 @@ class _OfflineOrderScreenState extends State<OfflineOrderScreen> {
                       validator: (val) {
                         if (val == null || val.isEmpty) return 'Введите номер телефона';
                         if (val.length != 8) return 'Введите ровно 8 цифр (без +993)';
-                        
-                        final validCodes = ['60', '61', '62', '63', '64', '65', '71', '72'];
-                        final code = val.substring(0, 2);
-                        if (!validCodes.contains(code)) {
-                          return 'Неверный код оператора (доступны: 60-65, 71, 72)';
+                        if (!isValidTmShortPhone(val)) {
+                          return 'Неверный код оператора (доступны: 60–65, 70–72)';
                         }
                         return null;
                       },
