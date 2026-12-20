@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -6,6 +7,7 @@ import 'package:intl/intl.dart';
 import 'private_chat_screen.dart';
 import 'order_details_screen.dart';
 import '../utils/chat_helper.dart';
+import '../utils/debt_helper.dart';
 
 class ClientProfileScreen extends StatefulWidget {
   final String clientId;
@@ -20,6 +22,96 @@ class ClientProfileScreen extends StatefulWidget {
 class _ClientProfileScreenState extends State<ClientProfileScreen> {
   double _averageRating = 0.0;
   int _commentsCount = 0;
+
+  String _myPhone = 'admin';
+  String _myName = 'Администратор';
+  String _myRole = 'Сотрудник';
+  List<dynamic> _myPermissions = [];
+
+  bool get _canManageDebts => canManageOrdersAndDebts(_myRole, _myPermissions);
+
+  @override
+  void initState() {
+    super.initState();
+    _loadStaffRole();
+  }
+
+  Future<void> _loadStaffRole() async {
+    final prefs = await SharedPreferences.getInstance();
+    final phone = prefs.getString('employee_phone') ?? 'admin';
+    String name = 'Администратор';
+    String role = phone == 'admin' ? 'admin' : 'Сотрудник';
+    List<dynamic> perms = [];
+
+    if (phone != 'admin') {
+      try {
+        final doc = await FirebaseFirestore.instance
+            .collection('employees')
+            .doc(phone)
+            .get();
+        if (doc.exists) {
+          name = (doc.data()?['name'] ?? 'Сотрудник').toString();
+          role = (doc.data()?['role'] ?? 'Сотрудник').toString();
+          perms = (doc.data()?['permissions'] as List<dynamic>?) ?? [];
+        }
+      } catch (_) {}
+    }
+
+    if (mounted) {
+      setState(() {
+        _myPhone = phone;
+        _myName = name;
+        _myRole = role;
+        _myPermissions = perms;
+      });
+    }
+  }
+
+  void _showEditClientAddressDialog(String currentAddress) {
+    final ctrl = TextEditingController(text: currentAddress);
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(
+          currentAddress.isEmpty ? 'Добавить адрес' : 'Изменить адрес',
+          style: const TextStyle(fontWeight: FontWeight.bold),
+        ),
+        content: TextField(
+          controller: ctrl,
+          maxLines: 3,
+          autofocus: true,
+          decoration: const InputDecoration(
+            labelText: 'Адрес клиента',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Отмена', style: TextStyle(color: Colors.grey)),
+          ),
+          ElevatedButton(
+            onPressed: () async {
+              Navigator.pop(ctx);
+              await FirebaseFirestore.instance
+                  .collection('clients')
+                  .doc(widget.clientId)
+                  .set({'address': ctrl.text.trim()}, SetOptions(merge: true));
+              if (mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('Адрес сохранён'),
+                    backgroundColor: Colors.green,
+                  ),
+                );
+              }
+            },
+            child: const Text('Сохранить'),
+          ),
+        ],
+      ),
+    );
+  }
 
   Future<void> _makePhoneCall(String phoneNumber) async {
     final Uri launchUri = Uri(scheme: 'tel', path: phoneNumber);
@@ -173,6 +265,7 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
           int currentBonuses = 0;
           bool isDeleted = false;
           Timestamp? lastActive;
+          String clientAddress = (widget.clientData['address'] ?? '').toString().trim();
 
           if (clientSnap.hasData && clientSnap.data!.exists) {
             final clientMap = clientSnap.data!.data() as Map<String, dynamic>?;
@@ -181,6 +274,7 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
               currentBonuses = ((clientMap['bonus_points'] ?? clientMap['points'] ?? 0) as num).toInt();
               lastActive = (clientMap['last_seen'] ?? clientMap['last_active']) as Timestamp?;
               isDeleted = clientMap['app_deleted'] == true;
+              clientAddress = (clientMap['address'] ?? '').toString().trim();
             }
           }
 
@@ -280,6 +374,55 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
+                          // Адрес клиента
+                          Container(
+                            margin: const EdgeInsets.only(bottom: 12),
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                            decoration: BoxDecoration(
+                              color: isDark ? Colors.grey[850] : Colors.blueGrey[50],
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  Icons.location_on,
+                                  size: 20,
+                                  color: clientAddress.isNotEmpty ? Colors.redAccent : Colors.grey,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    clientAddress.isNotEmpty ? clientAddress : 'Адрес не указан',
+                                    style: TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: clientAddress.isNotEmpty ? FontWeight.w600 : FontWeight.normal,
+                                      color: clientAddress.isNotEmpty
+                                          ? (isDark ? Colors.white : Colors.black87)
+                                          : Colors.grey,
+                                    ),
+                                  ),
+                                ),
+                                if (clientAddress.isNotEmpty)
+                                  IconButton(
+                                    icon: const Icon(Icons.copy, size: 18, color: Colors.blue),
+                                    padding: EdgeInsets.zero,
+                                    constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                                    onPressed: () {
+                                      Clipboard.setData(ClipboardData(text: clientAddress));
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        const SnackBar(content: Text('Адрес скопирован!')),
+                                      );
+                                    },
+                                  ),
+                                IconButton(
+                                  icon: Icon(Icons.edit_location_alt_outlined, size: 20, color: Colors.orange[700]),
+                                  padding: EdgeInsets.zero,
+                                  constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                                  onPressed: () => _showEditClientAddressDialog(clientAddress),
+                                ),
+                              ],
+                            ),
+                          ),
                           // Кнопки связи
                           Row(
                             children: [
@@ -429,15 +572,20 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
                               
                               final orders = orderSnap.hasData ? orderSnap.data!.docs.toList() : [];
                               
-                              // Считаем LTV (общую сумму)
+                              // Считаем LTV (общую сумму) и общий долг клиента
                               double totalSpent = 0;
-                              int completedCount = 0;
-                              
+                              double totalDebt = 0;
+                              final List<QueryDocumentSnapshot> debtOrders = [];
+
                               for (var o in orders) {
                                 final oData = o.data() as Map<String, dynamic>;
                                 if (oData['status'] == 'completed') {
-                                  completedCount++;
-                                  totalSpent += double.tryParse(oData['price']?.toString() ?? '0') ?? 0;
+                                  totalSpent += parseOrderAmount(oData['price_num'] ?? oData['price']);
+                                  final d = getOrderDebt(oData);
+                                  if (d > 0) {
+                                    totalDebt += d;
+                                    debtOrders.add(o);
+                                  }
                                 }
                               }
 
@@ -484,6 +632,83 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
                                     ],
                                   ),
                                   const SizedBox(height: 12),
+
+                                  if (totalDebt > 0) ...[
+                                    Container(
+                                      padding: const EdgeInsets.all(14),
+                                      margin: const EdgeInsets.only(bottom: 12),
+                                      decoration: BoxDecoration(
+                                        color: isDark ? Colors.red[900]?.withOpacity(0.35) : Colors.red[50],
+                                        borderRadius: BorderRadius.circular(12),
+                                        border: Border.all(color: Colors.red, width: 1.5),
+                                      ),
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                                        children: [
+                                          Row(
+                                            children: [
+                                              const Icon(Icons.money_off_csred, color: Colors.red),
+                                              const SizedBox(width: 8),
+                                              Expanded(
+                                                child: Text(
+                                                  'НЕЗАКРЫТЫЙ ДОЛГ: ${formatOrderAmount(totalDebt)} TMT',
+                                                  style: TextStyle(
+                                                    fontWeight: FontWeight.w900,
+                                                    fontSize: 15,
+                                                    color: isDark ? Colors.red[200] : Colors.red[800],
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                          if (_canManageDebts) ...[
+                                            const SizedBox(height: 8),
+                                            ...debtOrders.map((dDoc) {
+                                              final dData = dDoc.data() as Map<String, dynamic>;
+                                              final dVal = getOrderDebt(dData);
+                                              final dTitle = (dData['problem'] ?? dData['device_type'] ?? 'Заказ').toString();
+                                              return Padding(
+                                                padding: const EdgeInsets.only(top: 6),
+                                                child: Row(
+                                                  children: [
+                                                    Expanded(
+                                                      child: Text(
+                                                        '$dTitle — ${formatOrderAmount(dVal)} TMT',
+                                                        maxLines: 1,
+                                                        overflow: TextOverflow.ellipsis,
+                                                        style: TextStyle(
+                                                          fontSize: 13,
+                                                          fontWeight: FontWeight.w600,
+                                                          color: isDark ? Colors.white : Colors.black87,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                    const SizedBox(width: 8),
+                                                    ElevatedButton(
+                                                      style: ElevatedButton.styleFrom(
+                                                        backgroundColor: Colors.green[600],
+                                                        foregroundColor: Colors.white,
+                                                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                                        minimumSize: Size.zero,
+                                                      ),
+                                                      onPressed: () => showPayDebtDialog(
+                                                        context: context,
+                                                        orderId: dDoc.id,
+                                                        orderData: dData,
+                                                        staffPhone: _myPhone,
+                                                        staffName: _myName,
+                                                      ),
+                                                      child: const Text('Оплатил долг', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                                                    ),
+                                                  ],
+                                                ),
+                                              );
+                                            }),
+                                          ],
+                                        ],
+                                      ),
+                                    ),
+                                  ],
 
                                   if (orders.isEmpty) 
                                     const Text('Нет истории заказов', style: TextStyle(color: Colors.grey))

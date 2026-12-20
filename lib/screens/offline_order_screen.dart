@@ -14,6 +14,7 @@ class _OfflineOrderScreenState extends State<OfflineOrderScreen> {
   final _formKey = GlobalKey<FormState>();
   final TextEditingController _nameController = TextEditingController();
   final TextEditingController _phoneController = TextEditingController();
+  final TextEditingController _addressController = TextEditingController();
   final TextEditingController _issueController = TextEditingController();
 
   bool _isLoading = false; 
@@ -27,6 +28,7 @@ class _OfflineOrderScreenState extends State<OfflineOrderScreen> {
   void dispose() {
     _nameController.dispose();
     _phoneController.dispose();
+    _addressController.dispose();
     _issueController.dispose();
     super.dispose();
   }
@@ -70,6 +72,7 @@ class _OfflineOrderScreenState extends State<OfflineOrderScreen> {
     setState(() {
       _phoneController.text = shortPhone;
       _nameController.text = data['name'] ?? '';
+      _addressController.text = (data['address'] ?? '').toString();
       _isClientSelectedFromDb = true; // Блокируем поле имени
       _suggestedClients = [];
     });
@@ -89,26 +92,29 @@ class _OfflineOrderScreenState extends State<OfflineOrderScreen> {
       return;
     }
     String clientName = _nameController.text.trim();
+    String clientAddress = _addressController.text.trim();
     String problemDesc = _issueController.text.trim();
 
     try {
       // 1. Создаем сам заказ
       await FirebaseFirestore.instance.collection('orders').add({
         'client_name': clientName,
-        'phone': finalPhone, 
-        'device_type': 'Оффлайн заказ', 
-        'problem': problemDesc, 
-        'status': 'new', 
+        'phone': finalPhone,
+        if (clientAddress.isNotEmpty) 'address': clientAddress,
+        'device_type': 'Оффлайн заказ',
+        'problem': problemDesc,
+        'status': 'new',
         'created_at': FieldValue.serverTimestamp(),
         'source': 'Оффлайн',
-        'is_offline': true, 
+        'is_offline': true,
+        'has_unread_update': false,
+        'has_debt': false,
       });
 
       // 2. Проверяем, есть ли такой клиент в базе (по doc(phone) и по полю phone)
-      final directClient = await FirebaseFirestore.instance
-          .collection('clients')
-          .doc(finalPhone)
-          .get();
+      final clientRef =
+          FirebaseFirestore.instance.collection('clients').doc(finalPhone);
+      final directClient = await clientRef.get();
       if (!directClient.exists) {
         final clientQuery = await FirebaseFirestore.instance
             .collection('clients')
@@ -116,14 +122,27 @@ class _OfflineOrderScreenState extends State<OfflineOrderScreen> {
             .limit(1)
             .get();
         if (clientQuery.docs.isEmpty) {
-          await FirebaseFirestore.instance.collection('clients').doc(finalPhone).set({
+          await clientRef.set({
             'name': clientName,
             'phone': finalPhone,
+            if (clientAddress.isNotEmpty) 'address': clientAddress,
             'is_approved': true,
             'is_offline': true,
             'created_at': FieldValue.serverTimestamp(),
             'source': 'Оффлайн',
           }, SetOptions(merge: true));
+        } else if (clientAddress.isNotEmpty) {
+          final existingDoc = clientQuery.docs.first;
+          final existingAddr = (existingDoc.data()['address'] ?? '').toString().trim();
+          if (existingAddr.isEmpty) {
+            await existingDoc.reference
+                .set({'address': clientAddress}, SetOptions(merge: true));
+          }
+        }
+      } else if (clientAddress.isNotEmpty) {
+        final existingAddr = (directClient.data()?['address'] ?? '').toString().trim();
+        if (existingAddr.isEmpty) {
+          await clientRef.set({'address': clientAddress}, SetOptions(merge: true));
         }
       }
 
@@ -207,6 +226,7 @@ class _OfflineOrderScreenState extends State<OfflineOrderScreen> {
                                     _isClientSelectedFromDb = false;
                                     _nameController.clear();
                                     _phoneController.clear();
+                                    _addressController.clear();
                                   });
                                 },
                                 tooltip: 'Сбросить выбор клиента',
@@ -279,7 +299,23 @@ class _OfflineOrderScreenState extends State<OfflineOrderScreen> {
                       validator: (val) => val == null || val.isEmpty ? 'Введите имя' : null,
                     ),
                     
-                    const SizedBox(height: 32),
+                    const SizedBox(height: 16),
+
+                    // --- 2.5. АДРЕС (НЕОБЯЗАТЕЛЬНО) ---
+                    TextFormField(
+                      controller: _addressController,
+                      style: TextStyle(color: isDark ? Colors.white : Colors.black87),
+                      decoration: InputDecoration(
+                        labelText: 'Адрес (необязательно)',
+                        labelStyle: TextStyle(color: isDark ? Colors.white54 : Colors.grey[700]),
+                        prefixIcon: Icon(Icons.location_on_outlined, color: isDark ? Colors.white54 : Colors.blueGrey),
+                        border: const OutlineInputBorder(),
+                        filled: true,
+                        fillColor: isDark ? Colors.grey[800] : Colors.white,
+                      ),
+                    ),
+
+                    const SizedBox(height: 24),
 
                     // --- 3. ОПИСАНИЕ ---
                     TextFormField(

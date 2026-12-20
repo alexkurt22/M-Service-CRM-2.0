@@ -8,8 +8,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 
 import '../main.dart' show logWindowsError;
+import '../utils/debt_helper.dart';
 import 'users_screen.dart';
 import 'orders_screen.dart';
+import 'debtors_screen.dart';
 import 'database_cleanup_screen.dart';
 import 'settings_screen.dart';
 import 'chat_lists_screen.dart';
@@ -661,6 +663,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
             (d.data() as Map<String, dynamic>)['has_unread_update'] == true)
         .length;
 
+    final bool canViewDebtors = canManageOrdersAndDebts(_myRole, _myPermissions);
+    final debtorsOrders = canViewDebtors
+        ? _ordersDocs.where((d) {
+            final data = d.data() as Map<String, dynamic>;
+            return data['status'] == 'completed' && getOrderDebt(data) > 0;
+          }).toList()
+        : <QueryDocumentSnapshot>[];
+
     // Срочные задачи из единой подписки _tasksDocs
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
@@ -872,7 +882,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         MaterialPageRoute(
                             builder: (_) => const OrdersScreen(
                                 status: 'in_progress',
-                                title: 'Готово к исполнению'))),
+                                title: 'В работе'))),
                   ),
                   _buildStatCard(
                     context: context,
@@ -892,6 +902,23 @@ class _DashboardScreenState extends State<DashboardScreen> {
                             builder: (_) => const OrdersScreen(
                                 status: 'archive', title: 'Архив'))),
                   ),
+                  if (canViewDebtors)
+                    _buildStatCard(
+                      context: context,
+                      isDark: isDark,
+                      title: 'Должники',
+                      icon: Icons.money_off_csred,
+                      color: Colors.red,
+                      child: _buildCountWidget(
+                        loaded: _ordersLoaded,
+                        count: debtorsOrders.length,
+                        color: isDark ? Colors.red[300]! : Colors.red[700]!,
+                      ),
+                      onTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                              builder: (_) => const DebtorsScreen())),
+                    ),
                 ],
               ),
               const SizedBox(height: 32),

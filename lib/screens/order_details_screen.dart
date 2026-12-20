@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -10,6 +9,8 @@ import 'package:url_launcher/url_launcher.dart';
 import 'client_profile_screen.dart';
 import 'private_chat_screen.dart';
 import '../utils/chat_helper.dart';
+import '../utils/debt_helper.dart';
+import '../widgets/drive_media_widgets.dart';
 
 class OrderDetailsScreen extends StatefulWidget {
   final String orderId;
@@ -34,12 +35,19 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
       'price': TextEditingController(),
     }
   ];
-  
+
   late TextEditingController _internalNotesCtrl;
   late Map<String, dynamic> _orderData;
   StreamSubscription<DocumentSnapshot>? _orderSub;
   bool _isLoading = false;
+
   String? _myPhone;
+  String _myName = 'Сотрудник';
+  String _myRole = 'Сотрудник';
+  List<dynamic> _myPermissions = [];
+
+  // Подтянутый адрес из профиля клиента (если в самом заказе пусто)
+  String _clientProfileAddress = '';
 
   // Контроллеры и состояния для встроенных чекбоксов закрытия
   bool _isTimely = false;
@@ -53,12 +61,23 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
   final TextEditingController _cancelReasonCtrl = TextEditingController();
   final TextEditingController _cancelSumCtrl = TextEditingController();
 
+  bool get _canManageOrders =>
+      canManageOrdersAndDebts(_myRole, _myPermissions);
+
+  String get _effectiveAddress {
+    final orderAddr = (_orderData['address'] ?? '').toString().trim();
+    if (orderAddr.isNotEmpty) return orderAddr;
+    return _clientProfileAddress.trim();
+  }
+
   @override
   void initState() {
     super.initState();
     _orderData = Map<String, dynamic>.from(widget.orderData);
-    _internalNotesCtrl = TextEditingController(text: _orderData['internal_notes'] ?? '');
+    _internalNotesCtrl =
+        TextEditingController(text: _orderData['internal_notes'] ?? '');
     _loadUserData();
+    _loadClientAddressFallback();
     _orderSub = FirebaseFirestore.instance
         .collection('orders')
         .doc(widget.orderId)
@@ -73,11 +92,61 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
 
   Future<void> _loadUserData() async {
     final prefs = await SharedPreferences.getInstance();
+    final phone = prefs.getString('employee_phone') ?? 'admin';
+    String name = 'Администратор';
+    String role = phone == 'admin' ? 'admin' : 'Сотрудник';
+    List<dynamic> perms = [];
+
+    if (phone != 'admin') {
+      try {
+        final doc = await FirebaseFirestore.instance
+            .collection('employees')
+            .doc(phone)
+            .get();
+        if (doc.exists) {
+          name = (doc.data()?['name'] ?? 'Сотрудник').toString();
+          role = (doc.data()?['role'] ?? 'Сотрудник').toString();
+          perms = (doc.data()?['permissions'] as List<dynamic>?) ?? [];
+        }
+      } catch (_) {}
+    }
+
     if (mounted) {
       setState(() {
-        _myPhone = prefs.getString('employee_phone');
+        _myPhone = phone;
+        _myName = name;
+        _myRole = role;
+        _myPermissions = perms;
       });
     }
+  }
+
+  Future<void> _loadClientAddressFallback() async {
+    final phone = (_orderData['phone'] ?? '').toString().trim();
+    if (phone.isEmpty) return;
+
+    try {
+      final directDoc = await FirebaseFirestore.instance
+          .collection('clients')
+          .doc(phone)
+          .get();
+      String addr = '';
+      if (directDoc.exists) {
+        addr = (directDoc.data()?['address'] ?? '').toString().trim();
+      } else {
+        final q = await FirebaseFirestore.instance
+            .collection('clients')
+            .where('phone', isEqualTo: phone)
+            .limit(1)
+            .get();
+        if (q.docs.isNotEmpty) {
+          addr = (q.docs.first.data()['address'] ?? '').toString().trim();
+        }
+      }
+      if (mounted && addr.isNotEmpty) {
+        setState(() => _clientProfileAddress = addr);
+      }
+    } catch (_) {}
   }
 
   @override
@@ -101,137 +170,372 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     FocusScope.of(context).unfocus();
     setState(() => _isLoading = true);
     try {
-      await FirebaseFirestore.instance.collection('orders').doc(widget.orderId).update({
+      await FirebaseFirestore.instance
+          .collection('orders')
+          .doc(widget.orderId)
+          .update({
         'internal_notes': _internalNotesCtrl.text.trim(),
       });
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Пометки сохранены'), backgroundColor: Colors.green));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Пометки сохранены'),
+            backgroundColor: Colors.green,
+          ),
+        );
+      }
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Ошибка: $e'), backgroundColor: Colors.red));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Ошибка: $e'), backgroundColor: Colors.red),
+        );
+      }
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
   }
 
   Future<void> _openClientProfile() async {
-    final String? phone = _orderData['phone'];
+    final String? phone = _orderData['phone']?.toString();
     if (phone == null || phone.isEmpty) return;
 
     setState(() => _isLoading = true);
     try {
-      final directDoc = await FirebaseFirestore.instance.collection('clients').doc(phone).get();
+      final directDoc = await FirebaseFirestore.instance
+          .collection('clients')
+          .doc(phone)
+          .get();
       if (directDoc.exists && directDoc.data() != null) {
-        if (mounted) Navigator.push(context, MaterialPageRoute(builder: (_) => ClientProfileScreen(clientId: directDoc.id, clientData: directDoc.data()!)));
+        if (mounted) {
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => ClientProfileScreen(
+                clientId: directDoc.id,
+                clientData: directDoc.data()!,
+              ),
+            ),
+          );
+        }
         return;
       }
-      final querySnapshot = await FirebaseFirestore.instance.collection('clients').where('phone', isEqualTo: phone).get();
+      final querySnapshot = await FirebaseFirestore.instance
+          .collection('clients')
+          .where('phone', isEqualTo: phone)
+          .get();
       if (querySnapshot.docs.isNotEmpty) {
         final clientDoc = querySnapshot.docs.first;
-        if (mounted) Navigator.push(context, MaterialPageRoute(builder: (_) => ClientProfileScreen(clientId: clientDoc.id, clientData: clientDoc.data())));
+        if (mounted) {
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => ClientProfileScreen(
+                clientId: clientDoc.id,
+                clientData: clientDoc.data(),
+              ),
+            ),
+          );
+        }
       } else {
-        if (mounted) Navigator.push(context, MaterialPageRoute(builder: (_) => ClientProfileScreen(clientId: phone, clientData: {'name': _orderData['client_name'] ?? 'Без имени', 'phone': phone, 'is_offline': true})));
+        if (mounted) {
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => ClientProfileScreen(
+                clientId: phone,
+                clientData: {
+                  'name': _orderData['client_name'] ?? 'Без имени',
+                  'phone': phone,
+                  'address': _effectiveAddress,
+                  'is_offline': true,
+                },
+              ),
+            ),
+          );
+        }
       }
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Ошибка: $e')));
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Ошибка: $e')));
+      }
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
   }
 
-  void _showEditOrderDialog() {
+  void _showEditAddressDialog() {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final deviceCtrl = TextEditingController(text: _orderData['device_type'] ?? '');
-    final problemCtrl = TextEditingController(text: _orderData['problem'] ?? '');
+    final addrCtrl = TextEditingController(text: _effectiveAddress);
 
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: Theme.of(context).cardColor,
-        title: Text('Редактировать заказ', style: TextStyle(color: isDark ? Colors.white : Colors.black87, fontWeight: FontWeight.bold)),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: deviceCtrl,
-              decoration: const InputDecoration(labelText: 'Устройство', border: OutlineInputBorder()),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: problemCtrl,
-              decoration: const InputDecoration(labelText: 'Проблема', border: OutlineInputBorder()),
-              maxLines: 3,
-            ),
-          ],
+        title: Text(
+          _effectiveAddress.isEmpty ? 'Добавить адрес' : 'Изменить адрес',
+          style: TextStyle(
+            color: isDark ? Colors.white : Colors.black87,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        content: TextField(
+          controller: addrCtrl,
+          maxLines: 3,
+          autofocus: true,
+          style: TextStyle(color: isDark ? Colors.white : Colors.black87),
+          decoration: const InputDecoration(
+            labelText: 'Адрес клиента',
+            hintText: 'Например: 11 мкр, дом 15, кв 42',
+            border: OutlineInputBorder(),
+          ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Отмена', style: TextStyle(color: Colors.grey))),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Отмена', style: TextStyle(color: Colors.grey)),
+          ),
           ElevatedButton(
             onPressed: () async {
+              final newAddr = addrCtrl.text.trim();
               Navigator.pop(ctx);
               setState(() => _isLoading = true);
               try {
-                await FirebaseFirestore.instance.collection('orders').doc(widget.orderId).update({
-                  'device_type': deviceCtrl.text.trim(),
-                  'problem': problemCtrl.text.trim(),
-                });
-                setState(() {
-                  _orderData['device_type'] = deviceCtrl.text.trim();
-                  _orderData['problem'] = problemCtrl.text.trim();
-                });
-                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Заказ обновлен!'), backgroundColor: Colors.green));
+                await FirebaseFirestore.instance
+                    .collection('orders')
+                    .doc(widget.orderId)
+                    .update({'address': newAddr});
+
+                final phone = (_orderData['phone'] ?? '').toString().trim();
+                if (phone.isNotEmpty) {
+                  await FirebaseFirestore.instance
+                      .collection('clients')
+                      .doc(phone)
+                      .set({'address': newAddr}, SetOptions(merge: true));
+                }
+
+                if (mounted) {
+                  setState(() {
+                    _orderData['address'] = newAddr;
+                    _clientProfileAddress = newAddr;
+                  });
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Адрес обновлён в заказе и профиле клиента!'),
+                      backgroundColor: Colors.green,
+                    ),
+                  );
+                }
               } catch (e) {
-                ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Ошибка: $e'), backgroundColor: Colors.red));
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text('Ошибка сохранения адреса: $e'),
+                      backgroundColor: Colors.red,
+                    ),
+                  );
+                }
               } finally {
-                setState(() => _isLoading = false);
+                if (mounted) setState(() => _isLoading = false);
               }
             },
             child: const Text('Сохранить'),
-          )
+          ),
         ],
       ),
     );
   }
 
-  void _showAssignMasterSheet() {
+  void _showEditOrderDialog() {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final deviceCtrl =
+        TextEditingController(text: _orderData['device_type'] ?? '');
+    final problemCtrl =
+        TextEditingController(text: _orderData['problem'] ?? '');
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: Theme.of(context).cardColor,
+        title: Text(
+          'Редактировать заказ',
+          style: TextStyle(
+            color: isDark ? Colors.white : Colors.black87,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: deviceCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Устройство / Категория',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: problemCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Суть работы / Проблема',
+                border: OutlineInputBorder(),
+              ),
+              maxLines: 3,
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Отмена', style: TextStyle(color: Colors.grey)),
+          ),
+          ElevatedButton(
+            onPressed: () async {
+              Navigator.pop(ctx);
+              setState(() => _isLoading = true);
+              try {
+                await FirebaseFirestore.instance
+                    .collection('orders')
+                    .doc(widget.orderId)
+                    .update({
+                  'device_type': deviceCtrl.text.trim(),
+                  'problem': problemCtrl.text.trim(),
+                });
+                if (mounted) {
+                  setState(() {
+                    _orderData['device_type'] = deviceCtrl.text.trim();
+                    _orderData['problem'] = problemCtrl.text.trim();
+                  });
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Заказ обновлен!'),
+                      backgroundColor: Colors.green,
+                    ),
+                  );
+                }
+              } catch (e) {
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text('Ошибка: $e'),
+                      backgroundColor: Colors.red,
+                    ),
+                  );
+                }
+              } finally {
+                if (mounted) setState(() => _isLoading = false);
+              }
+            },
+            child: const Text('Сохранить'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showAssignMasterSheet({bool isReassign = false}) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final addrPart =
+        _effectiveAddress.isNotEmpty ? '\n📍 Адрес: $_effectiveAddress' : '';
     final String orderText = '''
-🛒 НОВЫЙ ЗАКАЗ #${widget.orderId.substring(0, 5).toUpperCase()}
+🛒 ЗАКАЗ #${widget.orderId.substring(0, 5).toUpperCase()}
 📱 Устройство: ${_orderData['device_type'] ?? 'Не указано'}
-⚠️ Проблема: ${_orderData['problem'] ?? 'Не указана'}
+⚠️ Задача: ${_orderData['problem'] ?? 'Не указана'}
 👤 Клиент: ${_orderData['client_name'] ?? 'Без имени'}
-📞 Телефон: ${_orderData['phone'] ?? 'Не указан'}
+📞 Телефон: ${_orderData['phone'] ?? 'Не указан'}$addrPart
 💳 Оплата: ${_orderData['payment_method'] ?? 'Наличные'}
-    '''.trim();
+    '''
+        .trim();
 
     showModalBottomSheet(
       context: context,
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
       builder: (ctx) => SafeArea(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Container(margin: const EdgeInsets.only(top: 8, bottom: 16), width: 40, height: 4, decoration: BoxDecoration(color: Colors.grey[400], borderRadius: BorderRadius.circular(2))),
-            Text('Назначить мастера', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black87)),
+            Container(
+              margin: const EdgeInsets.only(top: 8, bottom: 16),
+              width: 40,
+              height: 4,
+              decoration: BoxDecoration(
+                color: Colors.grey[400],
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            Text(
+              isReassign ? 'Переназначить мастера' : 'Назначить мастера',
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.bold,
+                color: isDark ? Colors.white : Colors.black87,
+              ),
+            ),
             const SizedBox(height: 16),
             ListTile(
-              leading: const CircleAvatar(backgroundColor: Colors.green, child: Icon(Icons.share, color: Colors.white)),
-              title: Text('Отправить во внешний мессенджер', style: TextStyle(color: isDark ? Colors.white : Colors.black87, fontWeight: FontWeight.bold)),
-              onTap: () { Navigator.pop(ctx); Share.share(orderText); },
-            ),
-            ListTile(
-              leading: CircleAvatar(backgroundColor: Colors.blue[600], child: const Icon(Icons.copy, color: Colors.white)),
-              title: Text('Скопировать текст заказа', style: TextStyle(color: isDark ? Colors.white : Colors.black87, fontWeight: FontWeight.bold)),
+              leading: CircleAvatar(
+                backgroundColor: Colors.orange[600],
+                child: const Icon(Icons.engineering, color: Colors.white),
+              ),
+              title: Text(
+                'Выбрать мастера из базы',
+                style: TextStyle(
+                  color: isDark ? Colors.white : Colors.black87,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              subtitle: const Text(
+                'Заказ сразу перейдёт в работу + мастер получит push',
+              ),
               onTap: () {
                 Navigator.pop(ctx);
-                Clipboard.setData(ClipboardData(text: orderText));
-                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Текст скопирован!'), backgroundColor: Colors.blue));
+                _showMasterListDialog();
               },
             ),
             Divider(color: isDark ? Colors.grey[800] : Colors.grey[300]),
             ListTile(
-              leading: CircleAvatar(backgroundColor: Colors.orange[600], child: const Icon(Icons.engineering, color: Colors.white)),
-              title: Text('Выбрать мастера из базы', style: TextStyle(color: isDark ? Colors.white : Colors.black87, fontWeight: FontWeight.bold)),
-              onTap: () { Navigator.pop(ctx); _showMasterListDialog(orderText); },
+              leading: const CircleAvatar(
+                backgroundColor: Colors.green,
+                child: Icon(Icons.share, color: Colors.white),
+              ),
+              title: Text(
+                'Отправить во внешний мессенджер',
+                style: TextStyle(
+                  color: isDark ? Colors.white : Colors.black87,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              onTap: () {
+                Navigator.pop(ctx);
+                Share.share(orderText);
+              },
+            ),
+            ListTile(
+              leading: CircleAvatar(
+                backgroundColor: Colors.blue[600],
+                child: const Icon(Icons.copy, color: Colors.white),
+              ),
+              title: Text(
+                'Скопировать текст заказа',
+                style: TextStyle(
+                  color: isDark ? Colors.white : Colors.black87,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              onTap: () {
+                Navigator.pop(ctx);
+                Clipboard.setData(ClipboardData(text: orderText));
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('Текст скопирован!'),
+                    backgroundColor: Colors.blue,
+                  ),
+                );
+              },
             ),
             const SizedBox(height: 16),
           ],
@@ -240,31 +544,56 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     );
   }
 
-  void _showMasterListDialog(String orderText) {
+  void _showMasterListDialog() {
+    final currentAssigned = _orderData['assigned_to']?.toString();
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Выберите мастера', style: TextStyle(fontWeight: FontWeight.bold)),
+        title: const Text(
+          'Выберите мастера',
+          style: TextStyle(fontWeight: FontWeight.bold),
+        ),
         content: SizedBox(
           width: double.maxFinite,
           child: StreamBuilder<QuerySnapshot>(
-            stream: FirebaseFirestore.instance.collection('employees').snapshots(),
+            stream:
+                FirebaseFirestore.instance.collection('employees').snapshots(),
             builder: (context, snapshot) {
-              if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
+              if (!snapshot.hasData) {
+                return const Center(child: CircularProgressIndicator());
+              }
+              final docs = snapshot.data!.docs
+                  .where((d) =>
+                      (d.data() as Map<String, dynamic>)['is_approved'] !=
+                      false)
+                  .toList();
               return ListView.builder(
                 shrinkWrap: true,
-                itemCount: snapshot.data!.docs.length,
+                itemCount: docs.length,
                 itemBuilder: (context, i) {
-                  final emp = snapshot.data!.docs[i].data() as Map<String, dynamic>;
-                  final empPhone = snapshot.data!.docs[i].id;
-                  final empName = emp['name'] ?? 'Мастер';
+                  final emp = docs[i].data() as Map<String, dynamic>;
+                  final empPhone = docs[i].id;
+                  final empName = (emp['name'] ?? 'Мастер').toString();
+                  final isCurrent = empPhone == currentAssigned;
                   return ListTile(
-                    leading: const CircleAvatar(child: Icon(Icons.person)),
-                    title: Text(empName, style: const TextStyle(fontWeight: FontWeight.bold)),
-                    subtitle: Text(emp['role'] ?? 'Сотрудник'),
+                    leading: CircleAvatar(
+                      backgroundColor: isCurrent ? Colors.green : null,
+                      child: Icon(
+                        isCurrent ? Icons.check : Icons.person,
+                        color: isCurrent ? Colors.white : null,
+                      ),
+                    ),
+                    title: Text(
+                      empName,
+                      style: const TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                    subtitle: Text(
+                      '${emp['role'] ?? 'Сотрудник'}${isCurrent ? ' (текущий)' : ''}',
+                    ),
                     onTap: () async {
                       Navigator.pop(ctx);
-                      await _assignMasterToOrder(empPhone, empName, orderText);
+                      if (isCurrent) return;
+                      await _assignMasterToOrder(empPhone, empName);
                     },
                   );
                 },
@@ -276,75 +605,121 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     );
   }
 
-  Future<void> _assignMasterToOrder(String empPhone, String empName, String orderText) async {
+  /// Назначение (или переназначение) мастера БЕЗ lock-экрана:
+  /// заказ сразу переходит в `in_progress`, Render-воркер шлёт push мастеру и клиенту.
+  Future<void> _assignMasterToOrder(String empPhone, String empName) async {
     setState(() => _isLoading = true);
     try {
-      await FirebaseFirestore.instance.collection('orders').doc(widget.orderId).update({
+      await FirebaseFirestore.instance
+          .collection('orders')
+          .doc(widget.orderId)
+          .update({
         'assigned_to': empPhone,
         'assigned_name': empName,
+        'master_accepted': true,
+        'status': 'in_progress',
+        'accepted_at': FieldValue.serverTimestamp(),
         'has_unread_update': true,
-        'master_accepted': false, 
-      });
-
-      final myPhone = _myPhone ?? 'admin';
-      List<String> parts = [myPhone, empPhone];
-      parts.sort();
-      String roomId = 'team_${parts[0]}_${parts[1]}'; 
-
-      final chatRef = FirebaseFirestore.instance.collection('chat_rooms').doc(roomId);
-      await chatRef.set({
-        'type': 'team', 
-        'participants': parts,
-        'updated_at': FieldValue.serverTimestamp(),
-        'last_message': 'Отправлен новый заказ',
-        'last_sender': myPhone,
-      }, SetOptions(merge: true));
-
-      await chatRef.collection('messages').add({
-        'text': 'Поступил новый заказ на ремонт:\n\n$orderText',
-        'sender_phone': myPhone, 
-        'created_at': FieldValue.serverTimestamp(),
-        'is_read': false, 
-        'is_order_invite': false, 
       });
 
       if (mounted) {
         setState(() {
           _orderData['assigned_to'] = empPhone;
           _orderData['assigned_name'] = empName;
-          _orderData['master_accepted'] = false;
+          _orderData['master_accepted'] = true;
+          _orderData['status'] = 'in_progress';
         });
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Мастер $empName назначен!'), backgroundColor: Colors.green));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Мастер $empName назначен — заказ в работе!'),
+            backgroundColor: Colors.green,
+          ),
+        );
       }
-    } catch(e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Ошибка: $e'), backgroundColor: Colors.red));
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Ошибка: $e'), backgroundColor: Colors.red),
+        );
+      }
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
   }
 
-  Future<void> _acceptOrderFromDetails() async {
-    setState(() => _isLoading = true);
-    try {
-      await FirebaseFirestore.instance.collection('orders').doc(widget.orderId).update({
-         'master_accepted': true,
-         'status': 'in_progress', 
-         'has_unread_update': true,
-         'accepted_at': FieldValue.serverTimestamp(),
-      });
-      if (mounted) {
-         setState(() {
-           _orderData['master_accepted'] = true;
-           _orderData['status'] = 'in_progress';
-           _orderData['accepted_at'] = Timestamp.now();
-         });
-         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Заказ принят в работу!'), backgroundColor: Colors.green));
-      }
-    } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Ошибка: $e'), backgroundColor: Colors.red));
-    } finally {
-      if (mounted) setState(() => _isLoading = false);
-    }
+  /// Отмена заказа из любого активного статуса (new / awaiting_approval / in_progress).
+  void _showQuickCancelDialog() {
+    final reasonCtrl = TextEditingController();
+    final sumCtrl = TextEditingController();
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Row(
+          children: [
+            Icon(Icons.cancel_outlined, color: Colors.red),
+            SizedBox(width: 8),
+            Text('Отмена заказа', style: TextStyle(fontWeight: FontWeight.bold)),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: reasonCtrl,
+              maxLines: 2,
+              autofocus: true,
+              decoration: const InputDecoration(
+                labelText: 'Причина отмены *',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: sumCtrl,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(
+                labelText: 'Сумма за вызов (необязательно)',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Назад', style: TextStyle(color: Colors.grey)),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.red[600],
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () async {
+              final reason = reasonCtrl.text.trim();
+              if (reason.isEmpty) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('Укажите причину отмены'),
+                    backgroundColor: Colors.red,
+                  ),
+                );
+                return;
+              }
+              Navigator.pop(ctx);
+              await _processAdvancedCompletion(
+                isTimely: false,
+                isDelayed: false,
+                isCanceled: true,
+                cancelReason: reason,
+                cancelSum: sumCtrl.text.trim(),
+              );
+            },
+            child: const Text('ПОДТВЕРДИТЬ ОТМЕНУ'),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _processAdvancedCompletion({
@@ -361,54 +736,75 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     setState(() => _isLoading = true);
     try {
       final batch = FirebaseFirestore.instance.batch();
-      final orderRef = FirebaseFirestore.instance.collection('orders').doc(widget.orderId);
+      final orderRef =
+          FirebaseFirestore.instance.collection('orders').doc(widget.orderId);
 
       if (isCanceled) {
         batch.update(orderRef, {
           'status': 'canceled',
           'canceled_by': 'admin',
           'cancel_reason': cancelReason,
-          'cancel_sum': cancelSum,
+          if (cancelSum != null && cancelSum.isNotEmpty) 'cancel_sum': cancelSum,
           'canceled_at': FieldValue.serverTimestamp(),
           'has_unread_update': true,
+          'has_debt': false,
         });
       } else {
-        Map<String, dynamic> updates = {
+        final Map<String, dynamic> updates = {
           'status': 'completed',
           'completed_at': FieldValue.serverTimestamp(),
-          'has_unread_update': true,
+          'has_unread_update': !(!isTimely && isDelayed),
         };
 
         if (isTimely) {
-          double price = double.tryParse(priceStr ?? '') ?? 0;
-          double paid = paidStr == null || paidStr.isEmpty ? price : (double.tryParse(paidStr) ?? price);
-          double debt = price - paid;
-          if (debt < 0) debt = 0; 
-          
+          final double price = parseOrderAmount(priceStr);
+          final double paid = (paidStr == null || paidStr.trim().isEmpty)
+              ? price
+              : parseOrderAmount(paidStr);
+          double debt = ((price - paid) * 100).round() / 100.0;
+          if (debt < 0.01) debt = 0.0;
+          final bool hasDebt = debt > 0.009;
+
           updates['job_details'] = jobDetails;
-          updates['price'] = priceStr;
-          updates['paid_amount'] = paid.toString();
-          updates['debt_amount'] = debt.toString();
+          updates['price'] = formatOrderAmount(price);
+          updates['price_num'] = price;
+          updates['paid_amount'] = formatOrderAmount(paid);
+          updates['paid_amount_num'] = paid;
+          updates['debt_amount'] = formatOrderAmount(debt);
+          updates['debt_amount_num'] = debt;
+          updates['has_debt'] = hasDebt;
+          updates['is_just_delayed'] = false;
+        } else {
+          updates['has_debt'] = false;
         }
 
         if (isDelayed) {
-          updates['delay_reason'] = delayReason;
-          if (!isTimely) updates['is_just_delayed'] = true;
+          final cleanDelayReason = (delayReason ?? '').trim();
+          updates['delay_reason'] = cleanDelayReason;
+          if (!isTimely) {
+            updates['is_just_delayed'] = true;
+          }
 
-          final newOrderRef = FirebaseFirestore.instance.collection('orders').doc();
-          Map<String, dynamic> newOrderData = Map<String, dynamic>.from(_orderData);
-          newOrderData.remove('status');
-          newOrderData.remove('assigned_to');
-          newOrderData.remove('assigned_name');
-          newOrderData.remove('master_accepted');
-          newOrderData.remove('accepted_at');
-          newOrderData.remove('completed_at');
-          
-          newOrderData['status'] = 'new';
-          newOrderData['created_at'] = FieldValue.serverTimestamp();
-          newOrderData['problem'] = delayReason; 
-          newOrderData['is_delayed_copy'] = true;
-          newOrderData['parent_order_id'] = widget.orderId;
+          // Создаём ЧИСТУЮ копию заказа без старых полей Торга, цены, долга и is_from_store
+          final newOrderRef =
+              FirebaseFirestore.instance.collection('orders').doc();
+          final Map<String, dynamic> newOrderData = {
+            'client_name': _orderData['client_name'] ?? 'Без имени',
+            'phone': _orderData['phone'] ?? '',
+            if (_effectiveAddress.isNotEmpty) 'address': _effectiveAddress,
+            'device_type': _orderData['device_type'] ?? 'Устройство',
+            if (_orderData['category'] != null)
+              'category': _orderData['category'],
+            if (_orderData['payment_method'] != null)
+              'payment_method': _orderData['payment_method'],
+            'status': 'new',
+            'created_at': FieldValue.serverTimestamp(),
+            'problem': cleanDelayReason,
+            'is_delayed_copy': true,
+            'parent_order_id': widget.orderId,
+            'has_unread_update': true,
+            'has_debt': false,
+          };
 
           batch.set(newOrderRef, newOrderData);
         }
@@ -419,38 +815,60 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
       await batch.commit();
 
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Действие успешно выполнено!'), backgroundColor: Colors.green));
-        
-        // Показываем напоминание ДО закрытия страницы
-        if (!isCanceled) {
-          await _askForFollowUp(); 
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Действие успешно выполнено!'),
+            backgroundColor: Colors.green,
+          ),
+        );
+
+        if (!isCanceled && isTimely) {
+          await _askForFollowUp();
         }
 
         if (mounted) {
-          Navigator.pop(context); 
+          Navigator.pop(context);
         }
       }
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Ошибка: $e'), backgroundColor: Colors.red));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Ошибка: $e'), backgroundColor: Colors.red),
+        );
+      }
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
   }
 
-  // --- КАЛЕНДАРЬ НАПОМИНАНИЙ ---
   Future<void> _askForFollowUp() async {
     bool wantsReminder = await showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (ctx) => AlertDialog(
-        title: const Row(children: [Icon(Icons.notifications_active, color: Colors.orange), SizedBox(width: 8), Text('Напоминание')]),
-        content: const Text('Создать напоминание для связи с клиентом по этому ремонту?'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Не надо', style: TextStyle(color: Colors.grey))),
-          ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Выбрать дату')),
-        ],
-      )
-    ) ?? false;
+          context: context,
+          barrierDismissible: false,
+          builder: (ctx) => AlertDialog(
+            title: const Row(
+              children: [
+                Icon(Icons.notifications_active, color: Colors.orange),
+                SizedBox(width: 8),
+                Text('Напоминание'),
+              ],
+            ),
+            content: const Text(
+              'Создать напоминание для связи с клиентом по этому ремонту?',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Не надо', style: TextStyle(color: Colors.grey)),
+              ),
+              ElevatedButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Выбрать дату'),
+              ),
+            ],
+          ),
+        ) ??
+        false;
 
     if (wantsReminder && mounted) {
       DateTime? picked = await showDatePicker(
@@ -462,46 +880,67 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
       if (picked != null) {
         await FirebaseFirestore.instance.collection('tasks').add({
           'title': 'Связь с клиентом: ${_orderData['client_name']}',
-          'description': 'Узнать как работает ${_orderData['device_type']} после ремонта. Телефон: ${_orderData['phone']}',
+          'description':
+              'Узнать как работает ${_orderData['device_type']} после ремонта. Телефон: ${_orderData['phone']}',
           'due_date': Timestamp.fromDate(picked),
           'is_completed': false,
           'created_at': FieldValue.serverTimestamp(),
           'assigned_to': _myPhone ?? 'admin',
         });
-        if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Напоминание создано!'), backgroundColor: Colors.green));
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Напоминание создано!'),
+              backgroundColor: Colors.green,
+            ),
+          );
+        }
       }
     }
   }
 
-  // --- ВЫЕЗЖАЮЩЕЕ ОКНО ТОРГА (ЗАЩИЩЕННОЕ ОТ СИСТЕМНЫХ КНОПОК И КЛАВИАТУРЫ) ---
   void _showTorgBottomSheet() {
     setState(() {
+      for (final opt in _options) {
+        opt['description']?.dispose();
+        opt['price']?.dispose();
+      }
       _options.clear();
-      _options.add({'description': TextEditingController(), 'price': TextEditingController()});
+      _options.add({
+        'description': TextEditingController(),
+        'price': TextEditingController(),
+      });
     });
 
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Colors.transparent, 
+      backgroundColor: Colors.transparent,
       builder: (ctx) => SafeArea(
         child: StatefulBuilder(
           builder: (sheetCtx, setSheetState) {
             return Container(
               decoration: BoxDecoration(
                 color: Theme.of(sheetCtx).scaffoldBackgroundColor,
-                borderRadius: const BorderRadius.vertical(top: Radius.circular(20))
+                borderRadius:
+                    const BorderRadius.vertical(top: Radius.circular(20)),
               ),
               padding: EdgeInsets.only(
-                bottom: MediaQuery.of(sheetCtx).viewInsets.bottom + 16.0, 
-                left: 16, right: 16, top: 16
+                bottom: MediaQuery.of(sheetCtx).viewInsets.bottom + 16.0,
+                left: 16,
+                right: 16,
+                top: 16,
               ),
               child: SingleChildScrollView(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    const Text('Предложить варианты ремонта', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                    const Text(
+                      'Предложить варианты ремонта',
+                      style:
+                          TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                    ),
                     const SizedBox(height: 16),
                     ...List.generate(_options.length, (index) {
                       return Card(
@@ -512,49 +951,84 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                           child: Column(
                             children: [
                               Row(
-                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
                                 children: [
-                                  Text('Вариант ${index + 1}', style: const TextStyle(fontWeight: FontWeight.bold)),
+                                  Text(
+                                    'Вариант ${index + 1}',
+                                    style: const TextStyle(
+                                        fontWeight: FontWeight.bold),
+                                  ),
                                   if (_options.length > 1)
                                     IconButton(
-                                      icon: const Icon(Icons.delete, color: Colors.red),
+                                      icon: const Icon(Icons.delete,
+                                          color: Colors.red),
                                       onPressed: () => setSheetState(() {
-                                        _options[index]['description']?.dispose();
+                                        _options[index]['description']
+                                            ?.dispose();
                                         _options[index]['price']?.dispose();
                                         _options.removeAt(index);
                                       }),
-                                    )
+                                    ),
                                 ],
                               ),
-                              TextField(controller: _options[index]['description'], decoration: const InputDecoration(labelText: 'Что делаем', border: OutlineInputBorder()), maxLines: 2),
+                              TextField(
+                                controller: _options[index]['description'],
+                                decoration: const InputDecoration(
+                                  labelText: 'Что делаем',
+                                  border: OutlineInputBorder(),
+                                ),
+                                maxLines: 2,
+                              ),
                               const SizedBox(height: 8),
-                              TextField(controller: _options[index]['price'], keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Цена (TMT)', border: OutlineInputBorder())),
+                              TextField(
+                                controller: _options[index]['price'],
+                                keyboardType: TextInputType.number,
+                                decoration: const InputDecoration(
+                                  labelText: 'Цена (TMT)',
+                                  border: OutlineInputBorder(),
+                                ),
+                              ),
                             ],
                           ),
                         ),
                       );
                     }),
                     TextButton.icon(
-                      onPressed: () => setSheetState(() => _options.add({'description': TextEditingController(), 'price': TextEditingController()})),
-                      icon: const Icon(Icons.add), label: const Text('Добавить еще вариант'),
+                      onPressed: () => setSheetState(() => _options.add({
+                            'description': TextEditingController(),
+                            'price': TextEditingController(),
+                          })),
+                      icon: const Icon(Icons.add),
+                      label: const Text('Добавить еще вариант'),
                     ),
                     const SizedBox(height: 16),
                     ElevatedButton(
-                      style: ElevatedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 16), backgroundColor: Colors.orange, foregroundColor: Colors.white),
+                      style: ElevatedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 16),
+                        backgroundColor: Colors.orange,
+                        foregroundColor: Colors.white,
+                      ),
                       onPressed: () async {
-                        List<Map<String, dynamic>> optionsData = [];
+                        final List<Map<String, dynamic>> optionsData = [];
                         for (var opt in _options) {
-                          String desc = opt['description']!.text.trim();
-                          String price = opt['price']!.text.trim();
+                          final desc = opt['description']!.text.trim();
+                          final price = opt['price']!.text.trim();
                           if (desc.isNotEmpty && price.isNotEmpty) {
-                            optionsData.add({'description': desc, 'price': price});
+                            optionsData
+                                .add({'description': desc, 'price': price});
                           }
                         }
                         if (optionsData.isEmpty) {
-                          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Заполните варианты'), backgroundColor: Colors.red));
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('Заполните варианты'),
+                              backgroundColor: Colors.red,
+                            ),
+                          );
                           return;
                         }
-                        
+
                         Navigator.pop(ctx);
                         setState(() => _isLoading = true);
                         try {
@@ -573,12 +1047,27 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                               }
                             ]);
                           }
-                          await FirebaseFirestore.instance.collection('orders').doc(widget.orderId).update(updatePayload);
+                          await FirebaseFirestore.instance
+                              .collection('orders')
+                              .doc(widget.orderId)
+                              .update(updatePayload);
                           if (mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Варианты отправлены клиенту!'), backgroundColor: Colors.green));
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('Варианты отправлены клиенту!'),
+                                backgroundColor: Colors.green,
+                              ),
+                            );
                           }
-                        } catch(e) {
-                          if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Ошибка: $e'), backgroundColor: Colors.red));
+                        } catch (e) {
+                          if (mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text('Ошибка: $e'),
+                                backgroundColor: Colors.red,
+                              ),
+                            );
+                          }
                         } finally {
                           if (mounted) setState(() => _isLoading = false);
                         }
@@ -589,76 +1078,233 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                 ),
               ),
             );
-          }
+          },
         ),
       ),
     );
   }
 
   Widget _buildAuditTrail(Map<String, dynamic> data, bool isDark) {
-    final options = data.containsKey('options') ? data['options'] as List<dynamic> : null;
-    final selectedIndex = data.containsKey('selected_option_index') ? data['selected_option_index'] as int? : null;
+    final options = data['options'] is List ? data['options'] as List : null;
+    final selectedIndex = (data['selected_option_index'] as num?)?.toInt();
 
-    if (options != null && selectedIndex != null) {
+    if (options != null &&
+        selectedIndex != null &&
+        selectedIndex >= 0 &&
+        selectedIndex < options.length) {
+      final selected = options[selectedIndex] as Map<String, dynamic>? ?? {};
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const SizedBox(height: 16),
-          Text('Выбранный клиентом вариант:', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: isDark ? Colors.white70 : Colors.blueGrey)),
+          Text(
+            'Выбранный клиентом вариант:',
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.bold,
+              color: isDark ? Colors.white70 : Colors.blueGrey,
+            ),
+          ),
           const SizedBox(height: 12),
           Card(
             color: Colors.green.withOpacity(0.1),
-            shape: RoundedRectangleBorder(side: const BorderSide(color: Colors.green, width: 2), borderRadius: BorderRadius.circular(8)),
-            child: ListTile(
-              leading: const Icon(Icons.check_circle, color: Colors.green, size: 28),
-              title: Text(options[selectedIndex]['description'] ?? '', style: const TextStyle(fontWeight: FontWeight.bold)),
-              subtitle: Text('${options[selectedIndex]['price']} TMT', style: const TextStyle(color: Colors.green, fontWeight: FontWeight.bold, fontSize: 16)),
+            shape: RoundedRectangleBorder(
+              side: const BorderSide(color: Colors.green, width: 2),
+              borderRadius: BorderRadius.circular(8),
             ),
-          )
+            child: ListTile(
+              leading:
+                  const Icon(Icons.check_circle, color: Colors.green, size: 28),
+              title: Text(
+                (selected['description'] ?? '').toString(),
+                style: const TextStyle(fontWeight: FontWeight.bold),
+              ),
+              subtitle: Text(
+                '${selected['price'] ?? ''} TMT',
+                style: const TextStyle(
+                  color: Colors.green,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 16,
+                ),
+              ),
+            ),
+          ),
         ],
       );
     }
     return const SizedBox.shrink();
   }
 
-  Widget _buildLockScreen(bool isDark) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32.0),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(Icons.lock_clock, size: 100, color: Colors.orange[600]),
-            const SizedBox(height: 24),
-            Text('Ожидание подтверждения!', textAlign: TextAlign.center, style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black87)),
-            const SizedBox(height: 16),
-            Text('Примите заказ в работу, чтобы увидеть детали.', textAlign: TextAlign.center, style: TextStyle(fontSize: 15, color: isDark ? Colors.white70 : Colors.blueGrey)),
-            const SizedBox(height: 40),
-            ElevatedButton.icon(
-              style: ElevatedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 32), backgroundColor: Colors.green[600], foregroundColor: Colors.white),
-              icon: const Icon(Icons.check_circle, size: 28),
-              label: const Text('ПРИНЯТЬ В РАБОТУ', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-              onPressed: _acceptOrderFromDetails,
+  Widget _buildOrderPhotoSection(bool isDark) {
+    final driveFileId = (_orderData['drive_file_id'] ?? '').toString().trim();
+    final mediaStatus = (_orderData['media_status'] ?? '').toString();
+
+    if (driveFileId.isEmpty &&
+        mediaStatus != 'uploading' &&
+        mediaStatus != 'error') {
+      return const SizedBox.shrink();
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Фото от клиента:',
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.bold,
+              color: isDark ? Colors.white70 : Colors.blueGrey,
             ),
-          ],
-        ),
+          ),
+          const SizedBox(height: 8),
+          if (driveFileId.isNotEmpty)
+            DriveImageWidget(
+              fileId: driveFileId,
+              width: double.infinity,
+              height: 200,
+              fit: BoxFit.cover,
+              thumbnail: true,
+            )
+          else
+            MediaUploadStatusBox(
+              status: mediaStatus,
+              fileName: _orderData['file_name']?.toString(),
+              errorText: _orderData['media_error']?.toString(),
+              isDark: isDark,
+            ),
+        ],
       ),
     );
   }
 
+  Widget _buildDebtBlock(bool isDark) {
+    final double debt = getOrderDebt(_orderData);
+    final double price =
+        parseOrderAmount(_orderData['price_num'] ?? _orderData['price']);
+    final double paid = parseOrderAmount(
+        _orderData['paid_amount_num'] ?? _orderData['paid_amount']);
+    final debtPaidAt = _orderData['debt_paid_at'] as Timestamp?;
+    final debtPaidByName = (_orderData['debt_paid_by_name'] ?? '').toString();
+
+    if (debt > 0) {
+      return Container(
+        margin: const EdgeInsets.only(top: 16),
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: isDark ? Colors.red[900]?.withOpacity(0.35) : Colors.red[50],
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: Colors.red, width: 1.5),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.money_off_csred, color: Colors.red, size: 28),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'НЕЗАКРЫТЫЙ ДОЛГ: ${formatOrderAmount(debt)} TMT',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w900,
+                          fontSize: 15,
+                          color: isDark ? Colors.red[200] : Colors.red[800],
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'Оплачено ${formatOrderAmount(paid)} из ${formatOrderAmount(price)} TMT',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: isDark ? Colors.white70 : Colors.red[700],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            if (_canManageOrders) ...[
+              const SizedBox(height: 12),
+              ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: Colors.green[600],
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                ),
+                onPressed: () => showPayDebtDialog(
+                  context: context,
+                  orderId: widget.orderId,
+                  orderData: _orderData,
+                  staffPhone: _myPhone ?? 'admin',
+                  staffName: _myName,
+                ),
+                icon: const Icon(Icons.check_circle_outline),
+                label: const Text(
+                  'ОПЛАТИЛ ДОЛГ',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+              ),
+            ],
+          ],
+        ),
+      );
+    }
+
+    if (debtPaidAt != null) {
+      final paidStr =
+          DateFormat('dd.MM.yyyy HH:mm').format(debtPaidAt.toDate());
+      return Container(
+        margin: const EdgeInsets.only(top: 12),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(
+          color:
+              isDark ? Colors.green[900]?.withOpacity(0.25) : Colors.green[50],
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: Colors.green.withOpacity(0.4)),
+        ),
+        child: Row(
+          children: [
+            const Icon(Icons.verified, color: Colors.green, size: 20),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Долг погашен $paidStr${debtPaidByName.isNotEmpty ? ' ($debtPaidByName)' : ''}',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: isDark ? Colors.green[300] : Colors.green[800],
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return const SizedBox.shrink();
+  }
+
   @override
   Widget build(BuildContext context) {
-    String status = _orderData['status'] ?? 'new';
+    final String status = (_orderData['status'] ?? 'new').toString();
     final isDark = Theme.of(context).brightness == Brightness.dark;
-
-    bool isAssignedMaster = _orderData['assigned_to'] == _myPhone;
-    bool isAwaitingAcceptance = _orderData['assigned_to'] != null && _orderData['master_accepted'] == false;
-    bool isLockedForMe = isAwaitingAcceptance && isAssignedMaster;
+    final bool isActiveOrder =
+        status == 'new' || status == 'awaiting_approval' || status == 'in_progress';
+    final bool isJustDelayed = _orderData['is_just_delayed'] == true;
 
     String formattedDate = '—';
-    if (_orderData['created_at'] != null) {
-       formattedDate = DateFormat('dd.MM.yyyy в HH:mm').format((_orderData['created_at'] as Timestamp).toDate());
+    if (_orderData['created_at'] is Timestamp) {
+      formattedDate = DateFormat('dd.MM.yyyy в HH:mm')
+          .format((_orderData['created_at'] as Timestamp).toDate());
     }
+
+    final phone = (_orderData['phone'] ?? '').toString().trim();
 
     return Scaffold(
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
@@ -666,385 +1312,1038 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
         backgroundColor: isDark ? Colors.grey[900] : Colors.blueGrey[900],
         foregroundColor: Colors.white,
         title: const Text('Детали заказа', style: TextStyle(fontSize: 18)),
-        // Кнопку "Закрыть" из хедера убрали полностью
       ),
       body: _myPhone == null || _isLoading
           ? const Center(child: CircularProgressIndicator())
-          : isLockedForMe
-              ? _buildLockScreen(isDark)
-              : SingleChildScrollView(
-                  padding: EdgeInsets.only(left: 16.0, right: 16.0, top: 16.0, bottom: MediaQuery.of(context).padding.bottom + 80.0),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Card(
-                        elevation: 2, 
-                        color: Theme.of(context).cardColor,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: isDark ? Colors.grey[800]! : Colors.grey[300]!)),
-                        child: Padding(
-                          padding: const EdgeInsets.all(20.0),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              InkWell(
-                                onTap: widget.fromProfile ? null : _openClientProfile,
-                                child: Row(
-                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                  children: [
-                                    Row(
-                                      children: [
-                                        Icon(Icons.person, color: isDark ? Colors.grey[400] : Colors.blueGrey[400]),
-                                        const SizedBox(width: 8),
-                                        Text('${_orderData['client_name'] ?? 'Без имени'}', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: isDark ? Colors.white : Colors.black87)),
-                                      ],
-                                    ),
-                                    if (!widget.fromProfile) const Icon(Icons.chevron_right, color: Colors.grey), 
-                                  ],
-                                ),
-                              ),
-                              Divider(height: 24, color: isDark ? Colors.grey[800] : Colors.grey[200]),
-                              
-                              Row(
-                                children: [
-                                  const Icon(Icons.phone, size: 18, color: Colors.grey),
-                                  const SizedBox(width: 8),
-                                  Text('${_orderData['phone'] ?? 'Не указан'}', style: TextStyle(fontSize: 16, color: isDark ? Colors.white70 : Colors.black87)),
-                                  const Spacer(),
-                                  if (_orderData['phone'] != null) ...[
-                                    IconButton(
-                                      icon: const Icon(Icons.call, color: Colors.green),
-                                      onPressed: () => launchUrl(Uri.parse('tel:${_orderData['phone']}')),
-                                    ),
-                                    IconButton(
-                                      icon: const Icon(Icons.chat, color: Colors.blue),
-                                      onPressed: () async {
-                                        final phone = _orderData['phone']?.toString() ?? '';
-                                        if (phone.isEmpty) return;
-                                        final roomId = await getOrCreateClientChatRoom(phone);
-                                        if (context.mounted) {
-                                          Navigator.push(context, MaterialPageRoute(builder: (_) => PrivateChatScreen(
-                                            roomId: roomId,
-                                            targetName: _orderData['client_name'] ?? 'Клиент',
-                                          )));
-                                        }
-                                      },
-                                    ),
-                                  ]
-                                ],
-                              ),
-                              const SizedBox(height: 12),
-                              Row(
-                                children: [
-                                  const Icon(Icons.access_time, size: 18, color: Colors.grey),
-                                  const SizedBox(width: 8),
-                                  Text('Поступил: $formattedDate', style: const TextStyle(fontSize: 14, color: Colors.grey)),
-                                ],
-                              ),
-                              const SizedBox(height: 16),
-                              
-                              Container(
-                                padding: const EdgeInsets.all(12),
-                                decoration: BoxDecoration(color: isDark ? Colors.orange[900]?.withOpacity(0.2) : Colors.orange[50], borderRadius: BorderRadius.circular(8)),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Row(
-                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                      children: [
-                                        Expanded(
-                                          child: Text('Устройство: ${_orderData['device_type'] ?? 'Не указано'}', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black87)),
-                                        ),
-                                        IconButton(icon: const Icon(Icons.edit, size: 20, color: Colors.blueGrey), onPressed: _showEditOrderDialog, padding: EdgeInsets.zero, constraints: const BoxConstraints()),
-                                      ],
-                                    ),
-                                    const SizedBox(height: 8),
-                                    Row(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        const Icon(Icons.warning_amber_rounded, color: Colors.deepOrange, size: 20),
-                                        const SizedBox(width: 8),
-                                        Expanded(child: Text('${_orderData['problem'] ?? 'Не указана'}', style: TextStyle(fontSize: 15, color: isDark ? Colors.white : Colors.black87))),
-                                      ],
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              
-                              if (_orderData['assigned_name'] != null) ...[
-                                const SizedBox(height: 12),
-                                Container(
-                                  padding: const EdgeInsets.all(12),
-                                  decoration: BoxDecoration(color: isDark ? Colors.blueGrey[800] : Colors.blueGrey[50], borderRadius: BorderRadius.circular(8)),
+          : SingleChildScrollView(
+              padding: EdgeInsets.only(
+                left: 16.0,
+                right: 16.0,
+                top: 16.0,
+                bottom: MediaQuery.of(context).padding.bottom + 80.0,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // --- ВЕРХНЯЯ КАРТОЧКА КЛИЕНТА, АДРЕСА И ЗАДАЧИ ---
+                  Card(
+                    elevation: 2,
+                    color: Theme.of(context).cardColor,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      side: BorderSide(
+                        color: isDark ? Colors.grey[800]! : Colors.grey[300]!,
+                      ),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.all(18.0),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          // 1. Кликабельный переход в профиль клиента (имя)
+                          InkWell(
+                            onTap:
+                                widget.fromProfile ? null : _openClientProfile,
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Expanded(
                                   child: Row(
                                     children: [
-                                      Icon(Icons.engineering, color: isDark ? Colors.blueGrey[300] : Colors.blueGrey),
+                                      Icon(
+                                        Icons.person,
+                                        color: isDark
+                                            ? Colors.grey[400]
+                                            : Colors.blueGrey[400],
+                                      ),
                                       const SizedBox(width: 8),
-                                      Text('Мастер: ${_orderData['assigned_name']}', style: TextStyle(fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black87)),
-                                    ]
+                                      Expanded(
+                                        child: Text(
+                                          '${_orderData['client_name'] ?? 'Без имени'}',
+                                          style: TextStyle(
+                                            fontSize: 18,
+                                            fontWeight: FontWeight.w900,
+                                            color: isDark
+                                                ? Colors.white
+                                                : Colors.black87,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
                                   ),
-                                )
+                                ),
+                                if (!widget.fromProfile)
+                                  const Icon(Icons.chevron_right,
+                                      color: Colors.grey),
+                              ],
+                            ),
+                          ),
+                          Divider(
+                            height: 22,
+                            color:
+                                isDark ? Colors.grey[800] : Colors.grey[200],
+                          ),
+
+                          // 2. Телефон + Позвонить / SMS / Чат
+                          Row(
+                            children: [
+                              const Icon(Icons.phone,
+                                  size: 18, color: Colors.grey),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  phone.isNotEmpty ? phone : 'Не указан',
+                                  style: TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w600,
+                                    color: isDark
+                                        ? Colors.white70
+                                        : Colors.black87,
+                                  ),
+                                ),
+                              ),
+                              if (phone.isNotEmpty) ...[
+                                IconButton(
+                                  tooltip: 'Позвонить',
+                                  icon: const Icon(Icons.call,
+                                      color: Colors.green),
+                                  onPressed: () =>
+                                      launchUrl(Uri.parse('tel:$phone')),
+                                ),
+                                IconButton(
+                                  tooltip: 'Отправить SMS',
+                                  icon: const Icon(Icons.sms_outlined,
+                                      color: Colors.orange),
+                                  onPressed: () =>
+                                      launchUrl(Uri.parse('sms:$phone')),
+                                ),
+                                IconButton(
+                                  tooltip: 'Чат в приложении',
+                                  icon: const Icon(Icons.chat,
+                                      color: Colors.blue),
+                                  onPressed: () async {
+                                    final roomId =
+                                        await getOrCreateClientChatRoom(phone);
+                                    if (context.mounted) {
+                                      Navigator.push(
+                                        context,
+                                        MaterialPageRoute(
+                                          builder: (_) => PrivateChatScreen(
+                                            roomId: roomId,
+                                            targetName:
+                                                _orderData['client_name'] ??
+                                                    'Клиент',
+                                          ),
+                                        ),
+                                      );
+                                    }
+                                  },
+                                ),
                               ],
                             ],
                           ),
-                        ),
-                      ),
-                      
-                      if (_orderData['assigned_to'] == null) ...[
-                        const SizedBox(height: 16),
-                        OutlinedButton.icon(
-                          style: OutlinedButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(vertical: 14),
-                            side: BorderSide(color: isDark ? Colors.blueGrey[600]! : Colors.blueGrey[300]!),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                          ),
-                          onPressed: _showAssignMasterSheet,
-                          icon: Icon(Icons.person_add_alt_1, color: isDark ? Colors.blueGrey[300] : Colors.blueGrey[700]),
-                          label: Text('НАЗНАЧИТЬ МАСТЕРА', style: TextStyle(fontWeight: FontWeight.bold, color: isDark ? Colors.blueGrey[300] : Colors.blueGrey[800])),
-                        ),
-                        const SizedBox(height: 24),
-                      ],
+                          const SizedBox(height: 8),
 
-                      if (status == 'new') ...[
-                        ElevatedButton.icon(
-                          style: ElevatedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 16), backgroundColor: Colors.orange[600], foregroundColor: Colors.white, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
-                          onPressed: _showTorgBottomSheet,
-                          icon: const Icon(Icons.local_offer),
-                          label: const Text('ПРЕДЛОЖИТЬ ВАРИАНТЫ (ТОРГ)', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-                        ),
-                      ],
-
-                      if (status == 'awaiting_approval') ...[
-                        Container(
-                          padding: const EdgeInsets.all(16),
-                          decoration: BoxDecoration(color: Colors.orange[100], borderRadius: BorderRadius.circular(12)),
-                          child: const Row(
+                          // 3. Дата и время поступления
+                          Row(
                             children: [
-                              Icon(Icons.hourglass_bottom, color: Colors.deepOrange, size: 28),
-                              SizedBox(width: 12),
-                              Expanded(child: Text('Ожидаем решения клиента по предложенным вариантам', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.deepOrange, fontSize: 16))),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        OutlinedButton.icon(
-                          style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 14), side: const BorderSide(color: Colors.orange), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
-                          onPressed: _showTorgBottomSheet,
-                          icon: const Icon(Icons.local_offer, color: Colors.orange),
-                          label: const Text('ПРЕДЛОЖИТЬ ДРУГИЕ ВАРИАНТЫ (НОВЫЙ РАУНД)', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.orange)),
-                        ),
-                      ],
-
-                      if (status == 'in_progress') ...[
-                        Container(
-                          padding: const EdgeInsets.all(16),
-                          decoration: BoxDecoration(color: Colors.blue[50], borderRadius: BorderRadius.circular(12)),
-                          child: const Row(
-                            children: [
-                              Icon(Icons.handyman, color: Colors.blue, size: 28),
-                              SizedBox(width: 12),
-                              Expanded(child: Text('Заказ в процессе ремонта.', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.blue, fontSize: 16))),
-                            ],
-                          ),
-                        ),
-                        _buildAuditTrail(_orderData, isDark),
-                      ],
-
-                      if (status == 'completed') ...[
-                        Container(
-                          padding: const EdgeInsets.all(16),
-                          decoration: BoxDecoration(color: Colors.green[50], borderRadius: BorderRadius.circular(12)),
-                          child: const Row(
-                            children: [
-                              Icon(Icons.celebration, color: Colors.green, size: 28),
-                              SizedBox(width: 12),
-                              Expanded(child: Text('Ремонт завершен!', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.green, fontSize: 16))),
-                            ],
-                          ),
-                        ),
-                        _buildAuditTrail(_orderData, isDark),
-                      ],
-
-                      if (status == 'canceled') ...[
-                        Container(
-                          padding: const EdgeInsets.all(16),
-                          decoration: BoxDecoration(color: Colors.red[50], borderRadius: BorderRadius.circular(12)),
-                          child: Row(
-                            children: [
-                              const Icon(Icons.error_outline, color: Colors.red, size: 28),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    const Text('Заказ отменен', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.red, fontSize: 16)),
-                                    if (_orderData['cancel_reason'] != null) Text('Причина: ${_orderData['cancel_reason']}', style: TextStyle(color: Colors.red[800], fontSize: 14)),
-                                  ],
-                                )
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-
-                      // ВНУТРЕННИЕ ПОМЕТКИ
-                      const SizedBox(height: 32),
-                      const Divider(),
-                      const SizedBox(height: 16),
-                      Text('Внутренние пометки (не видны клиенту):', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: isDark ? Colors.white70 : Colors.blueGrey)),
-                      const SizedBox(height: 8),
-                      TextField(
-                        controller: _internalNotesCtrl,
-                        maxLines: 3,
-                        decoration: InputDecoration(
-                          hintText: 'Напишите важную информацию для других мастеров...',
-                          filled: true,
-                          fillColor: isDark ? Colors.grey[800] : Colors.amber[50],
-                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Align(
-                        alignment: Alignment.centerRight,
-                        child: ElevatedButton.icon(
-                          onPressed: _saveInternalNotes,
-                          icon: const Icon(Icons.save, size: 18),
-                          label: const Text('Сохранить пометку'),
-                          style: ElevatedButton.styleFrom(backgroundColor: Colors.blueGrey, foregroundColor: Colors.white),
-                        ),
-                      ),
-
-                      // ВСТРОЕННЫЕ ЧЕКБОКСЫ ЗАКРЫТИЯ ЗАКАЗА
-                      if (status == 'in_progress' && _orderData['assigned_to'] != null) ...[
-                        const SizedBox(height: 40),
-                        Container(
-                          padding: const EdgeInsets.all(16),
-                          decoration: BoxDecoration(
-                            color: isDark ? Colors.grey[900] : Colors.white,
-                            borderRadius: BorderRadius.circular(16),
-                            border: Border.all(color: isDark ? Colors.grey[700]! : Colors.blueGrey[200]!, width: 2)
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  Icon(Icons.task_alt, color: isDark ? Colors.white70 : Colors.blueGrey),
-                                  const SizedBox(width: 8),
-                                  Text('ЗАКРЫТИЕ ЗАКАЗА', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: isDark ? Colors.white : Colors.blueGrey[900])),
-                                ],
-                              ),
-                              const SizedBox(height: 16),
-                              
-                              CheckboxListTile(
-                                contentPadding: EdgeInsets.zero,
-                                title: const Text("Своевременное выполнение", style: TextStyle(fontWeight: FontWeight.bold, color: Colors.green)),
-                                value: _isTimely,
-                                activeColor: Colors.green,
-                                onChanged: _isCanceled ? null : (val) => setState(() => _isTimely = val!),
-                              ),
-                              if (_isTimely) Padding(
-                                padding: const EdgeInsets.only(left: 0, bottom: 16, top: 8),
-                                child: Column(
-                                  children: [
-                                    TextField(controller: _jobDetailsCtrl, style: TextStyle(color: isDark ? Colors.white : Colors.black87), decoration: InputDecoration(labelText: 'Выполненные работы (детали)', labelStyle: TextStyle(color: isDark ? Colors.white54 : Colors.grey[700]), border: const OutlineInputBorder()), maxLines: 2),
-                                    const SizedBox(height: 8),
-                                    TextField(controller: _priceCtrl, style: TextStyle(color: isDark ? Colors.white : Colors.black87), keyboardType: TextInputType.number, decoration: InputDecoration(labelText: 'Итоговая цена (TMT)', labelStyle: TextStyle(color: isDark ? Colors.white54 : Colors.grey[700]), prefixIcon: const Icon(Icons.money, color: Colors.green), border: const OutlineInputBorder())),
-                                    const SizedBox(height: 8),
-                                    TextField(controller: _paidCtrl, style: TextStyle(color: isDark ? Colors.white : Colors.black87), keyboardType: TextInputType.number, decoration: InputDecoration(labelText: 'Оплачено по факту (TMT)', labelStyle: TextStyle(color: isDark ? Colors.white54 : Colors.grey[700]), prefixIcon: const Icon(Icons.account_balance_wallet, color: Colors.blue), border: const OutlineInputBorder(), helperText: 'Разница уйдет в долг клиента', helperStyle: TextStyle(color: isDark ? Colors.white38 : Colors.grey))),
-                                  ],
+                              const Icon(Icons.access_time,
+                                  size: 18, color: Colors.grey),
+                              const SizedBox(width: 8),
+                              Text(
+                                'Поступил: $formattedDate',
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  color: Colors.grey,
                                 ),
                               ),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
 
-                              CheckboxListTile(
-                                contentPadding: EdgeInsets.zero,
-                                title: const Text("Отложенное выполнение / Перенос", style: TextStyle(fontWeight: FontWeight.bold, color: Colors.orange)),
-                                value: _isDelayed,
-                                activeColor: Colors.orange,
-                                onChanged: _isCanceled ? null : (val) => setState(() => _isDelayed = val!),
-                              ),
-                              if (_isDelayed) Padding(
-                                padding: const EdgeInsets.only(left: 0, bottom: 16, top: 8),
-                                child: TextField(controller: _delayReasonCtrl, style: TextStyle(color: isDark ? Colors.white : Colors.black87), decoration: InputDecoration(labelText: 'Причина переноса / Забрать в СЦ', labelStyle: TextStyle(color: isDark ? Colors.white54 : Colors.grey[700]), helperText: 'Будет создана новая заявка', helperStyle: TextStyle(color: isDark ? Colors.white38 : Colors.grey), border: const OutlineInputBorder()), maxLines: 2),
-                              ),
-
-                              const Divider(height: 32),
-
-                              CheckboxListTile(
-                                contentPadding: EdgeInsets.zero,
-                                title: const Text("Отмена заказа", style: TextStyle(fontWeight: FontWeight.bold, color: Colors.red)),
-                                value: _isCanceled,
-                                activeColor: Colors.red,
-                                onChanged: (val) {
-                                  setState(() {
-                                    _isCanceled = val!;
-                                    if (_isCanceled) {
-                                      _isTimely = false;
-                                      _isDelayed = false;
-                                    }
-                                  });
-                                },
-                              ),
-                              if (_isCanceled) Padding(
-                                padding: const EdgeInsets.only(left: 0, bottom: 16, top: 8),
-                                child: Column(
-                                  children: [
-                                    TextField(controller: _cancelReasonCtrl, style: TextStyle(color: isDark ? Colors.white : Colors.black87), decoration: InputDecoration(labelText: 'Причина отмены', labelStyle: TextStyle(color: isDark ? Colors.white54 : Colors.grey[700]), border: const OutlineInputBorder()), maxLines: 2),
-                                    const SizedBox(height: 8),
-                                    TextField(controller: _cancelSumCtrl, style: TextStyle(color: isDark ? Colors.white : Colors.black87), keyboardType: TextInputType.number, decoration: InputDecoration(labelText: 'Сумма за вызов (Необязательно)', labelStyle: TextStyle(color: isDark ? Colors.white54 : Colors.grey[700]), border: const OutlineInputBorder())),
-                                  ],
+                          // 4. Умный блок АДРЕСА (подхват из заказа / профиля + копировать + изменить)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 10,
+                            ),
+                            decoration: BoxDecoration(
+                              color: isDark
+                                  ? Colors.grey[850]
+                                  : Colors.blueGrey[50],
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.center,
+                              children: [
+                                Icon(
+                                  Icons.location_on,
+                                  size: 20,
+                                  color: _effectiveAddress.isNotEmpty
+                                      ? Colors.redAccent
+                                      : Colors.grey,
                                 ),
-                              ),
-
-                              if (_isTimely || _isDelayed || _isCanceled) ...[
-                                const SizedBox(height: 24),
-                                SizedBox(
-                                  width: double.infinity,
-                                  child: ElevatedButton.icon(
-                                    style: ElevatedButton.styleFrom(
-                                      padding: const EdgeInsets.symmetric(vertical: 16),
-                                      backgroundColor: _isCanceled ? Colors.red[600] : Colors.green[600],
-                                      foregroundColor: Colors.white,
-                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    _effectiveAddress.isNotEmpty
+                                        ? _effectiveAddress
+                                        : 'Адрес не указан',
+                                    style: TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: _effectiveAddress.isNotEmpty
+                                          ? FontWeight.w600
+                                          : FontWeight.normal,
+                                      color: _effectiveAddress.isNotEmpty
+                                          ? (isDark
+                                              ? Colors.white
+                                              : Colors.black87)
+                                          : Colors.grey,
                                     ),
-                                    onPressed: () async {
-                                      if (_isCanceled && _cancelReasonCtrl.text.trim().isEmpty) {
-                                        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Укажите причину отмены'), backgroundColor: Colors.red));
-                                        return;
-                                      }
-                                      if (_isTimely && (_jobDetailsCtrl.text.trim().isEmpty || _priceCtrl.text.trim().isEmpty)) {
-                                        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Укажите детали работы и цену'), backgroundColor: Colors.red));
-                                        return;
-                                      }
-                                      if (_isDelayed && _delayReasonCtrl.text.trim().isEmpty) {
-                                        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Укажите причину отложенного выполнения'), backgroundColor: Colors.red));
-                                        return;
-                                      }
-
-                                      await _processAdvancedCompletion(
-                                        isTimely: _isTimely,
-                                        isDelayed: _isDelayed,
-                                        isCanceled: _isCanceled,
-                                        jobDetails: _jobDetailsCtrl.text.trim(),
-                                        priceStr: _priceCtrl.text.trim(),
-                                        paidStr: _paidCtrl.text.trim(),
-                                        delayReason: _delayReasonCtrl.text.trim(),
-                                        cancelReason: _cancelReasonCtrl.text.trim(),
-                                        cancelSum: _cancelSumCtrl.text.trim(),
+                                  ),
+                                ),
+                                if (_effectiveAddress.isNotEmpty)
+                                  IconButton(
+                                    tooltip: 'Копировать адрес',
+                                    icon: const Icon(Icons.copy,
+                                        size: 18, color: Colors.blue),
+                                    padding: EdgeInsets.zero,
+                                    constraints: const BoxConstraints(
+                                      minWidth: 34,
+                                      minHeight: 34,
+                                    ),
+                                    onPressed: () {
+                                      Clipboard.setData(
+                                        ClipboardData(text: _effectiveAddress),
+                                      );
+                                      ScaffoldMessenger.of(context)
+                                          .showSnackBar(
+                                        const SnackBar(
+                                          content: Text('Адрес скопирован!'),
+                                          duration: Duration(seconds: 2),
+                                        ),
                                       );
                                     },
-                                    icon: const Icon(Icons.check_circle_outline),
-                                    label: Text(_isCanceled ? 'ПОДТВЕРДИТЬ ОТМЕНУ' : 'ПРИМЕНИТЬ И ЗАКРЫТЬ', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
                                   ),
-                                )
-                              ]
+                                IconButton(
+                                  tooltip: _effectiveAddress.isEmpty
+                                      ? 'Добавить адрес'
+                                      : 'Изменить адрес',
+                                  icon: Icon(
+                                    _effectiveAddress.isEmpty
+                                        ? Icons.add_location_alt_outlined
+                                        : Icons.edit_location_alt_outlined,
+                                    size: 20,
+                                    color: Colors.orange[700],
+                                  ),
+                                  padding: EdgeInsets.zero,
+                                  constraints: const BoxConstraints(
+                                    minWidth: 34,
+                                    minHeight: 34,
+                                  ),
+                                  onPressed: _showEditAddressDialog,
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+
+                          // 5. Суть работы и устройство
+                          Container(
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: isDark
+                                  ? Colors.orange[900]?.withOpacity(0.2)
+                                  : Colors.orange[50],
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        'Устройство: ${_orderData['device_type'] ?? 'Не указано'}',
+                                        style: TextStyle(
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.w600,
+                                          color: isDark
+                                              ? Colors.white70
+                                              : Colors.blueGrey[800],
+                                        ),
+                                      ),
+                                    ),
+                                    IconButton(
+                                      icon: const Icon(Icons.edit,
+                                          size: 20, color: Colors.blueGrey),
+                                      onPressed: _showEditOrderDialog,
+                                      padding: EdgeInsets.zero,
+                                      constraints: const BoxConstraints(),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 8),
+                                Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const Icon(
+                                      Icons.warning_amber_rounded,
+                                      color: Colors.deepOrange,
+                                      size: 20,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        '${_orderData['problem'] ?? 'Не указана'}',
+                                        style: TextStyle(
+                                          fontSize: 16,
+                                          fontWeight: FontWeight.bold,
+                                          color: isDark
+                                              ? Colors.white
+                                              : Colors.black87,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+
+                          // 6. Фото поломки от клиента (Google Drive)
+                          _buildOrderPhotoSection(isDark),
+
+                          // 7. Назначенный мастер (+ Переназначить для админа/менеджера)
+                          if (_orderData['assigned_name'] != null) ...[
+                            const SizedBox(height: 12),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 10,
+                              ),
+                              decoration: BoxDecoration(
+                                color: isDark
+                                    ? Colors.blueGrey[800]
+                                    : Colors.blueGrey[50],
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    Icons.engineering,
+                                    color: isDark
+                                        ? Colors.blueGrey[300]
+                                        : Colors.blueGrey,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      'Мастер: ${_orderData['assigned_name']}',
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                        color: isDark
+                                            ? Colors.white
+                                            : Colors.black87,
+                                      ),
+                                    ),
+                                  ),
+                                  if (isActiveOrder && _canManageOrders)
+                                    TextButton.icon(
+                                      onPressed: () => _showAssignMasterSheet(
+                                        isReassign: true,
+                                      ),
+                                      icon: const Icon(Icons.swap_horiz,
+                                          size: 18),
+                                      label: const Text('Переназначить'),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+
+                  // --- КНОПКА НАЗНАЧИТЬ МАСТЕРА (в т.ч. в in_progress после Торга) ---
+                  if (isActiveOrder && _orderData['assigned_to'] == null) ...[
+                    const SizedBox(height: 16),
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        side: BorderSide(
+                          color: isDark
+                              ? Colors.blueGrey[600]!
+                              : Colors.blueGrey[300]!,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      onPressed: () =>
+                          _showAssignMasterSheet(isReassign: false),
+                      icon: Icon(
+                        Icons.person_add_alt_1,
+                        color: isDark
+                            ? Colors.blueGrey[300]
+                            : Colors.blueGrey[700],
+                      ),
+                      label: Text(
+                        'НАЗНАЧИТЬ МАСТЕРА',
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          color: isDark
+                              ? Colors.blueGrey[300]
+                              : Colors.blueGrey[800],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                  ] else
+                    const SizedBox(height: 16),
+
+                  if (status == 'new') ...[
+                    ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 16),
+                        backgroundColor: Colors.orange[600],
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      onPressed: _showTorgBottomSheet,
+                      icon: const Icon(Icons.local_offer),
+                      label: const Text(
+                        'ПРЕДЛОЖИТЬ ВАРИАНТЫ (ТОРГ)',
+                        style: TextStyle(
+                            fontSize: 16, fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                  ],
+
+                  if (status == 'awaiting_approval') ...[
+                    Container(
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: Colors.orange[100],
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: const Row(
+                        children: [
+                          Icon(Icons.hourglass_bottom,
+                              color: Colors.deepOrange, size: 28),
+                          SizedBox(width: 12),
+                          Expanded(
+                            child: Text(
+                              'Ожидаем решения клиента по предложенным вариантам',
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                color: Colors.deepOrange,
+                                fontSize: 16,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        side: const BorderSide(color: Colors.orange),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      onPressed: _showTorgBottomSheet,
+                      icon: const Icon(Icons.local_offer, color: Colors.orange),
+                      label: const Text(
+                        'ПРЕДЛОЖИТЬ ДРУГИЕ ВАРИАНТЫ (НОВЫЙ РАУНД)',
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          color: Colors.orange,
+                        ),
+                      ),
+                    ),
+                  ],
+
+                  // --- БЫСТРАЯ ОТМЕНА ИЗ СТАТУСОВ new / awaiting_approval (или in_progress без мастера) ---
+                  if (status == 'new' ||
+                      status == 'awaiting_approval' ||
+                      (status == 'in_progress' &&
+                          _orderData['assigned_to'] == null)) ...[
+                    const SizedBox(height: 12),
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: Colors.red,
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        side: const BorderSide(color: Colors.red),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      onPressed: _showQuickCancelDialog,
+                      icon: const Icon(Icons.cancel_outlined),
+                      label: const Text(
+                        'ОТМЕНИТЬ ЗАКАЗ',
+                        style: TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                  ],
+
+                  if (status == 'in_progress') ...[
+                    Container(
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: isDark
+                            ? Colors.blue[900]?.withOpacity(0.3)
+                            : Colors.blue[50],
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.handyman,
+                            color: isDark ? Colors.blue[300] : Colors.blue,
+                            size: 28,
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Text(
+                              'Заказ в процессе выполнения.',
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                color: isDark ? Colors.blue[200] : Colors.blue,
+                                fontSize: 16,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    _buildAuditTrail(_orderData, isDark),
+                  ],
+
+                  if (status == 'completed') ...[
+                    Container(
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: isJustDelayed
+                            ? (isDark
+                                ? Colors.orange[900]?.withOpacity(0.3)
+                                : Colors.orange[50])
+                            : (isDark
+                                ? Colors.green[900]?.withOpacity(0.3)
+                                : Colors.green[50]),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            isJustDelayed
+                                ? Icons.redo_rounded
+                                : Icons.celebration,
+                            color: isJustDelayed ? Colors.orange : Colors.green,
+                            size: 28,
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  isJustDelayed
+                                      ? 'Заказ перенесён (создана новая заявка)'
+                                      : 'Ремонт завершен!',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    color: isJustDelayed
+                                        ? Colors.orange[800]
+                                        : Colors.green[700],
+                                    fontSize: 16,
+                                  ),
+                                ),
+                                if (!isJustDelayed &&
+                                    _orderData['job_details'] != null &&
+                                    _orderData['job_details']
+                                        .toString()
+                                        .trim()
+                                        .isNotEmpty)
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 4),
+                                    child: Text(
+                                      'Работы: ${_orderData['job_details']}',
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        color: isDark
+                                            ? Colors.white70
+                                            : Colors.black87,
+                                      ),
+                                    ),
+                                  ),
+                                if (_orderData['delay_reason'] != null &&
+                                    _orderData['delay_reason']
+                                        .toString()
+                                        .trim()
+                                        .isNotEmpty)
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 4),
+                                    child: Text(
+                                      'Причина переноса: ${_orderData['delay_reason']}',
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        color: Colors.orange[800],
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    _buildDebtBlock(isDark),
+                    _buildAuditTrail(_orderData, isDark),
+                  ],
+
+                  if (status == 'canceled') ...[
+                    Container(
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: isDark
+                            ? Colors.red[900]?.withOpacity(0.3)
+                            : Colors.red[50],
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.error_outline,
+                              color: Colors.red, size: 28),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text(
+                                  'Заказ отменен',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    color: Colors.red,
+                                    fontSize: 16,
+                                  ),
+                                ),
+                                if (_orderData['cancel_reason'] != null)
+                                  Text(
+                                    'Причина: ${_orderData['cancel_reason']}',
+                                    style: TextStyle(
+                                      color: isDark
+                                          ? Colors.red[200]
+                                          : Colors.red[800],
+                                      fontSize: 14,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+
+                  // ВНУТРЕННИЕ ПОМЕТКИ
+                  const SizedBox(height: 32),
+                  const Divider(),
+                  const SizedBox(height: 16),
+                  Text(
+                    'Внутренние пометки (не видны клиенту):',
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.bold,
+                      color: isDark ? Colors.white70 : Colors.blueGrey,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _internalNotesCtrl,
+                    maxLines: 3,
+                    decoration: InputDecoration(
+                      hintText:
+                          'Напишите важную информацию для других мастеров...',
+                      filled: true,
+                      fillColor: isDark ? Colors.grey[800] : Colors.amber[50],
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        borderSide: BorderSide.none,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: ElevatedButton.icon(
+                      onPressed: _saveInternalNotes,
+                      icon: const Icon(Icons.save, size: 18),
+                      label: const Text('Сохранить пометку'),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.blueGrey,
+                        foregroundColor: Colors.white,
+                      ),
+                    ),
+                  ),
+
+                  // ВСТРОЕННЫЕ ЧЕКБОКСЫ ЗАКРЫТИЯ ЗАКАЗА
+                  if (status == 'in_progress' &&
+                      _orderData['assigned_to'] != null) ...[
+                    const SizedBox(height: 32),
+                    Container(
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: isDark ? Colors.grey[900] : Colors.white,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(
+                          color: isDark
+                              ? Colors.grey[700]!
+                              : Colors.blueGrey[200]!,
+                          width: 2,
+                        ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Icon(
+                                Icons.task_alt,
+                                color:
+                                    isDark ? Colors.white70 : Colors.blueGrey,
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                'ЗАКРЫТИЕ ЗАКАЗА',
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w900,
+                                  color: isDark
+                                      ? Colors.white
+                                      : Colors.blueGrey[900],
+                                ),
+                              ),
                             ],
                           ),
-                        ),
-                      ]
-                    ],
-                  ),
-                ),
+                          const SizedBox(height: 16),
+                          CheckboxListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text(
+                              'Своевременное выполнение',
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                color: Colors.green,
+                              ),
+                            ),
+                            value: _isTimely,
+                            activeColor: Colors.green,
+                            onChanged: _isCanceled
+                                ? null
+                                : (val) => setState(() => _isTimely = val!),
+                          ),
+                          if (_isTimely)
+                            Padding(
+                              padding: const EdgeInsets.only(
+                                left: 0,
+                                bottom: 16,
+                                top: 8,
+                              ),
+                              child: Column(
+                                children: [
+                                  TextField(
+                                    controller: _jobDetailsCtrl,
+                                    style: TextStyle(
+                                      color: isDark
+                                          ? Colors.white
+                                          : Colors.black87,
+                                    ),
+                                    decoration: InputDecoration(
+                                      labelText: 'Выполненные работы (детали)',
+                                      labelStyle: TextStyle(
+                                        color: isDark
+                                            ? Colors.white54
+                                            : Colors.grey[700],
+                                      ),
+                                      border: const OutlineInputBorder(),
+                                    ),
+                                    maxLines: 2,
+                                  ),
+                                  const SizedBox(height: 8),
+                                  TextField(
+                                    controller: _priceCtrl,
+                                    style: TextStyle(
+                                      color: isDark
+                                          ? Colors.white
+                                          : Colors.black87,
+                                    ),
+                                    keyboardType:
+                                        const TextInputType.numberWithOptions(
+                                      decimal: true,
+                                    ),
+                                    decoration: InputDecoration(
+                                      labelText: 'Итоговая цена (TMT)',
+                                      labelStyle: TextStyle(
+                                        color: isDark
+                                            ? Colors.white54
+                                            : Colors.grey[700],
+                                      ),
+                                      prefixIcon: const Icon(Icons.money,
+                                          color: Colors.green),
+                                      border: const OutlineInputBorder(),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  TextField(
+                                    controller: _paidCtrl,
+                                    style: TextStyle(
+                                      color: isDark
+                                          ? Colors.white
+                                          : Colors.black87,
+                                    ),
+                                    keyboardType:
+                                        const TextInputType.numberWithOptions(
+                                      decimal: true,
+                                    ),
+                                    decoration: InputDecoration(
+                                      labelText: 'Оплачено по факту (TMT)',
+                                      labelStyle: TextStyle(
+                                        color: isDark
+                                            ? Colors.white54
+                                            : Colors.grey[700],
+                                      ),
+                                      prefixIcon: const Icon(
+                                        Icons.account_balance_wallet,
+                                        color: Colors.blue,
+                                      ),
+                                      border: const OutlineInputBorder(),
+                                      helperText:
+                                          'Если пусто — считается оплачено полностью; 0 или меньше цены — разница уйдет в долг',
+                                      helperMaxLines: 2,
+                                      helperStyle: TextStyle(
+                                        color: isDark
+                                            ? Colors.white38
+                                            : Colors.grey,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          CheckboxListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text(
+                              'Отложенное выполнение / Перенос',
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                color: Colors.orange,
+                              ),
+                            ),
+                            value: _isDelayed,
+                            activeColor: Colors.orange,
+                            onChanged: _isCanceled
+                                ? null
+                                : (val) => setState(() => _isDelayed = val!),
+                          ),
+                          if (_isDelayed)
+                            Padding(
+                              padding: const EdgeInsets.only(
+                                left: 0,
+                                bottom: 16,
+                                top: 8,
+                              ),
+                              child: TextField(
+                                controller: _delayReasonCtrl,
+                                style: TextStyle(
+                                  color:
+                                      isDark ? Colors.white : Colors.black87,
+                                ),
+                                decoration: InputDecoration(
+                                  labelText:
+                                      'Что нужно сделать (попадёт в заголовок новой заявки)',
+                                  labelStyle: TextStyle(
+                                    color: isDark
+                                        ? Colors.white54
+                                        : Colors.grey[700],
+                                  ),
+                                  helperText:
+                                      'Будет создана новая чистая заявка в «Поступивших»',
+                                  helperStyle: TextStyle(
+                                    color: isDark
+                                        ? Colors.white38
+                                        : Colors.grey,
+                                  ),
+                                  border: const OutlineInputBorder(),
+                                ),
+                                maxLines: 2,
+                              ),
+                            ),
+                          const Divider(height: 32),
+                          CheckboxListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text(
+                              'Отмена заказа',
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                color: Colors.red,
+                              ),
+                            ),
+                            value: _isCanceled,
+                            activeColor: Colors.red,
+                            onChanged: (val) {
+                              setState(() {
+                                _isCanceled = val!;
+                                if (_isCanceled) {
+                                  _isTimely = false;
+                                  _isDelayed = false;
+                                }
+                              });
+                            },
+                          ),
+                          if (_isCanceled)
+                            Padding(
+                              padding: const EdgeInsets.only(
+                                left: 0,
+                                bottom: 16,
+                                top: 8,
+                              ),
+                              child: Column(
+                                children: [
+                                  TextField(
+                                    controller: _cancelReasonCtrl,
+                                    style: TextStyle(
+                                      color: isDark
+                                          ? Colors.white
+                                          : Colors.black87,
+                                    ),
+                                    decoration: InputDecoration(
+                                      labelText: 'Причина отмены',
+                                      labelStyle: TextStyle(
+                                        color: isDark
+                                            ? Colors.white54
+                                            : Colors.grey[700],
+                                      ),
+                                      border: const OutlineInputBorder(),
+                                    ),
+                                    maxLines: 2,
+                                  ),
+                                  const SizedBox(height: 8),
+                                  TextField(
+                                    controller: _cancelSumCtrl,
+                                    style: TextStyle(
+                                      color: isDark
+                                          ? Colors.white
+                                          : Colors.black87,
+                                    ),
+                                    keyboardType:
+                                        const TextInputType.numberWithOptions(
+                                      decimal: true,
+                                    ),
+                                    decoration: InputDecoration(
+                                      labelText:
+                                          'Сумма за вызов (Необязательно)',
+                                      labelStyle: TextStyle(
+                                        color: isDark
+                                            ? Colors.white54
+                                            : Colors.grey[700],
+                                      ),
+                                      border: const OutlineInputBorder(),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          if (_isTimely || _isDelayed || _isCanceled) ...[
+                            const SizedBox(height: 24),
+                            SizedBox(
+                              width: double.infinity,
+                              child: ElevatedButton.icon(
+                                style: ElevatedButton.styleFrom(
+                                  padding:
+                                      const EdgeInsets.symmetric(vertical: 16),
+                                  backgroundColor: _isCanceled
+                                      ? Colors.red[600]
+                                      : Colors.green[600],
+                                  foregroundColor: Colors.white,
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                ),
+                                onPressed: () async {
+                                  if (_isCanceled &&
+                                      _cancelReasonCtrl.text.trim().isEmpty) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      const SnackBar(
+                                        content: Text('Укажите причину отмены'),
+                                        backgroundColor: Colors.red,
+                                      ),
+                                    );
+                                    return;
+                                  }
+                                  if (_isTimely &&
+                                      (_jobDetailsCtrl.text.trim().isEmpty ||
+                                          _priceCtrl.text.trim().isEmpty)) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      const SnackBar(
+                                        content: Text(
+                                            'Укажите детали работы и цену'),
+                                        backgroundColor: Colors.red,
+                                      ),
+                                    );
+                                    return;
+                                  }
+                                  if (_isDelayed &&
+                                      _delayReasonCtrl.text.trim().isEmpty) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      const SnackBar(
+                                        content: Text(
+                                            'Укажите причину отложенного выполнения'),
+                                        backgroundColor: Colors.red,
+                                      ),
+                                    );
+                                    return;
+                                  }
+
+                                  await _processAdvancedCompletion(
+                                    isTimely: _isTimely,
+                                    isDelayed: _isDelayed,
+                                    isCanceled: _isCanceled,
+                                    jobDetails: _jobDetailsCtrl.text.trim(),
+                                    priceStr: _priceCtrl.text.trim(),
+                                    paidStr: _paidCtrl.text.trim(),
+                                    delayReason: _delayReasonCtrl.text.trim(),
+                                    cancelReason: _cancelReasonCtrl.text.trim(),
+                                    cancelSum: _cancelSumCtrl.text.trim(),
+                                  );
+                                },
+                                icon: const Icon(Icons.check_circle_outline),
+                                label: Text(
+                                  _isCanceled
+                                      ? 'ПОДТВЕРДИТЬ ОТМЕНУ'
+                                      : 'ПРИМЕНИТЬ И ЗАКРЫТЬ',
+                                  style: const TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
     );
   }
 }
-
