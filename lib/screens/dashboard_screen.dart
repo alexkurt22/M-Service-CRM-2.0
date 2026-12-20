@@ -136,10 +136,26 @@ class _DashboardScreenState extends State<DashboardScreen> {
             .collection('employees')
             .doc(phone)
             .get();
-        if (doc.exists) {
-          role = doc.data()?['role'] ?? 'Сотрудник';
-          permissions = doc.data()?['permissions'] ?? [];
+        if (!doc.metadata.isFromCache &&
+            (!doc.exists || doc.data()?['is_approved'] != true)) {
+          await prefs.remove('employee_phone');
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('Доступ к аккаунту не подтверждён или отозван'),
+                backgroundColor: Colors.red,
+              ),
+            );
+            Navigator.pushAndRemoveUntil(
+              context,
+              MaterialPageRoute(builder: (_) => const LoginScreen()),
+              (route) => false,
+            );
+          }
+          return;
         }
+        role = doc.data()?['role'] ?? 'Сотрудник';
+        permissions = doc.data()?['permissions'] ?? [];
       }
 
       if (mounted) {

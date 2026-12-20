@@ -486,14 +486,14 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
       backgroundColor: Colors.transparent, 
       builder: (ctx) => SafeArea(
         child: StatefulBuilder(
-          builder: (context, setSheetState) {
+          builder: (sheetCtx, setSheetState) {
             return Container(
               decoration: BoxDecoration(
-                color: Theme.of(context).scaffoldBackgroundColor,
+                color: Theme.of(sheetCtx).scaffoldBackgroundColor,
                 borderRadius: const BorderRadius.vertical(top: Radius.circular(20))
               ),
               padding: EdgeInsets.only(
-                bottom: MediaQuery.of(context).viewInsets.bottom + 16.0, 
+                bottom: MediaQuery.of(sheetCtx).viewInsets.bottom + 16.0, 
                 left: 16, right: 16, top: 16
               ),
               child: SingleChildScrollView(

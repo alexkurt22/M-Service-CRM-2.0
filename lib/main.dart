@@ -91,28 +91,13 @@ void main() {
       final bool isDarkSaved = prefs.getBool('is_dark_mode') ?? false;
       crmThemeNotifier.value = isDarkSaved ? ThemeMode.dark : ThemeMode.light;
 
-      Widget startScreen = const LoginScreen();
-
-      // Защита от вечного зависания: даём базе ровно 5 секунд на ответ
-      if (savedPhone != null && savedPhone.isNotEmpty) {
-        try {
-          final doc = await FirebaseFirestore.instance
-              .collection('employees')
-              .doc(savedPhone)
-              .get()
-              .timeout(const Duration(seconds: 5));
-
-          if (doc.exists) {
-            final data = doc.data() as Map<String, dynamic>? ?? {};
-            if (data['is_approved'] == true) {
-              startScreen = const DashboardScreen();
-            }
-          }
-        } catch (e, st) {
-          debugPrint('Ошибка сессии при запуске: $e');
-          logWindowsError('AUTO_LOGIN', e, st);
-        }
-      }
+      // Если сессия сохранена — сразу открываем Dashboard без блокировки запуска
+      // коротким 5-секундным таймаутом (холодное gRPC-соединение на Windows часто >5с).
+      // Проверка is_approved и актуальности аккаунта выполняется в фоне в DashboardScreen.
+      final Widget startScreen =
+          (savedPhone != null && savedPhone.isNotEmpty)
+              ? const DashboardScreen()
+              : const LoginScreen();
 
       runApp(MyApp(startScreen: startScreen));
     } catch (e, stackTrace) {
