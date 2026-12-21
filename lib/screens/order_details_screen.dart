@@ -538,7 +538,12 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
       builder: (ctx) => SafeArea(
-        child: Column(
+        top: false,
+        child: Padding(
+          padding: EdgeInsets.only(
+            bottom: MediaQuery.of(ctx).viewPadding.bottom,
+          ),
+          child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             Container(
@@ -622,6 +627,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
             ),
             const SizedBox(height: 16),
           ],
+        ),
         ),
       ),
     );
@@ -734,6 +740,9 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
   void _showQuickCancelDialog() {
     final reasonCtrl = TextEditingController();
     final sumCtrl = TextEditingController();
+    final bool isStore = _isStoreOrder;
+    final bool willRefundBonuses = _hasPrepaidBonuses;
+    final int prepaidBonuses = _orderPrepaidBonuses;
 
     showDialog(
       context: context,
@@ -747,6 +756,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
         ),
         content: Column(
           mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             TextField(
               controller: reasonCtrl,
@@ -757,15 +767,29 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                 border: OutlineInputBorder(),
               ),
             ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: sumCtrl,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              decoration: const InputDecoration(
-                labelText: 'Сумма за вызов (необязательно)',
-                border: OutlineInputBorder(),
+            if (!isStore) ...[
+              const SizedBox(height: 12),
+              TextField(
+                controller: sumCtrl,
+                keyboardType:
+                    const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(
+                  labelText: 'Сумма за вызов (необязательно)',
+                  border: OutlineInputBorder(),
+                ),
               ),
-            ),
+            ],
+            if (willRefundBonuses) ...[
+              const SizedBox(height: 10),
+              Text(
+                'Списанные бонусы ($prepaidBonuses) автоматически вернутся клиенту.',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.orange[800],
+                ),
+              ),
+            ],
           ],
         ),
         actions: [
@@ -795,7 +819,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                 isDelayed: false,
                 isCanceled: true,
                 cancelReason: reason,
-                cancelSum: sumCtrl.text.trim(),
+                cancelSum: isStore ? null : sumCtrl.text.trim(),
               );
             },
             child: const Text('ПОДТВЕРДИТЬ ОТМЕНУ'),
@@ -922,7 +946,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
             'status': 'canceled',
             'canceled_by': 'admin',
             'cancel_reason': cancelReason,
-            if (cancelSum != null && cancelSum.isNotEmpty)
+            if (!_isStoreOrder && cancelSum != null && cancelSum.isNotEmpty)
               'cancel_sum': cancelSum,
             'canceled_at': FieldValue.serverTimestamp(),
             'has_unread_update': true,
@@ -939,6 +963,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
             );
             final histRef = clientRef.collection('bonus_history').doc();
             tx.set(histRef, {
+              'type': 'refund',
               'amount': existingBonusesUsed,
               'description': 'Возврат бонусов за отменённый заказ',
               'created_at': FieldValue.serverTimestamp(),
@@ -1256,6 +1281,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (ctx) => SafeArea(
+        top: false,
         child: StatefulBuilder(
           builder: (sheetCtx, setSheetState) {
             return Container(
@@ -1265,7 +1291,9 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                     const BorderRadius.vertical(top: Radius.circular(20)),
               ),
               padding: EdgeInsets.only(
-                bottom: MediaQuery.of(sheetCtx).viewInsets.bottom + 16.0,
+                bottom: MediaQuery.of(sheetCtx).viewInsets.bottom +
+                    MediaQuery.of(sheetCtx).viewPadding.bottom +
+                    16.0,
                 left: 16,
                 right: 16,
                 top: 16,
@@ -1572,14 +1600,19 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                   ),
                   child: InkWell(
                     borderRadius: BorderRadius.circular(10),
-                    onTap: () => openStoreProductFromOrder(
-                      context: context,
-                      productId: productId,
-                      barcode: barcode,
-                      fallbackName: itemName,
-                      itemSnapshot: item,
-                      canEdit: _canManageOrders,
-                    ),
+                    onTap: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => StoreManagementScreen(
+                            focusProductId:
+                                productId.isNotEmpty ? productId : null,
+                            initialSearchQuery:
+                                barcode.isNotEmpty ? barcode : itemName,
+                          ),
+                        ),
+                      );
+                    },
                     child: Padding(
                       padding: const EdgeInsets.all(10),
                       child: Column(
@@ -2390,8 +2423,9 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                           // 6. Фото поломки от клиента (Google Drive)
                           _buildOrderPhotoSection(isDark),
 
-                          // 7. Назначенный мастер (+ Переназначить для админа/менеджера)
-                          if (_orderData['assigned_name'] != null) ...[
+                          // 7. Назначенный мастер (+ Переназначить для админа/менеджера) — только для НЕ-магазинных заказов
+                          if (!_isStoreOrder &&
+                              _orderData['assigned_name'] != null) ...[
                             const SizedBox(height: 12),
                             Container(
                               padding: const EdgeInsets.symmetric(
@@ -2442,29 +2476,30 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                     ),
                   ),
 
-                  // --- ДЕЙСТВИЯ В НОВОМ ЗАКАЗЕ ---
-                  // Для магазина: кнопка «Подтвердить и начать сборку» (БЕЗ выбора мастера и БЕЗ Торга!)
-                  if (_isStoreOrder && status == 'new') ...[
+                  // --- ДЕЙСТВИЯ В ЗАКАЗЕ ---
+                  // Для магазина: ТОЛЬКО подтверждение сборки в new (БЕЗ выбора мастера и БЕЗ Торга на ВСЕХ этапах!)
+                  if (_isStoreOrder) ...[
                     const SizedBox(height: 16),
-                    ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(vertical: 16),
-                        backgroundColor: Colors.blue[700],
-                        foregroundColor: Colors.white,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
+                    if (status == 'new')
+                      ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(vertical: 16),
+                          backgroundColor: Colors.blue[700],
+                          foregroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        onPressed: _startStoreOrderDelivery,
+                        icon: const Icon(Icons.local_shipping_outlined),
+                        label: const Text(
+                          'ПОДТВЕРДИТЬ И НАЧАТЬ СБОРКУ',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.bold,
+                          ),
                         ),
                       ),
-                      onPressed: _startStoreOrderDelivery,
-                      icon: const Icon(Icons.local_shipping_outlined),
-                      label: const Text(
-                        'ПОДТВЕРДИТЬ И НАЧАТЬ СБОРКУ',
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
                   ] else ...[
                     // Для обычных заявок: Назначить мастера + Торг
                     if (isActiveOrder && _orderData['assigned_to'] == null) ...[
@@ -3686,29 +3721,45 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                     ),
                                     maxLines: 2,
                                   ),
-                                  const SizedBox(height: 8),
-                                  TextField(
-                                    controller: _cancelSumCtrl,
-                                    style: TextStyle(
-                                      color: isDark
-                                          ? Colors.white
-                                          : Colors.black87,
-                                    ),
-                                    keyboardType:
-                                        const TextInputType.numberWithOptions(
-                                      decimal: true,
-                                    ),
-                                    decoration: InputDecoration(
-                                      labelText:
-                                          'Сумма за вызов (Необязательно)',
-                                      labelStyle: TextStyle(
+                                  if (!_isStoreOrder) ...[
+                                    const SizedBox(height: 8),
+                                    TextField(
+                                      controller: _cancelSumCtrl,
+                                      style: TextStyle(
                                         color: isDark
-                                            ? Colors.white54
-                                            : Colors.grey[700],
+                                            ? Colors.white
+                                            : Colors.black87,
                                       ),
-                                      border: const OutlineInputBorder(),
+                                      keyboardType:
+                                          const TextInputType.numberWithOptions(
+                                        decimal: true,
+                                      ),
+                                      decoration: InputDecoration(
+                                        labelText:
+                                            'Сумма за вызов (Необязательно)',
+                                        labelStyle: TextStyle(
+                                          color: isDark
+                                              ? Colors.white54
+                                              : Colors.grey[700],
+                                        ),
+                                        border: const OutlineInputBorder(),
+                                      ),
                                     ),
-                                  ),
+                                  ],
+                                  if (_hasPrepaidBonuses) ...[
+                                    const SizedBox(height: 8),
+                                    Align(
+                                      alignment: Alignment.centerLeft,
+                                      child: Text(
+                                        'Списанные бонусы ($_orderPrepaidBonuses) автоматически вернутся клиенту.',
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600,
+                                          color: Colors.orange[800],
+                                        ),
+                                      ),
+                                    ),
+                                  ],
                                 ],
                               ),
                             ),
@@ -3843,7 +3894,9 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                         _delayNextTaskCtrl.text.trim(),
                                     delayReason: _delayReasonCtrl.text.trim(),
                                     cancelReason: _cancelReasonCtrl.text.trim(),
-                                    cancelSum: _cancelSumCtrl.text.trim(),
+                                    cancelSum: _isStoreOrder
+                                        ? null
+                                        : _cancelSumCtrl.text.trim(),
                                   );
                                 },
                                 icon: const Icon(Icons.check_circle_outline),
