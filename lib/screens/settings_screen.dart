@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../main.dart' show crmThemeNotifier;
 import '../services/windows_desktop_service.dart';
 import '../theme/app_theme.dart';
+import '../theme/brand_config.dart';
 import '../widgets/responsive_layout.dart';
 import 'categories_management_screen.dart'; 
 import 'catalog_editor_screen.dart'; 
@@ -28,6 +29,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
   final TextEditingController _welcomeController = TextEditingController();
   final TextEditingController _punchCycleController = TextEditingController();
   final TextEditingController _inviteSmsTemplateController = TextEditingController();
+
+  // Реквизиты компании для PDF-документов (settings/company)
+  final TextEditingController _companyNameCtrl = TextEditingController();
+  final TextEditingController _companyAddressCtrl = TextEditingController();
+  final TextEditingController _companyPhone1Ctrl = TextEditingController();
+  final TextEditingController _companyPhone2Ctrl = TextEditingController();
+  final TextEditingController _companyScheduleCtrl = TextEditingController();
+  final TextEditingController _companyExtraCtrl = TextEditingController();
 
   int _maxDiscountPercent = 100;
 
@@ -62,6 +71,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _welcomeController.dispose();
     _punchCycleController.dispose();
     _inviteSmsTemplateController.dispose();
+    _companyNameCtrl.dispose();
+    _companyAddressCtrl.dispose();
+    _companyPhone1Ctrl.dispose();
+    _companyPhone2Ctrl.dispose();
+    _companyScheduleCtrl.dispose();
+    _companyExtraCtrl.dispose();
     super.dispose();
   }
 
@@ -109,6 +124,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
           _pushOnBonus = data['push_on_bonus'] ?? true;
           _pushOnChat = data['push_on_chat'] ?? true;
         }
+
+        final companyDoc = await FirebaseFirestore.instance.collection('settings').doc('company').get();
+        final cData = companyDoc.data() ?? {};
+        final rawName = (cData['company_name'] ?? '').toString().trim();
+        final rawAddress = (cData['address'] ?? '').toString().trim();
+        final rawPhone1 = (cData['primary_phone'] ?? '').toString().trim();
+        final rawPhone2 = (cData['secondary_phone'] ?? '').toString().trim();
+        final rawSchedule = (cData['schedule'] ?? '').toString().trim();
+        final rawExtra = (cData['extra_requisites'] ?? '').toString().trim();
+
+        _companyNameCtrl.text = rawName.isNotEmpty ? rawName : BrandConfig.name;
+        _companyAddressCtrl.text =
+            rawAddress.isNotEmpty ? rawAddress : BrandConfig.address;
+        _companyPhone1Ctrl.text = rawPhone1.isNotEmpty
+            ? rawPhone1
+            : BrandConfig.primaryPhone;
+        _companyPhone2Ctrl.text = rawPhone2.isNotEmpty
+            ? rawPhone2
+            : BrandConfig.secondaryPhone;
+        _companyScheduleCtrl.text =
+            rawSchedule.isNotEmpty ? rawSchedule : BrandConfig.schedule;
+        _companyExtraCtrl.text = rawExtra;
       }
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Ошибка загрузки: $e')));
@@ -163,6 +200,32 @@ class _SettingsScreenState extends State<SettingsScreen> {
         'push_on_negotiation': _pushOnNegotiation,
         'push_on_bonus': _pushOnBonus,
         'push_on_chat': _pushOnChat,
+        'updated_at': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+
+      final companyName = _companyNameCtrl.text.trim().isNotEmpty
+          ? _companyNameCtrl.text.trim()
+          : BrandConfig.name;
+      final companyAddress = _companyAddressCtrl.text.trim().isNotEmpty
+          ? _companyAddressCtrl.text.trim()
+          : BrandConfig.address;
+      final companyPhone1 = _companyPhone1Ctrl.text.trim().isNotEmpty
+          ? _companyPhone1Ctrl.text.trim()
+          : BrandConfig.primaryPhone;
+      final companyPhone2 = _companyPhone2Ctrl.text.trim().isNotEmpty
+          ? _companyPhone2Ctrl.text.trim()
+          : BrandConfig.secondaryPhone;
+      final companySchedule = _companyScheduleCtrl.text.trim().isNotEmpty
+          ? _companyScheduleCtrl.text.trim()
+          : BrandConfig.schedule;
+
+      batch.set(db.collection('settings').doc('company'), {
+        'company_name': companyName,
+        'address': companyAddress,
+        'primary_phone': companyPhone1,
+        'secondary_phone': companyPhone2,
+        'schedule': companySchedule,
+        'extra_requisites': _companyExtraCtrl.text.trim(),
         'updated_at': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
 
@@ -953,6 +1016,101 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 ),
                               );
                             },
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+
+                  _buildSectionHeader('РЕКВИЗИТЫ ДЛЯ PDF-ДОКУМЕНТОВ', isDark),
+                  Card(
+                    color: c.surface,
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(AppTheme.radiusCard),
+                      side: BorderSide(color: c.border, width: 1),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.all(16.0),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Данные шапки актов и товарных чеков (A4)',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w600,
+                              fontSize: 14,
+                              color: c.textPrimary,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'Подпись и печать (М.П.) ставятся вручную после печати — сканы загружать не требуется.',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: c.textSecondary,
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+                          TextField(
+                            controller: _companyNameCtrl,
+                            style: TextStyle(color: c.textPrimary),
+                            decoration: const InputDecoration(
+                              labelText: 'Название сервиса / компании',
+                              prefixIcon: Icon(Icons.business_outlined),
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          TextField(
+                            controller: _companyAddressCtrl,
+                            minLines: 1,
+                            maxLines: 2,
+                            style: TextStyle(color: c.textPrimary),
+                            decoration: const InputDecoration(
+                              labelText: 'Адрес',
+                              prefixIcon: Icon(Icons.location_on_outlined),
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          TextField(
+                            controller: _companyPhone1Ctrl,
+                            style: TextStyle(color: c.textPrimary),
+                            decoration: const InputDecoration(
+                              labelText: 'Основной телефон',
+                              prefixIcon: Icon(Icons.phone_outlined),
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          TextField(
+                            controller: _companyPhone2Ctrl,
+                            style: TextStyle(color: c.textPrimary),
+                            decoration: const InputDecoration(
+                              labelText: 'Дополнительный телефон',
+                              prefixIcon: Icon(Icons.phone_in_talk_outlined),
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          TextField(
+                            controller: _companyScheduleCtrl,
+                            style: TextStyle(color: c.textPrimary),
+                            decoration: const InputDecoration(
+                              labelText: 'График работы',
+                              prefixIcon: Icon(Icons.schedule_outlined),
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          TextField(
+                            controller: _companyExtraCtrl,
+                            minLines: 2,
+                            maxLines: 4,
+                            style: TextStyle(color: c.textPrimary),
+                            decoration: const InputDecoration(
+                              labelText: 'Доп. реквизиты (ИНН, р/с — для юрлиц)',
+                              hintText: 'Оставьте пустым, если не нужно печатать в PDF',
+                              alignLabelWithHint: true,
+                              prefixIcon: Icon(Icons.description_outlined),
+                            ),
                           ),
                         ],
                       ),

@@ -12,11 +12,14 @@ import 'package:url_launcher/url_launcher.dart';
 import 'client_profile_screen.dart';
 import 'private_chat_screen.dart';
 import 'store_management_screen.dart';
+import '../services/pdf_document_service.dart';
 import '../utils/chat_helper.dart';
 import '../utils/debt_helper.dart';
 import '../utils/loyalty_helper.dart';
 import '../utils/store_helper.dart';
+import '../utils/warranty_helper.dart';
 import '../widgets/drive_media_widgets.dart';
+import '../widgets/warranty_picker_widget.dart';
 
 class OrderDetailsScreen extends StatefulWidget {
   final String orderId;
@@ -65,6 +68,11 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
   bool _useClientBonuses = false;
   int _crmBonusesToUse = 0;
   bool _didPrefillStoreClosing = false;
+
+  // Гибкая электронная гарантия (0 = «Стартовая» по умолчанию)
+  int _warrantyDays = 0;
+  final Map<int, int> _storeItemWarranties = {};
+  bool _didInitWarrantyState = false;
 
   // Контроллеры и состояния для встроенных чекбоксов закрытия
   bool _isTimely = false;
@@ -115,6 +123,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
   void initState() {
     super.initState();
     _orderData = Map<String, dynamic>.from(widget.orderData);
+    _syncWarrantyStateFromOrder(_orderData, force: true);
     _internalNotesCtrl =
         TextEditingController(text: _orderData['internal_notes'] ?? '');
     _loadUserData();
@@ -126,10 +135,686 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
         .snapshots()
         .listen((doc) {
       if (!mounted || !doc.exists || doc.data() == null) return;
+      final fresh = Map<String, dynamic>.from(doc.data()!);
       setState(() {
-        _orderData = Map<String, dynamic>.from(doc.data()!);
+        _orderData = fresh;
+        if (!_didInitWarrantyState) {
+          _syncWarrantyStateFromOrder(fresh);
+        }
       });
     });
+  }
+
+  List<Map<String, dynamic>> _extractStoreItemsList(Map<String, dynamic> data) {
+    final raw = data['store_items'];
+    final List<Map<String, dynamic>> items = [];
+    if (raw is List) {
+      for (final entry in raw) {
+        if (entry is Map) {
+          items.add(Map<String, dynamic>.from(entry));
+        }
+      }
+    }
+    return items;
+  }
+
+  void _syncWarrantyStateFromOrder(
+    Map<String, dynamic> data, {
+    bool force = false,
+  }) {
+    if (!force && _didInitWarrantyState) return;
+    _warrantyDays = parseWarrantyDays(data['warranty_days']);
+    _storeItemWarranties.clear();
+    final items = _extractStoreItemsList(data);
+    for (int i = 0; i < items.length; i++) {
+      _storeItemWarranties[i] = parseWarrantyDays(items[i]['warranty_days']);
+    }
+    _didInitWarrantyState = true;
+  }
+
+  List<Map<String, dynamic>> _mergeStoreItemWarranties(
+    List<Map<String, dynamic>> items,
+    Map<int, int> overrides,
+  ) {
+    final updated = <Map<String, dynamic>>[];
+    for (int i = 0; i < items.length; i++) {
+      final copy = Map<String, dynamic>.from(items[i]);
+      final days = overrides.containsKey(i)
+          ? overrides[i]!.clamp(0, kMaxWarrantyDays)
+          : parseWarrantyDays(copy['warranty_days']);
+      copy['warranty_days'] = days;
+      updated.add(copy);
+    }
+    return updated;
+  }
+
+  Future<Map<String, dynamic>> _saveOrderWarranty({
+    required int warrantyDays,
+    Map<int, int>? storeItemWarranties,
+  }) async {
+    final orderRef =
+        FirebaseFirestore.instance.collection('orders').doc(widget.orderId);
+    final Map<String, dynamic> updates = {};
+    final Map<String, dynamic> nextOrderData =
+        Map<String, dynamic>.from(_orderData);
+
+    if (_isStoreOrder) {
+      final items = _extractStoreItemsList(_orderData);
+      if (items.isNotEmpty && storeItemWarranties != null) {
+        final merged = _mergeStoreItemWarranties(items, storeItemWarranties);
+        int maxDays = 0;
+        for (final it in merged) {
+          final d = parseWarrantyDays(it['warranty_days']);
+          if (d > maxDays) maxDays = d;
+        }
+        updates['store_items'] = merged;
+        updates['warranty_days'] = maxDays;
+        nextOrderData['store_items'] = merged;
+        nextOrderData['warranty_days'] = maxDays;
+      } else {
+        final safe = warrantyDays.clamp(0, kMaxWarrantyDays);
+        updates['warranty_days'] = safe;
+        nextOrderData['warranty_days'] = safe;
+      }
+    } else {
+      final safe = warrantyDays.clamp(0, kMaxWarrantyDays);
+      updates['warranty_days'] = safe;
+      nextOrderData['warranty_days'] = safe;
+    }
+
+    await orderRef.update(updates);
+    if (mounted) {
+      setState(() {
+        _orderData = nextOrderData;
+        _syncWarrantyStateFromOrder(nextOrderData, force: true);
+      });
+    }
+    return nextOrderData;
+  }
+
+  Future<void> _showEditWarrantyDialog() async {
+    final c = context.appColors;
+    final bool isStore = _isStoreOrder;
+    final List<Map<String, dynamic>> storeItems =
+        isStore ? _extractStoreItemsList(_orderData) : const [];
+    final DateTime? refDate = resolveWarrantyStartDate(_orderData);
+
+    int tempDays = parseWarrantyDays(_orderData['warranty_days']);
+    final Map<int, int> tempItemDays = {
+      for (int i = 0; i < storeItems.length; i++)
+        i: parseWarrantyDays(storeItems[i]['warranty_days']),
+    };
+
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: StatefulBuilder(
+          builder: (dCtx, setDlgState) => AlertDialog(
+            title: Text(
+              isStore && storeItems.isNotEmpty
+                  ? 'Гарантия по товарам'
+                  : 'Изменить гарантию',
+              style: AppTheme.displayStyle(fontSize: 17, color: c.textPrimary),
+            ),
+            content: SizedBox(
+              width: 440,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (isStore && storeItems.isNotEmpty)
+                      ...storeItems.asMap().entries.map((entry) {
+                        final idx = entry.key;
+                        final item = entry.value;
+                        final itemName = (item['name'] ?? 'Товар').toString();
+                        final qty = ((item['quantity'] ?? 1) as num).toInt();
+                        return Padding(
+                          padding: EdgeInsets.only(
+                            bottom: idx < storeItems.length - 1 ? 12 : 0,
+                          ),
+                          child: WarrantyPickerWidget(
+                            value: tempItemDays[idx] ?? 0,
+                            title: qty > 1 ? '$itemName × $qty' : itemName,
+                            referenceDate: refDate,
+                            compact: true,
+                            onChanged: (d) =>
+                                setDlgState(() => tempItemDays[idx] = d),
+                          ),
+                        );
+                      })
+                    else
+                      WarrantyPickerWidget(
+                        value: tempDays,
+                        title: 'Срок гарантии (дней)',
+                        referenceDate: refDate,
+                        onChanged: (d) => setDlgState(() => tempDays = d),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Отмена'),
+              ),
+              ElevatedButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Сохранить'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _isLoading = true);
+    try {
+      await _saveOrderWarranty(
+        warrantyDays: tempDays,
+        storeItemWarranties:
+            isStore && storeItems.isNotEmpty ? tempItemDays : null,
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Гарантия обновлена'),
+            backgroundColor: Colors.green,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Ошибка обновления гарантии: $e'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
+  Future<void> _openPdfDocumentFlow() async {
+    final c = context.appColors;
+    final bool isStore = _isStoreOrder;
+    final List<Map<String, dynamic>> storeItems =
+        isStore ? _extractStoreItemsList(_orderData) : const [];
+    final DateTime today = normalizeCalendarDay(DateTime.now());
+    final bool isOrderCompleted =
+        (_orderData['status'] ?? '').toString() == 'completed';
+    final DateTime? completedDate =
+        isOrderCompleted ? resolveWarrantyStartDate(_orderData) : null;
+    final bool hasDistinctCompletedDate = completedDate != null &&
+        normalizeCalendarDay(completedDate) != today;
+
+    final TextEditingController orgCtrl = TextEditingController();
+    bool useCompletedDate = completedDate != null;
+
+    final int initialDays = parseWarrantyDays(_orderData['warranty_days']);
+    int tempDays = initialDays;
+    final Map<int, int> initialItemDays = {
+      for (int i = 0; i < storeItems.length; i++)
+        i: parseWarrantyDays(storeItems[i]['warranty_days']),
+    };
+    final Map<int, int> tempItemDays = Map<int, int>.from(initialItemDays);
+    bool showWarrantyEditor = false;
+
+    final bool? proceed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: StatefulBuilder(
+          builder: (dCtx, setDlgState) {
+            final DateTime selectedDocDate =
+                (useCompletedDate && completedDate != null)
+                    ? normalizeCalendarDay(completedDate)
+                    : today;
+
+            String warrantySummary;
+            if (isStore && storeItems.isNotEmpty) {
+              final nonZero =
+                  tempItemDays.values.where((d) => d > 0).toList();
+              warrantySummary = nonZero.isEmpty
+                  ? 'Стартовая по всем позициям (${storeItems.length} шт.)'
+                  : 'Указана по позициям (макс. ${nonZero.reduce(math.max)} дн.)';
+            } else {
+              warrantySummary = computeWarrantyInfo(
+                days: tempDays,
+                startDate: selectedDocDate,
+              ).pdfShortLabel;
+            }
+
+            return AlertDialog(
+              title: Row(
+                children: [
+                  Icon(Icons.picture_as_pdf_outlined, color: c.accent),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      isStore ? 'Товарный чек (PDF)' : 'Акт / Гарантийник (PDF)',
+                      style: AppTheme.displayStyle(
+                        fontSize: 17,
+                        color: c.textPrimary,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              content: SizedBox(
+                width: 460,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      TextField(
+                        controller: orgCtrl,
+                        style: TextStyle(color: c.textPrimary),
+                        decoration: const InputDecoration(
+                          labelText: 'Оформить на организацию (необязательно)',
+                          hintText: 'Например: ИП «Название» или ХО «...»',
+                          prefixIcon: Icon(Icons.business_outlined),
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      Text(
+                        'Дата документа',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: c.textSecondary,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: [
+                          if (completedDate != null)
+                            ChoiceChip(
+                              showCheckmark: false,
+                              selected: useCompletedDate,
+                              selectedColor: c.accent,
+                              label: Text(
+                                'Дата выдачи (${formatWarrantyDate(completedDate)})',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: useCompletedDate
+                                      ? Colors.white
+                                      : c.textPrimary,
+                                ),
+                              ),
+                              onSelected: (_) =>
+                                  setDlgState(() => useCompletedDate = true),
+                            ),
+                          if (completedDate == null || hasDistinctCompletedDate)
+                            ChoiceChip(
+                              showCheckmark: false,
+                              selected: !useCompletedDate,
+                              selectedColor: c.accent,
+                              label: Text(
+                                'Сегодня (${formatWarrantyDate(today)})',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: !useCompletedDate
+                                      ? Colors.white
+                                      : c.textPrimary,
+                                ),
+                              ),
+                              onSelected: (_) =>
+                                  setDlgState(() => useCompletedDate = false),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 14),
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: c.surfaceSubtle,
+                          borderRadius:
+                              BorderRadius.circular(AppTheme.radiusControl),
+                          border: Border.all(color: c.border),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.verified_user_outlined,
+                              size: 18,
+                              color: c.accentText,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Гарантия в документе',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      color: c.textSecondary,
+                                    ),
+                                  ),
+                                  Text(
+                                    warrantySummary,
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w600,
+                                      color: c.textPrimary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            TextButton(
+                              onPressed: () => setDlgState(
+                                () => showWarrantyEditor = !showWarrantyEditor,
+                              ),
+                              child: Text(
+                                showWarrantyEditor ? 'Скрыть' : 'Изменить',
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (showWarrantyEditor) ...[
+                        const SizedBox(height: 10),
+                        if (isStore && storeItems.isNotEmpty)
+                          ...storeItems.asMap().entries.map((entry) {
+                            final idx = entry.key;
+                            final item = entry.value;
+                            final itemName =
+                                (item['name'] ?? 'Товар').toString();
+                            final qty =
+                                ((item['quantity'] ?? 1) as num).toInt();
+                            return Padding(
+                              padding: EdgeInsets.only(
+                                bottom: idx < storeItems.length - 1 ? 10 : 0,
+                              ),
+                              child: WarrantyPickerWidget(
+                                value: tempItemDays[idx] ?? 0,
+                                title: qty > 1 ? '$itemName × $qty' : itemName,
+                                referenceDate: selectedDocDate,
+                                compact: true,
+                                onChanged: (d) =>
+                                    setDlgState(() => tempItemDays[idx] = d),
+                              ),
+                            );
+                          })
+                        else
+                          WarrantyPickerWidget(
+                            value: tempDays,
+                            title: 'Гарантия (дней)',
+                            referenceDate: selectedDocDate,
+                            compact: true,
+                            onChanged: (d) => setDlgState(() => tempDays = d),
+                          ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx, false),
+                  child: const Text('Отмена'),
+                ),
+                ElevatedButton.icon(
+                  onPressed: () => Navigator.pop(ctx, true),
+                  icon: const Icon(Icons.picture_as_pdf_outlined, size: 18),
+                  label: const Text('Открыть PDF'),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+
+    final String orgName = orgCtrl.text.trim();
+    orgCtrl.dispose();
+
+    if (proceed != true || !mounted) return;
+
+    setState(() => _isLoading = true);
+    try {
+      Map<String, dynamic> orderForPdf =
+          Map<String, dynamic>.from(_orderData);
+
+      bool warrantyChanged = false;
+      if (isStore && storeItems.isNotEmpty) {
+        for (int i = 0; i < storeItems.length; i++) {
+          if (tempItemDays[i] != initialItemDays[i]) {
+            warrantyChanged = true;
+            break;
+          }
+        }
+      } else if (tempDays != initialDays) {
+        warrantyChanged = true;
+      }
+
+      if (warrantyChanged) {
+        orderForPdf = await _saveOrderWarranty(
+          warrantyDays: tempDays,
+          storeItemWarranties:
+              isStore && storeItems.isNotEmpty ? tempItemDays : null,
+        );
+      }
+
+      final String docNumber = await PdfDocumentService.ensureOrderDocNumber(
+        orderId: widget.orderId,
+        orderData: orderForPdf,
+      );
+      orderForPdf['doc_number'] = docNumber;
+
+      final CompanyPdfRequisites requisites =
+          await CompanyPdfRequisites.load();
+
+      final DateTime finalDocDate =
+          (useCompletedDate && completedDate != null)
+              ? normalizeCalendarDay(completedDate)
+              : today;
+
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => PdfDocumentPreviewScreen(
+            docNumber: docNumber,
+            isStoreOrder: isStore,
+            orderData: orderForPdf,
+            requisites: requisites,
+            options: PdfDocumentOptions(
+              organizationName: orgName,
+              documentDate: finalDocDate,
+            ),
+            effectiveAddress: _effectiveAddress,
+          ),
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        setState(() => _isLoading = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(e.toString().replaceFirst('Exception: ', '')),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    }
+  }
+
+  Widget _buildWarrantyStatusCard() {
+    final c = context.appColors;
+    final bool isStore = _isStoreOrder;
+    final List<Map<String, dynamic>> storeItems =
+        isStore ? _extractStoreItemsList(_orderData) : const [];
+    final DateTime? startDate = resolveWarrantyStartDate(_orderData);
+
+    final WarrantyInfo summaryInfo = isStore
+        ? computeStoreOrderSummaryWarranty(_orderData)
+        : computeOrderWarranty(_orderData);
+
+    final Color accentColor = summaryInfo.isActive
+        ? c.success
+        : (summaryInfo.isExpired ? c.danger : c.textSecondary);
+
+    return Container(
+      margin: const EdgeInsets.only(top: 12),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: c.surface,
+        borderRadius: BorderRadius.circular(AppTheme.radiusCard),
+        border: Border.all(
+          color: summaryInfo.isStarter ? c.border : accentColor.withOpacity(0.45),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                summaryInfo.isActive
+                    ? Icons.verified_user_rounded
+                    : (summaryInfo.isExpired
+                        ? Icons.gpp_bad_outlined
+                        : Icons.verified_user_outlined),
+                color: accentColor,
+                size: 20,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  isStore && storeItems.isNotEmpty
+                      ? 'Электронная гарантия по товарам'
+                      : 'Электронная гарантия',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 14,
+                    color: c.textPrimary,
+                  ),
+                ),
+              ),
+              if (_canManageOrders ||
+                  (_myPhone != null && _orderData['assigned_to'] == _myPhone))
+                TextButton.icon(
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                  ),
+                  onPressed: _showEditWarrantyDialog,
+                  icon: const Icon(Icons.edit_outlined, size: 16),
+                  label: const Text('Изменить'),
+                ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          if (isStore && storeItems.isNotEmpty)
+            ...storeItems.map((item) {
+              final name = (item['name'] ?? 'Товар').toString();
+              final qty = ((item['quantity'] ?? 1) as num).toInt();
+              final info = computeWarrantyInfo(
+                days: parseWarrantyDays(item['warranty_days']),
+                startDate: startDate,
+              );
+              final rowColor = info.isActive
+                  ? c.success
+                  : (info.isExpired ? c.danger : c.textSecondary);
+              return Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: Text(
+                        qty > 1 ? '$name × $qty' : name,
+                        style: TextStyle(fontSize: 12.5, color: c.textPrimary),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      info.pdfShortLabel,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: rowColor,
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            })
+          else ...[
+            Text(
+              summaryInfo.crmLabel,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: accentColor,
+              ),
+            ),
+            if (!summaryInfo.isStarter) ...[
+              const SizedBox(height: 8),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(4),
+                child: LinearProgressIndicator(
+                  value: summaryInfo.progress,
+                  minHeight: 5,
+                  backgroundColor: c.border,
+                  valueColor: AlwaysStoppedAnimation<Color>(accentColor),
+                ),
+              ),
+            ],
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPdfDocumentActionButton() {
+    final c = context.appColors;
+    final String existingNum =
+        (_orderData['doc_number'] ?? '').toString().trim();
+    final String label = _isStoreOrder
+        ? (existingNum.isNotEmpty
+            ? 'Товарный чек / PDF ($existingNum)'
+            : 'Товарный чек / PDF')
+        : (existingNum.isNotEmpty
+            ? 'Акт / Гарантийник ($existingNum)'
+            : 'Акт / Гарантийник (PDF)');
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: SizedBox(
+        width: double.infinity,
+        child: OutlinedButton.icon(
+          style: OutlinedButton.styleFrom(
+            foregroundColor: c.accentText,
+            side: BorderSide(color: c.accent.withOpacity(0.65), width: 1.2),
+            padding: const EdgeInsets.symmetric(vertical: 13, horizontal: 16),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(AppTheme.radiusControl),
+            ),
+          ),
+          onPressed: _openPdfDocumentFlow,
+          icon: const Icon(Icons.picture_as_pdf_outlined, size: 20),
+          label: Text(
+            label,
+            style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _loadUserData() async {
@@ -903,6 +1588,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     String? paidStr,
     int refillsAdded = 0,
     int crmBonusesRequested = 0,
+    int warrantyDays = 0,
+    Map<int, int>? storeItemWarranties,
     String? delayNextTask,
     String? delayReason,
     String? cancelReason,
@@ -1054,6 +1741,28 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
           updates['debt_amount_num'] = debt;
           updates['has_debt'] = hasDebt;
           updates['is_just_delayed'] = false;
+
+          // Гибкая электронная гарантия (0 = «Стартовая» по умолчанию)
+          if (_isStoreOrder) {
+            final freshItems = _extractStoreItemsList(freshOrder);
+            if (freshItems.isNotEmpty) {
+              final mergedItems = _mergeStoreItemWarranties(
+                freshItems,
+                storeItemWarranties ?? const {},
+              );
+              int maxW = 0;
+              for (final it in mergedItems) {
+                final d = parseWarrantyDays(it['warranty_days']);
+                if (d > maxW) maxW = d;
+              }
+              updates['store_items'] = mergedItems;
+              updates['warranty_days'] = maxW;
+            } else {
+              updates['warranty_days'] = warrantyDays.clamp(0, kMaxWarrantyDays);
+            }
+          } else {
+            updates['warranty_days'] = warrantyDays.clamp(0, kMaxWarrantyDays);
+          }
 
           if (refillsAdded > 0) {
             final freeRefills = calcFreeRefills(
@@ -2666,6 +3375,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                       ),
                     ),
                     if (!_isStoreOrder) _buildAuditTrail(_orderData, isDark),
+                    _buildPdfDocumentActionButton(),
                   ],
 
                   if (status == 'completed') ...[
@@ -2826,6 +3536,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                       ),
                     ),
                     _buildDebtBlock(isDark),
+                    if (!isJustDelayed) _buildWarrantyStatusCard(),
+                    if (!isJustDelayed) _buildPdfDocumentActionButton(),
                     _buildAuditTrail(_orderData, isDark),
                   ],
 
@@ -3583,6 +4295,71 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                       ),
                                     ),
                                   ),
+                                  const SizedBox(height: 12),
+                                  if (!_isStoreOrder)
+                                    WarrantyPickerWidget(
+                                      value: _warrantyDays,
+                                      title: 'Гарантия на работы (дней)',
+                                      compact: true,
+                                      onChanged: (d) =>
+                                          setState(() => _warrantyDays = d),
+                                    )
+                                  else
+                                    Builder(
+                                      builder: (_) {
+                                        final items =
+                                            _extractStoreItemsList(_orderData);
+                                        if (items.isEmpty) {
+                                          return WarrantyPickerWidget(
+                                            value: _warrantyDays,
+                                            title: 'Гарантия на заказ (дней)',
+                                            compact: true,
+                                            onChanged: (d) => setState(
+                                                () => _warrantyDays = d),
+                                          );
+                                        }
+                                        return Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.stretch,
+                                          children: items
+                                              .asMap()
+                                              .entries
+                                              .map((entry) {
+                                            final idx = entry.key;
+                                            final item = entry.value;
+                                            final itemName =
+                                                (item['name'] ?? 'Товар')
+                                                    .toString();
+                                            final qty =
+                                                ((item['quantity'] ?? 1) as num)
+                                                    .toInt();
+                                            final curDays =
+                                                _storeItemWarranties[idx] ??
+                                                    parseWarrantyDays(
+                                                        item['warranty_days']);
+                                            return Padding(
+                                              padding: EdgeInsets.only(
+                                                bottom: idx < items.length - 1
+                                                    ? 10
+                                                    : 0,
+                                              ),
+                                              child: WarrantyPickerWidget(
+                                                value: curDays,
+                                                title: qty > 1
+                                                    ? 'Гарантия: $itemName × $qty'
+                                                    : 'Гарантия: $itemName',
+                                                compact: true,
+                                                onChanged: (d) => setState(
+                                                  () =>
+                                                      _storeItemWarranties[idx] =
+                                                          d,
+                                                ),
+                                              ),
+                                            );
+                                          }).toList(),
+                                        );
+                                      },
+                                    ),
                                 ],
                               ),
                             ),
@@ -3891,6 +4668,13 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                     paidStr: _paidCtrl.text.trim(),
                                     refillsAdded: _isTimely ? _refillsAdded : 0,
                                     crmBonusesRequested: crmBonusesToApply,
+                                    warrantyDays:
+                                        _isTimely ? _warrantyDays : 0,
+                                    storeItemWarranties:
+                                        _isTimely && _isStoreOrder
+                                            ? Map<int, int>.from(
+                                                _storeItemWarranties)
+                                            : null,
                                     delayNextTask:
                                         _delayNextTaskCtrl.text.trim(),
                                     delayReason: _delayReasonCtrl.text.trim(),

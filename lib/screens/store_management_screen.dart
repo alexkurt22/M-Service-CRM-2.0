@@ -12,7 +12,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../services/media_service.dart';
 import '../utils/debt_helper.dart';
 import '../utils/store_helper.dart';
+import '../utils/warranty_helper.dart';
 import '../widgets/drive_media_widgets.dart';
+import '../widgets/warranty_picker_widget.dart';
 import 'shop_categories_screen.dart';
 
 class StoreManagementScreen extends StatefulWidget {
@@ -844,6 +846,43 @@ class _StoreManagementScreenState extends State<StoreManagementScreen> {
                                                             ),
                                                           ),
                                                         ),
+                                                      if (parseWarrantyDays(
+                                                              data[
+                                                                  'warranty_days']) >
+                                                          0)
+                                                        Container(
+                                                          padding:
+                                                              const EdgeInsets
+                                                                  .symmetric(
+                                                            horizontal: 5,
+                                                            vertical: 1,
+                                                          ),
+                                                          decoration:
+                                                              BoxDecoration(
+                                                            color: Colors
+                                                                .teal
+                                                                .withOpacity(
+                                                                    0.16),
+                                                            borderRadius:
+                                                                BorderRadius
+                                                                    .circular(
+                                                                        4),
+                                                          ),
+                                                          child: Text(
+                                                            'Гар. ${parseWarrantyDays(data['warranty_days'])} дн.',
+                                                            style: TextStyle(
+                                                              color: isDark
+                                                                  ? Colors
+                                                                      .teal[200]
+                                                                  : Colors
+                                                                      .teal[800],
+                                                              fontSize: 10,
+                                                              fontWeight:
+                                                                  FontWeight
+                                                                      .bold,
+                                                            ),
+                                                          ),
+                                                        ),
                                                     ],
                                                   ),
                                                   const SizedBox(height: 6),
@@ -1074,6 +1113,7 @@ class _ProductEditorSheetState extends State<_ProductEditorSheet> {
   late String _availability;
   String? _selectedCategoryId;
   bool _isHit = false;
+  int _warrantyDays = 0;
 
   final List<_PhotoEntry> _photos = [];
   final List<_SpecRow> _specRows = [];
@@ -1113,6 +1153,7 @@ class _ProductEditorSheetState extends State<_ProductEditorSheet> {
         ? ProductAvailability.normalize(data)
         : ProductAvailability.inStock;
     _isHit = data['is_hit'] == true;
+    _warrantyDays = parseWarrantyDays(data['warranty_days']);
 
     final rawCatId = (data['category_id'] ?? '').toString().trim();
     if (rawCatId.isNotEmpty &&
@@ -1418,6 +1459,7 @@ class _ProductEditorSheetState extends State<_ProductEditorSheet> {
         'condition': _condition,
         'availability': _availability,
         'is_hit': _isHit,
+        'warranty_days': _warrantyDays,
         'specs': specsList,
         'description': _descCtrl.text.trim(),
         'barcode': _barcodeCtrl.text.trim(),
@@ -1981,6 +2023,14 @@ class _ProductEditorSheetState extends State<_ProductEditorSheet> {
                           activeColor: Colors.deepOrange,
                           value: _isHit,
                           onChanged: (val) => setState(() => _isHit = val),
+                        ),
+                        const SizedBox(height: 8),
+                        WarrantyPickerWidget(
+                          value: _warrantyDays,
+                          title: 'Гарантия на товар (дней)',
+                          compact: true,
+                          onChanged: (days) =>
+                              setState(() => _warrantyDays = days),
                         ),
                         const Divider(height: 16),
 

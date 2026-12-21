@@ -35,6 +35,10 @@ dependencies:
   tray_manager: ^0.5.2
   local_notifier: ^0.1.6
 
+  # --- PDF Documents & Printing (Android + Windows) ---
+  pdf: ^3.11.3
+  printing: ^5.14.3
+
 dev_dependencies:
   flutter_test:
     sdk: flutter
@@ -46,6 +50,7 @@ flutter:
     - assets/app_icon.ico
     - assets/sounds/
     - assets/images/
+    - assets/fonts/
   fonts:
     - family: Exo 2
       fonts:
