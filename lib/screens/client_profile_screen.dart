@@ -525,7 +525,7 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
                                                             .start,
                                                     children: [
                                                       Text(
-                                                        'Punch-карта заправок',
+                                                        'Карта заправок',
                                                         style: TextStyle(
                                                           fontWeight:
                                                               FontWeight.bold,

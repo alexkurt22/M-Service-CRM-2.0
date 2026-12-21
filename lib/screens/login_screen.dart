@@ -74,12 +74,12 @@ class _LoginScreenState extends State<LoginScreen> {
           'created_at': FieldValue.serverTimestamp(),
         });
         
+        final String smsBody =
+            'Регистрация сотрудника M-Service.\nИмя: ${_nameController.text.trim()}\nКод: $code';
         final Uri smsUri = Uri(
           scheme: 'sms',
           path: ownerPhone,
-          queryParameters: <String, String>{
-            'body': 'Регистрация сотрудника M-Service.\nИмя: ${_nameController.text.trim()}\nКод: $code',
-          },
+          query: 'body=${Uri.encodeComponent(smsBody)}',
         );
         
         if (await canLaunchUrl(smsUri)) {

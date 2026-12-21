@@ -16,9 +16,13 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
+  static const String _defaultInviteSmsTemplate =
+      'Я отправил тебе {amount} бонусов в M-Service! Скачай приложение и забери их.';
+
   final TextEditingController _welcomeController = TextEditingController();
   final TextEditingController _discountController = TextEditingController();
   final TextEditingController _punchCycleController = TextEditingController();
+  final TextEditingController _inviteSmsTemplateController = TextEditingController();
 
   bool _pushOnNegotiation = true;
   bool _pushOnBonus = true;
@@ -51,6 +55,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _welcomeController.dispose();
     _discountController.dispose();
     _punchCycleController.dispose();
+    _inviteSmsTemplateController.dispose();
     super.dispose();
   }
 
@@ -78,11 +83,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
           _welcomeController.text = (data['welcome_points'] ?? 10).toString();
           _discountController.text = (data['max_discount_percent'] ?? 30).toString();
           _punchCycleController.text = (data['punch_cycle'] ?? 5).toString();
+          final rawSmsTpl = (data['invite_sms_template'] ?? '').toString().trim();
+          _inviteSmsTemplateController.text =
+              rawSmsTpl.isNotEmpty ? rawSmsTpl : _defaultInviteSmsTemplate;
         } else {
           _isWelcomeBonusEnabled = false;
           _welcomeController.text = '10';
           _discountController.text = '30';
           _punchCycleController.text = '5';
+          _inviteSmsTemplateController.text = _defaultInviteSmsTemplate;
         }
 
         final pushDoc = await FirebaseFirestore.instance.collection('settings').doc('notifications').get();
@@ -115,6 +124,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
     int welcome = int.tryParse(_welcomeController.text.trim()) ?? 10;
     int discount = int.tryParse(_discountController.text.trim()) ?? 30;
     int punchCycle = int.tryParse(_punchCycleController.text.trim()) ?? 5;
+    final String rawSmsTemplate = _inviteSmsTemplateController.text.trim();
+    final String inviteSmsTemplate = rawSmsTemplate.isNotEmpty
+        ? rawSmsTemplate
+        : _defaultInviteSmsTemplate;
+    if (rawSmsTemplate.isEmpty) {
+      _inviteSmsTemplateController.text = _defaultInviteSmsTemplate;
+    }
 
     if (welcome < 0) welcome = 0;
     if (discount > 100) discount = 100;
@@ -131,6 +147,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         'welcome_points': welcome,
         'max_discount_percent': discount,
         'punch_cycle': punchCycle,
+        'invite_sms_template': inviteSmsTemplate,
         'updated_at': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
 
@@ -364,13 +381,44 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             keyboardType: TextInputType.number,
                             style: TextStyle(color: isDark ? Colors.white : Colors.black87),
                             decoration: InputDecoration(
-                              labelText: 'Цикл Punch-карты (каждая N-я заправка бесплатно)',
+                              labelText: 'Цикл карты заправок (каждая N-я заправка бесплатно)',
                               helperText: 'По умолчанию: 5 (каждая 5-я заправка картриджа бесплатно)',
                               labelStyle: TextStyle(color: isDark ? Colors.white54 : Colors.grey[700]),
                               prefixIcon: const Icon(Icons.print, color: Colors.orange),
                               border: const OutlineInputBorder(),
                               enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: isDark ? Colors.grey[700]! : Colors.grey)),
                             ),
+                          ),
+                          const SizedBox(height: 16),
+                          Builder(
+                            builder: (_) {
+                              final int len = _inviteSmsTemplateController.text.length;
+                              final int smsParts = len == 0 ? 1 : (len <= 70 ? 1 : ((len - 1) ~/ 67) + 1);
+                              return TextField(
+                                controller: _inviteSmsTemplateController,
+                                minLines: 2,
+                                maxLines: 4,
+                                onChanged: (_) => setState(() {}),
+                                style: TextStyle(color: isDark ? Colors.white : Colors.black87),
+                                decoration: InputDecoration(
+                                  labelText: 'Текст СМС-приглашения (при переводе бонусов)',
+                                  helperText:
+                                      'Используйте {amount} — вместо него подставится сумма бонусов. 1 СМС на кириллице = до 70 символов',
+                                  helperMaxLines: 3,
+                                  counterText: 'Символов: $len (≈ $smsParts СМС)',
+                                  counterStyle: TextStyle(
+                                    color: len > 70
+                                        ? Colors.orange[700]
+                                        : (isDark ? Colors.white54 : Colors.grey[600]),
+                                    fontWeight: len > 70 ? FontWeight.bold : FontWeight.normal,
+                                  ),
+                                  labelStyle: TextStyle(color: isDark ? Colors.white54 : Colors.grey[700]),
+                                  prefixIcon: const Icon(Icons.sms_outlined, color: Colors.teal),
+                                  border: const OutlineInputBorder(),
+                                  enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: isDark ? Colors.grey[700]! : Colors.grey)),
+                                ),
+                              );
+                            },
                           ),
                         ],
                       ),

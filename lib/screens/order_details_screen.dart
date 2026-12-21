@@ -2323,7 +2323,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                                       ),
                                                       const SizedBox(height: 2),
                                                       Text(
-                                                        'На Punch-карте: $progress/$_punchCycle (всего $_clientRefills шт.)',
+                                                        'На карте заправок: $progress/$_punchCycle (всего $_clientRefills шт.)',
                                                         style: TextStyle(
                                                           fontSize: 12,
                                                           fontWeight:
