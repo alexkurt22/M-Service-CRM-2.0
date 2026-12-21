@@ -2125,6 +2125,388 @@ class _ProductEditorSheetState extends State<_ProductEditorSheet> {
   }
 }
 
+// ============================================================================
+// ПРОСМОТР И РЕДАКТИРОВАНИЕ ТОВАРА ИЗ КАРТОЧКИ ЗАКАЗА CRM (ПО product_id / АРТИКУЛУ / НАЗВАНИЮ)
+// ============================================================================
+
+/// Открывает карточку товара магазина прямо из «Состава заказа» в CRM.
+/// Ищет документ в `products` по [productId], с fallback по [barcode] или [fallbackName].
+/// Показывает фото, артикул, цену, поставщика, закупочную цену и кнопку «Редактировать» (если [canEdit]).
+Future<void> openStoreProductFromOrder({
+  required BuildContext context,
+  String? productId,
+  String? barcode,
+  String? fallbackName,
+  Map<String, dynamic>? itemSnapshot,
+  required bool canEdit,
+}) async {
+  final db = FirebaseFirestore.instance;
+  DocumentSnapshot? foundDoc;
+
+  try {
+    final pid = (productId ?? '').trim();
+    if (pid.isNotEmpty) {
+      final direct = await db.collection('products').doc(pid).get();
+      if (direct.exists) foundDoc = direct;
+    }
+
+    if (foundDoc == null) {
+      final bc = (barcode ?? '').trim();
+      if (bc.isNotEmpty) {
+        final q = await db
+            .collection('products')
+            .where('barcode', isEqualTo: bc)
+            .limit(1)
+            .get();
+        if (q.docs.isNotEmpty) foundDoc = q.docs.first;
+      }
+    }
+
+    if (foundDoc == null) {
+      final fn = (fallbackName ?? '').trim().toLowerCase();
+      if (fn.isNotEmpty) {
+        final all = await db.collection('products').get();
+        for (final doc in all.docs) {
+          final n = (doc.data()['name'] ?? '').toString().trim().toLowerCase();
+          if (n == fn) {
+            foundDoc = doc;
+            break;
+          }
+        }
+      }
+    }
+  } catch (e) {
+    debugPrint('Ошибка поиска товара из заказа: $e');
+  }
+
+  if (!context.mounted) return;
+
+  final Map<String, dynamic> displayData = foundDoc != null && foundDoc.data() != null
+      ? Map<String, dynamic>.from(foundDoc.data() as Map<String, dynamic>)
+      : Map<String, dynamic>.from(itemSnapshot ?? {});
+
+  final isDark = Theme.of(context).brightness == Brightness.dark;
+  final name = (displayData['name'] ?? fallbackName ?? 'Товар').toString();
+  final price = parseStorePrice(displayData['price']);
+  final oldPrice = parseStorePrice(displayData['old_price']);
+  final condition = (displayData['condition'] ?? 'Новый').toString();
+  final avail = ProductAvailability.normalize(displayData);
+  final availLabel = ProductAvailability.label(avail);
+  final availColor = ProductAvailability.color(avail);
+  final bc = (displayData['barcode'] ?? barcode ?? '').toString().trim();
+  final catName = (displayData['category_name'] ?? '').toString().trim();
+  final supplier = (displayData['supplier'] ?? itemSnapshot?['supplier'] ?? '')
+      .toString()
+      .trim();
+  final purchasePrice = parseStorePrice(
+      displayData['purchase_price'] ?? itemSnapshot?['purchase_price']);
+  final desc = (displayData['description'] ?? '').toString().trim();
+  final specs = extractProductSpecs(displayData);
+
+  await showModalBottomSheet(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+    ),
+    builder: (sheetCtx) => Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Center(
+              child: Container(
+                width: 44,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: Colors.grey[400],
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                StoreProductThumb(data: displayData, size: 96),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        name,
+                        style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.bold,
+                          color: isDark ? Colors.white : Colors.black87,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        children: [
+                          Text(
+                            '${formatStorePrice(price)} TMT',
+                            style: const TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w900,
+                              color: Colors.green,
+                            ),
+                          ),
+                          if (oldPrice > price)
+                            Text(
+                              '${formatStorePrice(oldPrice)} TMT',
+                              style: const TextStyle(
+                                fontSize: 13,
+                                color: Colors.grey,
+                                decoration: TextDecoration.lineThrough,
+                              ),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 7, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: condition == 'Б/У'
+                                  ? Colors.orange[800]
+                                  : Colors.blue.withOpacity(0.15),
+                              borderRadius: BorderRadius.circular(5),
+                            ),
+                            child: Text(
+                              condition,
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.bold,
+                                color: condition == 'Б/У'
+                                    ? Colors.white
+                                    : Colors.blue[700],
+                              ),
+                            ),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 7, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: availColor.withOpacity(0.14),
+                              borderRadius: BorderRadius.circular(5),
+                            ),
+                            child: Text(
+                              availLabel,
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.bold,
+                                color: availColor,
+                              ),
+                            ),
+                          ),
+                          if (catName.isNotEmpty)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 7, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: Colors.grey.withOpacity(0.16),
+                                borderRadius: BorderRadius.circular(5),
+                              ),
+                              child: Text(
+                                catName,
+                                style: const TextStyle(fontSize: 11),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            if (foundDoc == null) ...[
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: Colors.amber.withOpacity(0.16),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: const Text(
+                  'Этот товар больше не найден в каталоге магазина (показаны данные на момент заказа).',
+                  style: TextStyle(fontSize: 12),
+                ),
+              ),
+            ],
+            if (bc.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Text(
+                'Артикул / Штрих-код: $bc',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: isDark ? Colors.white70 : Colors.blueGrey[700],
+                ),
+              ),
+            ],
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.deepOrange.withOpacity(0.12),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: Colors.deepOrange.withOpacity(0.4)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Row(
+                    children: [
+                      Icon(Icons.lock_outline,
+                          size: 15, color: Colors.deepOrange),
+                      SizedBox(width: 6),
+                      Text(
+                        'Только для сотрудников',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.deepOrange,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Поставщик: ${supplier.isNotEmpty ? supplier : 'не указан'}',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: isDark ? Colors.white : Colors.black87,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    'Закупочная цена: ${purchasePrice > 0 ? '${formatStorePrice(purchasePrice)} TMT' : 'не указана'}',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: isDark ? Colors.white : Colors.black87,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (specs.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              ...specs.map((sp) => Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 2),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(sp['key'] ?? '',
+                            style: const TextStyle(
+                                fontSize: 12, color: Colors.grey)),
+                        Text(sp['value'] ?? '',
+                            style: const TextStyle(
+                                fontSize: 12, fontWeight: FontWeight.w600)),
+                      ],
+                    ),
+                  )),
+            ],
+            if (desc.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Text(
+                desc,
+                style: TextStyle(
+                  fontSize: 13,
+                  color: isDark ? Colors.white70 : Colors.black87,
+                ),
+              ),
+            ],
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: () => Navigator.pop(sheetCtx),
+                    child: const Text('Закрыть'),
+                  ),
+                ),
+                if (foundDoc != null && canEdit) ...[
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.blueGrey[800],
+                        foregroundColor: Colors.white,
+                      ),
+                      onPressed: () async {
+                        Navigator.pop(sheetCtx);
+                        final catsSnap =
+                            await db.collection('shop_categories').get();
+                        final cats = catsSnap.docs.toList()
+                          ..sort((a, b) {
+                            final asort = ((a.data()['sort_order'] ?? 0) as num).toInt();
+                            final bsort = ((b.data()['sort_order'] ?? 0) as num).toInt();
+                            if (asort != bsort) return asort.compareTo(bsort);
+                            return (a.data()['name'] ?? '')
+                                .toString()
+                                .toLowerCase()
+                                .compareTo(
+                                    (b.data()['name'] ?? '').toString().toLowerCase());
+                          });
+                        final prodsSnap = await db.collection('products').get();
+                        final suppliers = <String>{};
+                        for (final p in prodsSnap.docs) {
+                          final s = (p.data()['supplier'] ?? '').toString().trim();
+                          if (s.isNotEmpty) suppliers.add(s);
+                        }
+                        if (!context.mounted) return;
+                        showModalBottomSheet(
+                          context: context,
+                          isScrollControlled: true,
+                          useSafeArea: true,
+                          backgroundColor:
+                              Theme.of(context).scaffoldBackgroundColor,
+                          shape: const RoundedRectangleBorder(
+                            borderRadius:
+                                BorderRadius.vertical(top: Radius.circular(20)),
+                          ),
+                          builder: (_) => _ProductEditorSheet(
+                            existingDoc: foundDoc,
+                            categories: cats,
+                            knownSuppliers: suppliers.toList()..sort(),
+                            ensureCameraPermission: () async {
+                              var st = await Permission.camera.status;
+                              if (!st.isGranted) {
+                                st = await Permission.camera.request();
+                              }
+                              return st.isGranted;
+                            },
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.edit, size: 18),
+                      label: const Text('Редактировать'),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
 // === ЭКРАН СКАНЕРА (MOBILE_SCANNER 7.x С КОНТРОЛЛЕРОМ И КАСТОМНЫМ ERROR BUILDER) ===
 class SimpleBarcodeScannerPage extends StatefulWidget {
   const SimpleBarcodeScannerPage({super.key});

@@ -9,6 +9,7 @@ import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'client_profile_screen.dart';
 import 'private_chat_screen.dart';
+import 'store_management_screen.dart';
 import '../utils/chat_helper.dart';
 import '../utils/debt_helper.dart';
 import '../utils/loyalty_helper.dart';
@@ -80,11 +81,15 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
   bool get _canManageOrders =>
       canManageOrdersAndDebts(_myRole, _myPermissions);
 
+  bool get _isStoreOrder => _orderData['is_from_store'] == true;
+
   int get _orderPrepaidBonuses =>
       ((_orderData['bonuses_used'] ?? 0) as num?)?.toInt() ?? 0;
 
   bool get _hasPrepaidBonuses =>
-      _orderPrepaidBonuses > 0 && _orderData['bonuses_refunded'] != true;
+      _orderPrepaidBonuses > 0 &&
+      _orderData['bonuses_refunded'] != true &&
+      _orderData['bonuses_transferred'] != true;
 
   double get _orderTotalPrice => parseOrderAmount(_orderData['total_price'] ??
       _orderData['subtotal'] ??
@@ -800,6 +805,38 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     );
   }
 
+  Future<void> _startStoreOrderDelivery() async {
+    setState(() => _isLoading = true);
+    try {
+      await FirebaseFirestore.instance
+          .collection('orders')
+          .doc(widget.orderId)
+          .update({
+        'status': 'in_progress',
+        'handled_by': _myPhone ?? 'admin',
+        'handled_by_name': _myName,
+        'started_at': FieldValue.serverTimestamp(),
+        'has_unread_update': true,
+      });
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Заказ подтверждён и передан в сборку / доставку!'),
+            backgroundColor: Colors.green,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Ошибка: $e'), backgroundColor: Colors.red),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
   int _calcCrmMaxAllowedBonuses(double totalPrice) {
     if (_isClientOffline ||
         _hasPrepaidBonuses ||
@@ -822,6 +859,11 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
         _crmBonusesCtrl.selection = TextSelection.fromPosition(
           TextPosition(offset: _crmBonusesCtrl.text.length),
         );
+      }
+      if (_isStoreOrder) {
+        final total = parseOrderAmount(_priceCtrl.text);
+        final nextCash = math.max(0.0, total - clamped);
+        _paidCtrl.text = formatOrderAmount(nextCash);
       }
     });
   }
@@ -858,9 +900,11 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
 
         final int existingBonusesUsed =
             ((freshOrder['bonuses_used'] ?? 0) as num?)?.toInt() ?? 0;
-        final bool alreadyRefunded = freshOrder['bonuses_refunded'] == true;
+        final bool alreadyRefundedOrTransferred =
+            freshOrder['bonuses_refunded'] == true ||
+            freshOrder['bonuses_transferred'] == true;
         final bool orderHasPrepaid =
-            existingBonusesUsed > 0 && !alreadyRefunded;
+            existingBonusesUsed > 0 && !alreadyRefundedOrTransferred;
 
         final bool needClientRead = clientRef != null &&
             ((isCanceled && orderHasPrepaid) ||
@@ -967,7 +1011,10 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
           if (debt < 0.01) debt = 0.0;
           final bool hasDebt = debt > 0.009;
 
-          updates['job_details'] = jobDetails;
+          updates['job_details'] =
+              (jobDetails != null && jobDetails.trim().isNotEmpty)
+                  ? jobDetails.trim()
+                  : (_isStoreOrder ? 'Заказ из магазина выдан' : '');
           updates['total_price'] = totalPrice;
           updates['bonuses_used'] = bonusesUsed;
           updates['cash_due'] = cashDue;
@@ -1033,28 +1080,68 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
           updates['deferred_next_task'] = nextProblem;
           if (!isTimely) {
             updates['is_just_delayed'] = true;
+            if (_isStoreOrder && orderHasPrepaid) {
+              // Бонусы переходят в новый перенесённый заказ, чтобы не вернулись/не списались дважды
+              updates['bonuses_transferred'] = true;
+            }
           }
 
-          // Создаём ЧИСТУЮ копию заказа без старых полей Торга, цены, бонусов, долга и is_from_store
           final newOrderRef = db.collection('orders').doc();
-          final Map<String, dynamic> newOrderData = {
-            'client_name': _orderData['client_name'] ?? 'Без имени',
-            'phone': _orderData['phone'] ?? '',
-            if (_effectiveAddress.isNotEmpty) 'address': _effectiveAddress,
-            'device_type': _orderData['device_type'] ?? 'Устройство',
-            if (_orderData['category'] != null)
-              'category': _orderData['category'],
-            if (_orderData['payment_method'] != null)
-              'payment_method': _orderData['payment_method'],
-            'status': 'new',
-            'created_at': FieldValue.serverTimestamp(),
-            'problem': nextProblem,
-            if (cleanDelayReason.isNotEmpty) 'delay_reason': cleanDelayReason,
-            'is_delayed_copy': true,
-            'parent_order_id': widget.orderId,
-            'has_unread_update': true,
-            'has_debt': false,
-          };
+          final Map<String, dynamic> newOrderData;
+
+          if (_isStoreOrder) {
+            // Для перенесённого магазинного заказа сохраняем состав, сумму, бонусы и доставку
+            newOrderData = {
+              'client_name': _orderData['client_name'] ?? 'Без имени',
+              'phone': _orderData['phone'] ?? '',
+              if (_effectiveAddress.isNotEmpty) 'address': _effectiveAddress,
+              'device_type': 'Заказ из магазина',
+              'source': 'store',
+              'is_from_store': true,
+              'is_offline': false,
+              'delivery_type': 'delivery',
+              if (_orderData['client_comment'] != null)
+                'client_comment': _orderData['client_comment'],
+              if (_orderData['store_items'] != null)
+                'store_items': _orderData['store_items'],
+              'subtotal': _orderTotalPrice,
+              'total_price': _orderTotalPrice,
+              'bonuses_used': orderHasPrepaid ? existingBonusesUsed : 0,
+              'bonuses_refunded': false,
+              'bonuses_transferred': false,
+              'cash_due': _orderCashDue,
+              'price': formatOrderAmount(_orderCashDue),
+              'price_num': _orderCashDue,
+              'status': 'new',
+              'created_at': FieldValue.serverTimestamp(),
+              'problem': originalProblem,
+              if (cleanDelayReason.isNotEmpty) 'delay_reason': cleanDelayReason,
+              'is_delayed_copy': true,
+              'parent_order_id': widget.orderId,
+              'has_unread_update': true,
+              'has_debt': false,
+            };
+          } else {
+            // Для обычных заявок создаём чистую копию без старых полей Торга, цены, бонусов и долга
+            newOrderData = {
+              'client_name': _orderData['client_name'] ?? 'Без имени',
+              'phone': _orderData['phone'] ?? '',
+              if (_effectiveAddress.isNotEmpty) 'address': _effectiveAddress,
+              'device_type': _orderData['device_type'] ?? 'Устройство',
+              if (_orderData['category'] != null)
+                'category': _orderData['category'],
+              if (_orderData['payment_method'] != null)
+                'payment_method': _orderData['payment_method'],
+              'status': 'new',
+              'created_at': FieldValue.serverTimestamp(),
+              'problem': nextProblem,
+              if (cleanDelayReason.isNotEmpty) 'delay_reason': cleanDelayReason,
+              'is_delayed_copy': true,
+              'parent_order_id': widget.orderId,
+              'has_unread_update': true,
+              'has_debt': false,
+            };
+          }
 
           tx.set(newOrderRef, newOrderData);
         }
@@ -1074,7 +1161,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
           ),
         );
 
-        if (!isCanceled && isTimely) {
+        if (!isCanceled && isTimely && !_isStoreOrder) {
           await _askForFollowUp();
         }
 
@@ -1400,11 +1487,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     }
     if (!isFromStore && items.isEmpty) return const SizedBox.shrink();
 
-    final String deliveryType =
-        (_orderData['delivery_type'] ?? '').toString().trim();
-    final String deliveryLabel = deliveryType == 'delivery'
-        ? 'Доставка'
-        : (deliveryType == 'pickup' ? 'Самовывоз' : '');
+    const String deliveryLabel = 'Доставка';
     final String clientComment =
         (_orderData['client_comment'] ?? '').toString().trim();
     final double subtotal = parseStorePrice(_orderData['subtotal']);
@@ -1447,27 +1530,22 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                     ),
                   ),
                 ),
-                if (deliveryLabel.isNotEmpty)
-                  Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                    decoration: BoxDecoration(
-                      color: deliveryType == 'delivery'
-                          ? Colors.blue.withOpacity(0.18)
-                          : Colors.teal.withOpacity(0.18),
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    child: Text(
-                      deliveryLabel,
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.bold,
-                        color: deliveryType == 'delivery'
-                            ? Colors.blue[700]
-                            : Colors.teal[700],
-                      ),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: Colors.blue.withOpacity(0.18),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    deliveryLabel,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.bold,
+                      color: Colors.blue[700],
                     ),
                   ),
+                ),
               ],
             ),
             if (items.isNotEmpty) ...[
@@ -1481,10 +1559,10 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                 final barcode = (item['barcode'] ?? '').toString().trim();
                 final supplier = (item['supplier'] ?? '').toString().trim();
                 final purchasePrice = parseStorePrice(item['purchase_price']);
+                final productId = (item['product_id'] ?? '').toString().trim();
 
                 return Container(
                   margin: const EdgeInsets.only(bottom: 8),
-                  padding: const EdgeInsets.all(10),
                   decoration: BoxDecoration(
                     color: Theme.of(context).cardColor,
                     borderRadius: BorderRadius.circular(10),
@@ -1492,103 +1570,126 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                       color: isDark ? Colors.grey[800]! : Colors.grey.shade200,
                     ),
                   ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: () => openStoreProductFromOrder(
+                      context: context,
+                      productId: productId,
+                      barcode: barcode,
+                      fallbackName: itemName,
+                      itemSnapshot: item,
+                      canEdit: _canManageOrders,
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.all(10),
+                      child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Expanded(
-                            child: Text(
-                              itemName,
-                              style: TextStyle(
-                                fontWeight: FontWeight.bold,
-                                fontSize: 14,
-                                color: isDark ? Colors.white : Colors.black87,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Text(
-                            '${formatStorePrice(lineSum)} TMT',
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w900,
-                              fontSize: 14,
-                              color: Colors.green,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 3),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 4,
-                        children: [
-                          Text(
-                            '$qty шт. × ${formatStorePrice(unitPrice)} TMT',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: isDark
-                                  ? Colors.white70
-                                  : Colors.blueGrey[700],
-                            ),
-                          ),
-                          if (cond == 'Б/У')
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 5, vertical: 1),
-                              decoration: BoxDecoration(
-                                color: Colors.orange[800],
-                                borderRadius: BorderRadius.circular(4),
-                              ),
-                              child: const Text(
-                                'Б/У',
-                                style: TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.bold,
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  itemName,
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 14,
+                                    color:
+                                        isDark ? Colors.white : Colors.black87,
+                                  ),
                                 ),
                               ),
-                            ),
-                          if (barcode.isNotEmpty)
-                            Text(
-                              'Арт: $barcode',
-                              style: const TextStyle(
-                                  fontSize: 11, color: Colors.grey),
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: 6),
-                      // Блок только для сотрудников CRM: Поставщик + Закупочная цена
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 8, vertical: 5),
-                        decoration: BoxDecoration(
-                          color: Colors.deepOrange.withOpacity(0.10),
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: Row(
-                          children: [
-                            const Icon(Icons.lock_outline,
-                                size: 13, color: Colors.deepOrange),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: Text(
-                                'Поставщик: ${supplier.isNotEmpty ? supplier : 'не указан'}  •  Закуп: ${purchasePrice > 0 ? '${formatStorePrice(purchasePrice)} TMT' : 'не указан'}',
+                              const SizedBox(width: 6),
+                              Text(
+                                '${formatStorePrice(lineSum)} TMT',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w900,
+                                  fontSize: 14,
+                                  color: Colors.green,
+                                ),
+                              ),
+                              const SizedBox(width: 4),
+                              Icon(
+                                Icons.open_in_new,
+                                size: 15,
+                                color: isDark
+                                    ? Colors.blue[300]
+                                    : Colors.blue[700],
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 3),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 4,
+                            children: [
+                              Text(
+                                '$qty шт. × ${formatStorePrice(unitPrice)} TMT',
                                 style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w600,
+                                  fontSize: 12,
                                   color: isDark
-                                      ? Colors.orange[200]
-                                      : Colors.deepOrange[900],
+                                      ? Colors.white70
+                                      : Colors.blueGrey[700],
                                 ),
                               ),
+                              if (cond == 'Б/У')
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 5, vertical: 1),
+                                  decoration: BoxDecoration(
+                                    color: Colors.orange[800],
+                                    borderRadius: BorderRadius.circular(4),
+                                  ),
+                                  child: const Text(
+                                    'Б/У',
+                                    style: TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                ),
+                              if (barcode.isNotEmpty)
+                                Text(
+                                  'Арт: $barcode',
+                                  style: const TextStyle(
+                                      fontSize: 11, color: Colors.grey),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          // Блок только для сотрудников CRM: Поставщик + Закупочная цена
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 5),
+                            decoration: BoxDecoration(
+                              color: Colors.deepOrange.withOpacity(0.10),
+                              borderRadius: BorderRadius.circular(6),
                             ),
-                          ],
-                        ),
+                            child: Row(
+                              children: [
+                                const Icon(Icons.lock_outline,
+                                    size: 13, color: Colors.deepOrange),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: Text(
+                                    'Поставщик: ${supplier.isNotEmpty ? supplier : 'не указан'}  •  Закуп: ${purchasePrice > 0 ? '${formatStorePrice(purchasePrice)} TMT' : 'не указан'}',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w600,
+                                      color: isDark
+                                          ? Colors.orange[200]
+                                          : Colors.deepOrange[900],
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
                       ),
-                    ],
+                    ),
                   ),
                 );
               }),
@@ -2115,70 +2216,107 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                           ),
                           const SizedBox(height: 14),
 
-                          // 5. Суть работы и устройство
-                          Container(
-                            padding: const EdgeInsets.all(12),
-                            decoration: BoxDecoration(
-                              color: isDark
-                                  ? Colors.orange[900]?.withOpacity(0.2)
-                                  : Colors.orange[50],
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  mainAxisAlignment:
-                                      MainAxisAlignment.spaceBetween,
-                                  children: [
-                                    Expanded(
-                                      child: Text(
-                                        'Устройство: ${_orderData['device_type'] ?? 'Не указано'}',
-                                        style: TextStyle(
-                                          fontSize: 14,
-                                          fontWeight: FontWeight.w600,
-                                          color: isDark
-                                              ? Colors.white70
-                                              : Colors.blueGrey[800],
-                                        ),
+                          // 5. Суть работы и устройство (или аккуратная плашка «🛒 Заказ из магазина»)
+                          if (_isStoreOrder)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 10,
+                              ),
+                              decoration: BoxDecoration(
+                                color: isDark
+                                    ? Colors.amber[900]?.withOpacity(0.28)
+                                    : Colors.amber[50],
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: Colors.amber[700]!.withOpacity(0.55),
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  const Text('🛒',
+                                      style: TextStyle(fontSize: 18)),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      'Заказ из магазина',
+                                      style: TextStyle(
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.w900,
+                                        color: isDark
+                                            ? Colors.amber[200]
+                                            : Colors.brown[900],
                                       ),
                                     ),
-                                    IconButton(
-                                      icon: const Icon(Icons.edit,
-                                          size: 20, color: Colors.blueGrey),
-                                      onPressed: _showEditOrderDialog,
-                                      padding: EdgeInsets.zero,
-                                      constraints: const BoxConstraints(),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 8),
-                                Row(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    const Icon(
-                                      Icons.warning_amber_rounded,
-                                      color: Colors.deepOrange,
-                                      size: 20,
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Expanded(
-                                      child: Text(
-                                        '${_orderData['problem'] ?? 'Не указана'}',
-                                        style: TextStyle(
-                                          fontSize: 16,
-                                          fontWeight: FontWeight.bold,
-                                          color: isDark
-                                              ? Colors.white
-                                              : Colors.black87,
+                                  ),
+                                ],
+                              ),
+                            )
+                          else
+                            Container(
+                              padding: const EdgeInsets.all(12),
+                              decoration: BoxDecoration(
+                                color: isDark
+                                    ? Colors.orange[900]?.withOpacity(0.2)
+                                    : Colors.orange[50],
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          'Устройство: ${_orderData['device_type'] ?? 'Не указано'}',
+                                          style: TextStyle(
+                                            fontSize: 14,
+                                            fontWeight: FontWeight.w600,
+                                            color: isDark
+                                                ? Colors.white70
+                                                : Colors.blueGrey[800],
+                                          ),
                                         ),
                                       ),
-                                    ),
-                                  ],
-                                ),
-                              ],
+                                      IconButton(
+                                        icon: const Icon(Icons.edit,
+                                            size: 20, color: Colors.blueGrey),
+                                        onPressed: _showEditOrderDialog,
+                                        padding: EdgeInsets.zero,
+                                        constraints: const BoxConstraints(),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Row(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      const Icon(
+                                        Icons.warning_amber_rounded,
+                                        color: Colors.deepOrange,
+                                        size: 20,
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          '${_orderData['problem'] ?? 'Не указана'}',
+                                          style: TextStyle(
+                                            fontSize: 16,
+                                            fontWeight: FontWeight.bold,
+                                            color: isDark
+                                                ? Colors.white
+                                                : Colors.black87,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
                             ),
-                          ),
 
                           // 5.5. Оранжевый блок с причиной переноса (если это перенесённый заказ)
                           if (_orderData['is_delayed_copy'] == true &&
@@ -2304,61 +2442,86 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                     ),
                   ),
 
-                  // --- КНОПКА НАЗНАЧИТЬ МАСТЕРА (в т.ч. в in_progress после Торга) ---
-                  if (isActiveOrder && _orderData['assigned_to'] == null) ...[
+                  // --- ДЕЙСТВИЯ В НОВОМ ЗАКАЗЕ ---
+                  // Для магазина: кнопка «Подтвердить и начать сборку» (БЕЗ выбора мастера и БЕЗ Торга!)
+                  if (_isStoreOrder && status == 'new') ...[
                     const SizedBox(height: 16),
-                    OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        side: BorderSide(
-                          color: isDark
-                              ? Colors.blueGrey[600]!
-                              : Colors.blueGrey[300]!,
-                        ),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                      ),
-                      onPressed: () =>
-                          _showAssignMasterSheet(isReassign: false),
-                      icon: Icon(
-                        Icons.person_add_alt_1,
-                        color: isDark
-                            ? Colors.blueGrey[300]
-                            : Colors.blueGrey[700],
-                      ),
-                      label: Text(
-                        'НАЗНАЧИТЬ МАСТЕРА',
-                        style: TextStyle(
-                          fontWeight: FontWeight.bold,
-                          color: isDark
-                              ? Colors.blueGrey[300]
-                              : Colors.blueGrey[800],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                  ] else
-                    const SizedBox(height: 16),
-
-                  if (status == 'new') ...[
                     ElevatedButton.icon(
                       style: ElevatedButton.styleFrom(
                         padding: const EdgeInsets.symmetric(vertical: 16),
-                        backgroundColor: Colors.orange[600],
+                        backgroundColor: Colors.blue[700],
                         foregroundColor: Colors.white,
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(12),
                         ),
                       ),
-                      onPressed: _showTorgBottomSheet,
-                      icon: const Icon(Icons.local_offer),
+                      onPressed: _startStoreOrderDelivery,
+                      icon: const Icon(Icons.local_shipping_outlined),
                       label: const Text(
-                        'ПРЕДЛОЖИТЬ ВАРИАНТЫ (ТОРГ)',
+                        'ПОДТВЕРДИТЬ И НАЧАТЬ СБОРКУ',
                         style: TextStyle(
-                            fontSize: 16, fontWeight: FontWeight.bold),
+                          fontSize: 15,
+                          fontWeight: FontWeight.bold,
+                        ),
                       ),
                     ),
+                  ] else ...[
+                    // Для обычных заявок: Назначить мастера + Торг
+                    if (isActiveOrder && _orderData['assigned_to'] == null) ...[
+                      const SizedBox(height: 16),
+                      OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                          side: BorderSide(
+                            color: isDark
+                                ? Colors.blueGrey[600]!
+                                : Colors.blueGrey[300]!,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        onPressed: () =>
+                            _showAssignMasterSheet(isReassign: false),
+                        icon: Icon(
+                          Icons.person_add_alt_1,
+                          color: isDark
+                              ? Colors.blueGrey[300]
+                              : Colors.blueGrey[700],
+                        ),
+                        label: Text(
+                          'НАЗНАЧИТЬ МАСТЕРА',
+                          style: TextStyle(
+                            fontWeight: FontWeight.bold,
+                            color: isDark
+                                ? Colors.blueGrey[300]
+                                : Colors.blueGrey[800],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                    ] else
+                      const SizedBox(height: 16),
+
+                    if (status == 'new') ...[
+                      ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(vertical: 16),
+                          backgroundColor: Colors.orange[600],
+                          foregroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        onPressed: _showTorgBottomSheet,
+                        icon: const Icon(Icons.local_offer),
+                        label: const Text(
+                          'ПРЕДЛОЖИТЬ ВАРИАНТЫ (ТОРГ)',
+                          style: TextStyle(
+                              fontSize: 16, fontWeight: FontWeight.bold),
+                        ),
+                      ),
+                    ],
                   ],
 
                   if (status == 'awaiting_approval') ...[
@@ -2407,10 +2570,11 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                     ),
                   ],
 
-                  // --- БЫСТРАЯ ОТМЕНА ИЗ СТАТУСОВ new / awaiting_approval (или in_progress без мастера) ---
+                  // --- БЫСТРАЯ ОТМЕНА ИЗ СТАТУСОВ new / awaiting_approval (или in_progress без мастера, кроме магазина где отмена в форме закрытия) ---
                   if (status == 'new' ||
                       status == 'awaiting_approval' ||
-                      (status == 'in_progress' &&
+                      (!_isStoreOrder &&
+                          status == 'in_progress' &&
                           _orderData['assigned_to'] == null)) ...[
                     const SizedBox(height: 12),
                     OutlinedButton.icon(
@@ -2443,14 +2607,18 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                       child: Row(
                         children: [
                           Icon(
-                            Icons.handyman,
+                            _isStoreOrder
+                                ? Icons.local_shipping_outlined
+                                : Icons.handyman,
                             color: isDark ? Colors.blue[300] : Colors.blue,
                             size: 28,
                           ),
                           const SizedBox(width: 12),
                           Expanded(
                             child: Text(
-                              'Заказ в процессе выполнения.',
+                              _isStoreOrder
+                                  ? 'Заказ подтверждён — сборка и доставка.'
+                                  : 'Заказ в процессе выполнения.',
                               style: TextStyle(
                                 fontWeight: FontWeight.bold,
                                 color: isDark ? Colors.blue[200] : Colors.blue,
@@ -2461,7 +2629,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                         ],
                       ),
                     ),
-                    _buildAuditTrail(_orderData, isDark),
+                    if (!_isStoreOrder) _buildAuditTrail(_orderData, isDark),
                   ],
 
                   if (status == 'completed') ...[
@@ -2493,8 +2661,12 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                               children: [
                                 Text(
                                   isJustDelayed
-                                      ? 'Заказ перенесён (создана новая заявка)'
-                                      : 'Ремонт завершен!',
+                                      ? (_isStoreOrder
+                                          ? 'Доставка перенесена (создан новый заказ)'
+                                          : 'Заказ перенесён (создана новая заявка)')
+                                      : (_isStoreOrder
+                                          ? 'Заказ из магазина выдан!'
+                                          : 'Ремонт завершен!'),
                                   style: TextStyle(
                                     fontWeight: FontWeight.bold,
                                     color: isJustDelayed
@@ -2503,7 +2675,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                     fontSize: 16,
                                   ),
                                 ),
-                                if (!isJustDelayed &&
+                                if (!_isStoreOrder &&
+                                    !isJustDelayed &&
                                     ((_orderData['job_details'] ??
                                             _orderData['admin_comment'] ??
                                             '')
@@ -2706,8 +2879,9 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                   ),
 
                   // ВСТРОЕННЫЕ ЧЕКБОКСЫ ЗАКРЫТИЯ ЗАКАЗА
+                  // Для магазина — доступно сразу в in_progress (без требования assigned_to)
                   if (status == 'in_progress' &&
-                      _orderData['assigned_to'] != null) ...[
+                      (_isStoreOrder || _orderData['assigned_to'] != null)) ...[
                     const SizedBox(height: 32),
                     Container(
                       padding: const EdgeInsets.all(16),
@@ -2733,7 +2907,9 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                               ),
                               const SizedBox(width: 8),
                               Text(
-                                'ЗАКРЫТИЕ ЗАКАЗА',
+                                _isStoreOrder
+                                    ? 'ЗАКРЫТИЕ ЗАКАЗА МАГАЗИНА'
+                                    : 'ЗАКРЫТИЕ ЗАКАЗА',
                                 style: TextStyle(
                                   fontSize: 16,
                                   fontWeight: FontWeight.w900,
@@ -2747,9 +2923,11 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                           const SizedBox(height: 16),
                           CheckboxListTile(
                             contentPadding: EdgeInsets.zero,
-                            title: const Text(
-                              'Своевременное выполнение',
-                              style: TextStyle(
+                            title: Text(
+                              _isStoreOrder
+                                  ? 'Заказ доставлен / выдан'
+                                  : 'Своевременное выполнение',
+                              style: const TextStyle(
                                 fontWeight: FontWeight.bold,
                                 color: Colors.green,
                               ),
@@ -2763,21 +2941,17 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                     setState(() {
                                       _isTimely = checked;
                                       if (checked && !_didPrefillStoreClosing) {
-                                        if (_orderData['is_from_store'] == true ||
+                                        if (_isStoreOrder ||
                                             _hasPrepaidBonuses) {
-                                          if (_jobDetailsCtrl.text
-                                              .trim()
-                                              .isEmpty) {
-                                            final prob =
-                                                (_orderData['problem'] ?? '')
-                                                    .toString()
-                                                    .trim();
-                                            _jobDetailsCtrl.text = prob.isNotEmpty
-                                                ? 'Выдача заказа из магазина: $prob'
-                                                : 'Выдача заказа из магазина';
-                                          }
                                           if (_priceCtrl.text.trim().isEmpty) {
-                                            _priceCtrl.text =
+                                            _priceCtrl.text = formatOrderAmount(
+                                              _hasPrepaidBonuses
+                                                  ? _orderCashDue
+                                                  : _orderTotalPrice,
+                                            );
+                                          }
+                                          if (_paidCtrl.text.trim().isEmpty) {
+                                            _paidCtrl.text =
                                                 formatOrderAmount(_orderCashDue);
                                           }
                                           _didPrefillStoreClosing = true;
@@ -2796,250 +2970,261 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
-                                  // --- КОМПАКТНЫЙ СЧЁТЧИК ЗАПРАВКИ КАРТРИДЖЕЙ (ДЛЯ ВСЕХ КЛИЕНТОВ) ---
-                                  Builder(
-                                    builder: (_) {
-                                      final int progress =
-                                          _clientRefills % _punchCycle;
-                                      final int freeCount = calcFreeRefills(
-                                        currentRefills: _clientRefills,
-                                        added: _refillsAdded,
-                                        cycle: _punchCycle,
-                                      );
-                                      final bool isNextFreeNow =
-                                          progress == _punchCycle - 1;
+                                  // --- ДЛЯ ОБЫЧНЫХ ЗАЯВОК: Счётчик картриджей + Детали выполненных работ ---
+                                  // --- ДЛЯ МАГАЗИНА ЭТИ ПОЛЯ ПОЛНОСТЬЮ СКРЫТЫ ---
+                                  if (!_isStoreOrder) ...[
+                                    Builder(
+                                      builder: (_) {
+                                        final int progress =
+                                            _clientRefills % _punchCycle;
+                                        final int freeCount = calcFreeRefills(
+                                          currentRefills: _clientRefills,
+                                          added: _refillsAdded,
+                                          cycle: _punchCycle,
+                                        );
+                                        final bool isNextFreeNow =
+                                            progress == _punchCycle - 1;
 
-                                      return Container(
-                                        margin:
-                                            const EdgeInsets.only(bottom: 12),
-                                        padding: const EdgeInsets.all(12),
-                                        decoration: BoxDecoration(
-                                          color: freeCount > 0 || isNextFreeNow
-                                              ? (isDark
-                                                  ? Colors.green[900]
-                                                      ?.withOpacity(0.28)
-                                                  : Colors.green[50])
-                                              : (isDark
-                                                  ? Colors.grey[850]
-                                                  : Colors.orange[50]),
-                                          borderRadius:
-                                              BorderRadius.circular(12),
-                                          border: Border.all(
-                                            color:
-                                                freeCount > 0 || isNextFreeNow
-                                                    ? Colors.green
-                                                    : Colors.orange
-                                                        .withOpacity(0.5),
+                                        return Container(
+                                          margin:
+                                              const EdgeInsets.only(bottom: 12),
+                                          padding: const EdgeInsets.all(12),
+                                          decoration: BoxDecoration(
+                                            color: freeCount > 0 ||
+                                                    isNextFreeNow
+                                                ? (isDark
+                                                    ? Colors.green[900]
+                                                        ?.withOpacity(0.28)
+                                                    : Colors.green[50])
+                                                : (isDark
+                                                    ? Colors.grey[850]
+                                                    : Colors.orange[50]),
+                                            borderRadius:
+                                                BorderRadius.circular(12),
+                                            border: Border.all(
+                                              color: freeCount > 0 ||
+                                                      isNextFreeNow
+                                                  ? Colors.green
+                                                  : Colors.orange
+                                                      .withOpacity(0.5),
+                                            ),
                                           ),
-                                        ),
-                                        child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            Row(
-                                              mainAxisAlignment:
-                                                  MainAxisAlignment
-                                                      .spaceBetween,
-                                              children: [
-                                                Expanded(
-                                                  child: Column(
-                                                    crossAxisAlignment:
-                                                        CrossAxisAlignment
-                                                            .start,
-                                                    children: [
-                                                      Row(
-                                                        children: [
-                                                          const Icon(
-                                                            Icons.print,
-                                                            color:
-                                                                Colors.orange,
-                                                            size: 18,
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              Row(
+                                                mainAxisAlignment:
+                                                    MainAxisAlignment
+                                                        .spaceBetween,
+                                                children: [
+                                                  Expanded(
+                                                    child: Column(
+                                                      crossAxisAlignment:
+                                                          CrossAxisAlignment
+                                                              .start,
+                                                      children: [
+                                                        Row(
+                                                          children: [
+                                                            const Icon(
+                                                              Icons.print,
+                                                              color:
+                                                                  Colors.orange,
+                                                              size: 18,
+                                                            ),
+                                                            const SizedBox(
+                                                                width: 6),
+                                                            Text(
+                                                              'Заправка картриджей',
+                                                              style: TextStyle(
+                                                                fontWeight:
+                                                                    FontWeight
+                                                                        .bold,
+                                                                fontSize: 14,
+                                                                color: isDark
+                                                                    ? Colors
+                                                                        .white
+                                                                    : Colors
+                                                                        .black87,
+                                                              ),
+                                                            ),
+                                                          ],
+                                                        ),
+                                                        const SizedBox(
+                                                            height: 2),
+                                                        Text(
+                                                          'На карте заправок: $progress/$_punchCycle (всего $_clientRefills шт.)',
+                                                          style: TextStyle(
+                                                            fontSize: 12,
+                                                            fontWeight:
+                                                                FontWeight.w600,
+                                                            color: isDark
+                                                                ? Colors.white70
+                                                                : Colors
+                                                                    .blueGrey[
+                                                                    700],
                                                           ),
-                                                          const SizedBox(
-                                                              width: 6),
-                                                          Text(
-                                                            'Заправка картриджей',
+                                                        ),
+                                                      ],
+                                                    ),
+                                                  ),
+                                                  Container(
+                                                    decoration: BoxDecoration(
+                                                      color: isDark
+                                                          ? Colors.grey[800]
+                                                          : Colors.white,
+                                                      borderRadius:
+                                                          BorderRadius.circular(
+                                                              20),
+                                                      border: Border.all(
+                                                        color: Colors.orange
+                                                            .withOpacity(0.5),
+                                                      ),
+                                                    ),
+                                                    child: Row(
+                                                      mainAxisSize:
+                                                          MainAxisSize.min,
+                                                      children: [
+                                                        IconButton(
+                                                          icon: const Icon(
+                                                            Icons.remove,
+                                                            size: 18,
+                                                            color: Colors
+                                                                .redAccent,
+                                                          ),
+                                                          constraints:
+                                                              const BoxConstraints(
+                                                            minWidth: 34,
+                                                            minHeight: 34,
+                                                          ),
+                                                          padding:
+                                                              EdgeInsets.zero,
+                                                          onPressed:
+                                                              _refillsAdded > 0
+                                                                  ? () =>
+                                                                      _changeRefillsAdded(
+                                                                          -1)
+                                                                  : null,
+                                                        ),
+                                                        Padding(
+                                                          padding:
+                                                              const EdgeInsets
+                                                                  .symmetric(
+                                                            horizontal: 6,
+                                                          ),
+                                                          child: Text(
+                                                            '$_refillsAdded',
                                                             style: TextStyle(
                                                               fontWeight:
                                                                   FontWeight
-                                                                      .bold,
-                                                              fontSize: 14,
+                                                                      .w900,
+                                                              fontSize: 16,
                                                               color: isDark
                                                                   ? Colors.white
                                                                   : Colors
                                                                       .black87,
                                                             ),
                                                           ),
-                                                        ],
-                                                      ),
-                                                      const SizedBox(height: 2),
-                                                      Text(
-                                                        'На карте заправок: $progress/$_punchCycle (всего $_clientRefills шт.)',
-                                                        style: TextStyle(
-                                                          fontSize: 12,
-                                                          fontWeight:
-                                                              FontWeight.w600,
-                                                          color: isDark
-                                                              ? Colors.white70
-                                                              : Colors
-                                                                  .blueGrey[700],
                                                         ),
-                                                      ),
-                                                    ],
-                                                  ),
-                                                ),
-                                                Container(
-                                                  decoration: BoxDecoration(
-                                                    color: isDark
-                                                        ? Colors.grey[800]
-                                                        : Colors.white,
-                                                    borderRadius:
-                                                        BorderRadius.circular(
-                                                            20),
-                                                    border: Border.all(
-                                                      color: Colors.orange
-                                                          .withOpacity(0.5),
+                                                        IconButton(
+                                                          icon: const Icon(
+                                                            Icons.add,
+                                                            size: 18,
+                                                            color: Colors.green,
+                                                          ),
+                                                          constraints:
+                                                              const BoxConstraints(
+                                                            minWidth: 34,
+                                                            minHeight: 34,
+                                                          ),
+                                                          padding:
+                                                              EdgeInsets.zero,
+                                                          onPressed: () =>
+                                                              _changeRefillsAdded(
+                                                                  1),
+                                                        ),
+                                                      ],
                                                     ),
                                                   ),
-                                                  child: Row(
-                                                    mainAxisSize:
-                                                        MainAxisSize.min,
-                                                    children: [
-                                                      IconButton(
-                                                        icon: const Icon(
-                                                          Icons.remove,
-                                                          size: 18,
-                                                          color:
-                                                              Colors.redAccent,
-                                                        ),
-                                                        constraints:
-                                                            const BoxConstraints(
-                                                          minWidth: 34,
-                                                          minHeight: 34,
-                                                        ),
-                                                        padding:
-                                                            EdgeInsets.zero,
-                                                        onPressed:
-                                                            _refillsAdded > 0
-                                                                ? () =>
-                                                                    _changeRefillsAdded(
-                                                                        -1)
-                                                                : null,
-                                                      ),
-                                                      Padding(
-                                                        padding:
-                                                            const EdgeInsets
-                                                                .symmetric(
-                                                          horizontal: 6,
-                                                        ),
-                                                        child: Text(
-                                                          '$_refillsAdded',
-                                                          style: TextStyle(
-                                                            fontWeight:
-                                                                FontWeight.w900,
-                                                            fontSize: 16,
-                                                            color: isDark
-                                                                ? Colors.white
-                                                                : Colors
-                                                                    .black87,
-                                                          ),
-                                                        ),
-                                                      ),
-                                                      IconButton(
-                                                        icon: const Icon(
-                                                          Icons.add,
-                                                          size: 18,
-                                                          color: Colors.green,
-                                                        ),
-                                                        constraints:
-                                                            const BoxConstraints(
-                                                          minWidth: 34,
-                                                          minHeight: 34,
-                                                        ),
-                                                        padding:
-                                                            EdgeInsets.zero,
-                                                        onPressed: () =>
-                                                            _changeRefillsAdded(
-                                                                1),
-                                                      ),
-                                                    ],
+                                                ],
+                                              ),
+                                              if (_isClientOffline) ...[
+                                                const SizedBox(height: 6),
+                                                Text(
+                                                  'Оффлайн-клиент (заправки сохранятся до регистрации в приложении)',
+                                                  style: TextStyle(
+                                                    fontSize: 11,
+                                                    fontStyle: FontStyle.italic,
+                                                    color: isDark
+                                                        ? Colors.white54
+                                                        : Colors.grey[700],
                                                   ),
                                                 ),
                                               ],
-                                            ),
-                                            if (_isClientOffline) ...[
-                                              const SizedBox(height: 6),
-                                              Text(
-                                                'Оффлайн-клиент (заправки сохранятся до регистрации в приложении)',
-                                                style: TextStyle(
-                                                  fontSize: 11,
-                                                  fontStyle: FontStyle.italic,
-                                                  color: isDark
-                                                      ? Colors.white54
-                                                      : Colors.grey[700],
+                                              if (freeCount > 0) ...[
+                                                const SizedBox(height: 8),
+                                                Container(
+                                                  width: double.infinity,
+                                                  padding: const EdgeInsets
+                                                      .symmetric(
+                                                    horizontal: 10,
+                                                    vertical: 6,
+                                                  ),
+                                                  decoration: BoxDecoration(
+                                                    color: Colors.green[700],
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                            8),
+                                                  ),
+                                                  child: Text(
+                                                    '🎁 По акции: $freeCount из $_refillsAdded шт. — БЕСПЛАТНО! (можно закрыть за 0 TMT)',
+                                                    style: const TextStyle(
+                                                      color: Colors.white,
+                                                      fontWeight:
+                                                          FontWeight.bold,
+                                                      fontSize: 12,
+                                                    ),
+                                                  ),
                                                 ),
-                                              ),
-                                            ],
-                                            if (freeCount > 0) ...[
-                                              const SizedBox(height: 8),
-                                              Container(
-                                                width: double.infinity,
-                                                padding:
-                                                    const EdgeInsets.symmetric(
-                                                  horizontal: 10,
-                                                  vertical: 6,
-                                                ),
-                                                decoration: BoxDecoration(
-                                                  color: Colors.green[700],
-                                                  borderRadius:
-                                                      BorderRadius.circular(8),
-                                                ),
-                                                child: Text(
-                                                  '🎁 По акции: $freeCount из $_refillsAdded шт. — БЕСПЛАТНО! (можно закрыть за 0 TMT)',
-                                                  style: const TextStyle(
-                                                    color: Colors.white,
+                                              ] else if (isNextFreeNow) ...[
+                                                const SizedBox(height: 8),
+                                                Text(
+                                                  '🎁 У клиента следующая заправка — БЕСПЛАТНО!',
+                                                  style: TextStyle(
+                                                    color: isDark
+                                                        ? Colors.green[300]
+                                                        : Colors.green[800],
                                                     fontWeight: FontWeight.bold,
                                                     fontSize: 12,
                                                   ),
                                                 ),
-                                              ),
-                                            ] else if (isNextFreeNow) ...[
-                                              const SizedBox(height: 8),
-                                              Text(
-                                                '🎁 У клиента следующая заправка — БЕСПЛАТНО!',
-                                                style: TextStyle(
-                                                  color: isDark
-                                                      ? Colors.green[300]
-                                                      : Colors.green[800],
-                                                  fontWeight: FontWeight.bold,
-                                                  fontSize: 12,
-                                                ),
-                                              ),
+                                              ],
                                             ],
-                                          ],
-                                        ),
-                                      );
-                                    },
-                                  ),
-                                  TextField(
-                                    controller: _jobDetailsCtrl,
-                                    style: TextStyle(
-                                      color: isDark
-                                          ? Colors.white
-                                          : Colors.black87,
+                                          ),
+                                        );
+                                      },
                                     ),
-                                    decoration: InputDecoration(
-                                      labelText: 'Выполненные работы (детали)',
-                                      labelStyle: TextStyle(
+                                    TextField(
+                                      controller: _jobDetailsCtrl,
+                                      style: TextStyle(
                                         color: isDark
-                                            ? Colors.white54
-                                            : Colors.grey[700],
+                                            ? Colors.white
+                                            : Colors.black87,
                                       ),
-                                      border: const OutlineInputBorder(),
+                                      decoration: InputDecoration(
+                                        labelText:
+                                            'Выполненные работы (детали)',
+                                        labelStyle: TextStyle(
+                                          color: isDark
+                                              ? Colors.white54
+                                              : Colors.grey[700],
+                                        ),
+                                        border: const OutlineInputBorder(),
+                                      ),
+                                      maxLines: 3,
                                     ),
-                                    maxLines: 3,
-                                  ),
-                                  const SizedBox(height: 8),
+                                    const SizedBox(height: 8),
+                                  ],
                                   if (_hasPrepaidBonuses)
                                     Container(
                                       margin: const EdgeInsets.only(bottom: 10),
@@ -3189,6 +3374,16 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                                     } else {
                                                       _crmBonusesToUse = 0;
                                                       _crmBonusesCtrl.clear();
+                                                    }
+                                                    if (_isStoreOrder) {
+                                                      final nextCash = math.max(
+                                                        0.0,
+                                                        enteredTotal -
+                                                            _crmBonusesToUse,
+                                                      );
+                                                      _paidCtrl.text =
+                                                          formatOrderAmount(
+                                                              nextCash);
                                                     }
                                                   });
                                                 },
@@ -3379,35 +3574,37 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                               ),
                               child: Column(
                                 children: [
-                                  TextField(
-                                    controller: _delayNextTaskCtrl,
-                                    style: TextStyle(
-                                      color: isDark
-                                          ? Colors.white
-                                          : Colors.black87,
-                                    ),
-                                    decoration: InputDecoration(
-                                      labelText:
-                                          'Что нужно сделать (новый заголовок)${_isTimely ? ' *' : ''}',
-                                      labelStyle: TextStyle(
+                                  if (!_isStoreOrder) ...[
+                                    TextField(
+                                      controller: _delayNextTaskCtrl,
+                                      style: TextStyle(
                                         color: isDark
-                                            ? Colors.white54
-                                            : Colors.grey[700],
+                                            ? Colors.white
+                                            : Colors.black87,
                                       ),
-                                      helperText: _isTimely
-                                          ? 'Обязательно: новая задача для перенесённого заказа'
-                                          : 'Оставьте пустым, если задача осталась прежней',
-                                      helperMaxLines: 2,
-                                      helperStyle: TextStyle(
-                                        color: isDark
-                                            ? Colors.white38
-                                            : Colors.grey,
+                                      decoration: InputDecoration(
+                                        labelText:
+                                            'Что нужно сделать (новый заголовок)${_isTimely ? ' *' : ''}',
+                                        labelStyle: TextStyle(
+                                          color: isDark
+                                              ? Colors.white54
+                                              : Colors.grey[700],
+                                        ),
+                                        helperText: _isTimely
+                                            ? 'Обязательно: новая задача для перенесённого заказа'
+                                            : 'Оставьте пустым, если задача осталась прежней',
+                                        helperMaxLines: 2,
+                                        helperStyle: TextStyle(
+                                          color: isDark
+                                              ? Colors.white38
+                                              : Colors.grey,
+                                        ),
+                                        border: const OutlineInputBorder(),
                                       ),
-                                      border: const OutlineInputBorder(),
+                                      maxLines: 2,
                                     ),
-                                    maxLines: 2,
-                                  ),
-                                  const SizedBox(height: 10),
+                                    const SizedBox(height: 10),
+                                  ],
                                   TextField(
                                     controller: _delayReasonCtrl,
                                     style: TextStyle(
@@ -3416,14 +3613,17 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                           : Colors.black87,
                                     ),
                                     decoration: InputDecoration(
-                                      labelText: 'Причина переноса',
+                                      labelText: _isStoreOrder
+                                          ? 'Причина переноса *'
+                                          : 'Причина переноса',
                                       labelStyle: TextStyle(
                                         color: isDark
                                             ? Colors.white54
                                             : Colors.grey[700],
                                       ),
-                                      helperText:
-                                          'Например: клиент ушёл раньше, не успели сегодня, нет запчасти',
+                                      helperText: _isStoreOrder
+                                          ? 'Например: нет на складе, склад закрыт, клиент попросил на другой день'
+                                          : 'Например: клиент ушёл раньше, не успели сегодня, нет запчасти',
                                       helperMaxLines: 2,
                                       helperStyle: TextStyle(
                                         color: isDark
@@ -3545,7 +3745,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                     cycle: _punchCycle,
                                   );
                                   if (_isTimely) {
-                                    if (_jobDetailsCtrl.text.trim().isEmpty) {
+                                    if (!_isStoreOrder &&
+                                        _jobDetailsCtrl.text.trim().isEmpty) {
                                       ScaffoldMessenger.of(context).showSnackBar(
                                         const SnackBar(
                                           content: Text(
@@ -3575,29 +3776,43 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                         _delayNextTaskCtrl.text.trim();
                                     final reason =
                                         _delayReasonCtrl.text.trim();
-                                    if (_isTimely && nextTask.isEmpty) {
-                                      ScaffoldMessenger.of(context)
-                                          .showSnackBar(
-                                        const SnackBar(
-                                          content: Text(
-                                              'Укажите в поле «Что нужно сделать» задачу для нового заказа'),
-                                          backgroundColor: Colors.red,
-                                        ),
-                                      );
-                                      return;
-                                    }
-                                    if (!_isTimely &&
-                                        nextTask.isEmpty &&
-                                        reason.isEmpty) {
-                                      ScaffoldMessenger.of(context)
-                                          .showSnackBar(
-                                        const SnackBar(
-                                          content: Text(
-                                              'Укажите новую задачу или причину переноса'),
-                                          backgroundColor: Colors.red,
-                                        ),
-                                      );
-                                      return;
+                                    if (_isStoreOrder) {
+                                      if (reason.isEmpty) {
+                                        ScaffoldMessenger.of(context)
+                                            .showSnackBar(
+                                          const SnackBar(
+                                            content: Text(
+                                                'Укажите причину переноса заказа'),
+                                            backgroundColor: Colors.red,
+                                          ),
+                                        );
+                                        return;
+                                      }
+                                    } else {
+                                      if (_isTimely && nextTask.isEmpty) {
+                                        ScaffoldMessenger.of(context)
+                                            .showSnackBar(
+                                          const SnackBar(
+                                            content: Text(
+                                                'Укажите в поле «Что нужно сделать» задачу для нового заказа'),
+                                            backgroundColor: Colors.red,
+                                          ),
+                                        );
+                                        return;
+                                      }
+                                      if (!_isTimely &&
+                                          nextTask.isEmpty &&
+                                          reason.isEmpty) {
+                                        ScaffoldMessenger.of(context)
+                                            .showSnackBar(
+                                          const SnackBar(
+                                            content: Text(
+                                                'Укажите новую задачу или причину переноса'),
+                                            backgroundColor: Colors.red,
+                                          ),
+                                        );
+                                        return;
+                                      }
                                     }
                                   }
 

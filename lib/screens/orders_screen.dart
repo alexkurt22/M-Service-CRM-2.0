@@ -309,7 +309,9 @@ class _OrdersScreenState extends State<OrdersScreen> {
               statusIcon = Icons.local_offer;
             } else if (currentStatus == 'in_progress') {
               iconColor = Colors.blue;
-              statusIcon = Icons.build_circle;
+              statusIcon = data['is_from_store'] == true
+                  ? Icons.local_shipping
+                  : Icons.build_circle;
             } else if (currentStatus == 'completed') {
               iconColor = isJustDelayed ? Colors.orange : Colors.teal;
               statusIcon =
@@ -471,17 +473,38 @@ class _OrdersScreenState extends State<OrdersScreen> {
                                   color: typeMeta['color'] as Color,
                                   icon: typeMeta['icon'] as IconData,
                                 ),
+                                if (isDelayedCopy &&
+                                    data['is_from_store'] == true)
+                                  _buildPill(
+                                    label: 'Магазин',
+                                    color: Colors.brown[500]!,
+                                    icon: Icons.local_mall,
+                                  ),
                                 if (currentStatus == 'awaiting_approval')
                                   _buildPill(
                                     label: 'Торг',
                                     color: Colors.deepPurple,
                                   ),
-                                if (assignedName.isNotEmpty &&
+                                if (currentStatus == 'in_progress' &&
+                                    data['is_from_store'] == true)
+                                  _buildPill(
+                                    label: 'В доставке',
+                                    color: Colors.blue[700]!,
+                                    icon: Icons.local_shipping_outlined,
+                                  )
+                                else if (assignedName.isNotEmpty &&
                                     currentStatus == 'in_progress')
                                   _buildPill(
                                     label: assignedName,
                                     color: Colors.blue[700]!,
                                     icon: Icons.engineering,
+                                  ),
+                                if (currentStatus == 'completed' &&
+                                    !isJustDelayed &&
+                                    data['is_from_store'] == true)
+                                  _buildPill(
+                                    label: 'Выдан',
+                                    color: Colors.green[700]!,
                                   ),
                                 if (currentStatus == 'completed' && isJustDelayed)
                                   _buildPill(
