@@ -931,7 +931,6 @@ class PdfDocumentPreviewScreen extends StatelessWidget {
         top: false,
         child: ResponsiveBody(
           preset: ResponsivePreset.wide,
-          padding: EdgeInsets.zero,
           child: PdfPreview(
             pdfFileName: fileName,
             initialPageFormat: PdfPageFormat.a4,
