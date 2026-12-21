@@ -343,6 +343,19 @@ class _OrdersScreenState extends State<OrdersScreen> {
             }
 
             final assignedName = (data['assigned_name'] ?? '').toString().trim();
+            final bool isDelayedCopy = data['is_delayed_copy'] == true;
+            final String delayReason =
+                (data['delay_reason'] ?? '').toString().trim();
+            final String deferredNextTask =
+                (data['deferred_next_task'] ?? '').toString().trim();
+            final String completedJobDetails =
+                (data['job_details'] ?? data['admin_comment'] ?? '')
+                    .toString()
+                    .trim();
+            final bool isCompletedWithDeferred =
+                currentStatus == 'completed' &&
+                    !isJustDelayed &&
+                    (deferredNextTask.isNotEmpty || delayReason.isNotEmpty);
 
             return Card(
               elevation: hasUnreadUpdate ? 3 : 1,
@@ -499,6 +512,57 @@ class _OrdersScreenState extends State<OrdersScreen> {
                                 ),
                               ],
                             ),
+
+                            if (isDelayedCopy && delayReason.isNotEmpty)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 6.0),
+                                child: Text(
+                                  'Причина переноса: $delayReason',
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: isDark
+                                        ? Colors.orange[300]
+                                        : Colors.orange[800],
+                                    fontWeight: FontWeight.w600,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ),
+
+                            if (isCompletedWithDeferred) ...[
+                              if (completedJobDetails.isNotEmpty)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 6.0),
+                                  child: Text(
+                                    'Выполнено: $completedJobDetails',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: isDark
+                                          ? Colors.teal[200]
+                                          : Colors.teal[800],
+                                      fontWeight: FontWeight.w600,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                ),
+                              Padding(
+                                padding: const EdgeInsets.only(top: 4.0),
+                                child: Text(
+                                  '+ Перенос: ${deferredNextTask.isNotEmpty ? deferredNextTask : delayReason}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: isDark
+                                        ? Colors.orange[300]
+                                        : Colors.orange[800],
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ),
+                            ],
 
                             if (currentStatus == 'canceled' &&
                                 data['cancel_reason'] != null &&

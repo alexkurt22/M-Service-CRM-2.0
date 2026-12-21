@@ -57,6 +57,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
   final TextEditingController _jobDetailsCtrl = TextEditingController();
   final TextEditingController _priceCtrl = TextEditingController();
   final TextEditingController _paidCtrl = TextEditingController();
+  final TextEditingController _delayNextTaskCtrl = TextEditingController();
   final TextEditingController _delayReasonCtrl = TextEditingController();
   final TextEditingController _cancelReasonCtrl = TextEditingController();
   final TextEditingController _cancelSumCtrl = TextEditingController();
@@ -160,6 +161,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     _jobDetailsCtrl.dispose();
     _priceCtrl.dispose();
     _paidCtrl.dispose();
+    _delayNextTaskCtrl.dispose();
     _delayReasonCtrl.dispose();
     _cancelReasonCtrl.dispose();
     _cancelSumCtrl.dispose();
@@ -729,6 +731,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     String? jobDetails,
     String? priceStr,
     String? paidStr,
+    String? delayNextTask,
     String? delayReason,
     String? cancelReason,
     String? cancelSum,
@@ -779,8 +782,19 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
         }
 
         if (isDelayed) {
+          final cleanNextTask = (delayNextTask ?? '').trim();
           final cleanDelayReason = (delayReason ?? '').trim();
-          updates['delay_reason'] = cleanDelayReason;
+          final originalProblem =
+              (_orderData['problem'] ?? _orderData['device_type'] ?? 'Заказ')
+                  .toString()
+                  .trim();
+          final nextProblem =
+              cleanNextTask.isNotEmpty ? cleanNextTask : originalProblem;
+
+          if (cleanDelayReason.isNotEmpty) {
+            updates['delay_reason'] = cleanDelayReason;
+          }
+          updates['deferred_next_task'] = nextProblem;
           if (!isTimely) {
             updates['is_just_delayed'] = true;
           }
@@ -799,7 +813,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
               'payment_method': _orderData['payment_method'],
             'status': 'new',
             'created_at': FieldValue.serverTimestamp(),
-            'problem': cleanDelayReason,
+            'problem': nextProblem,
+            if (cleanDelayReason.isNotEmpty) 'delay_reason': cleanDelayReason,
             'is_delayed_copy': true,
             'parent_order_id': widget.orderId,
             'has_unread_update': true,
@@ -1613,6 +1628,72 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                             ),
                           ),
 
+                          // 5.5. Оранжевый блок с причиной переноса (если это перенесённый заказ)
+                          if (_orderData['is_delayed_copy'] == true &&
+                              (_orderData['delay_reason'] ?? '')
+                                  .toString()
+                                  .trim()
+                                  .isNotEmpty) ...[
+                            const SizedBox(height: 12),
+                            Container(
+                              padding: const EdgeInsets.all(12),
+                              decoration: BoxDecoration(
+                                color: isDark
+                                    ? Colors.orange[900]?.withOpacity(0.32)
+                                    : Colors.orange[100],
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: Colors.orange[700]!,
+                                  width: 1.2,
+                                ),
+                              ),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Icon(
+                                    Icons.keyboard_return,
+                                    color: isDark
+                                        ? Colors.orange[300]
+                                        : Colors.orange[900],
+                                    size: 20,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          'Причина переноса:',
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.bold,
+                                            color: isDark
+                                                ? Colors.orange[200]
+                                                : Colors.orange[900],
+                                          ),
+                                        ),
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          _orderData['delay_reason']
+                                              .toString()
+                                              .trim(),
+                                          style: TextStyle(
+                                            fontSize: 14,
+                                            fontWeight: FontWeight.w600,
+                                            color: isDark
+                                                ? Colors.white
+                                                : Colors.black87,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+
                           // 6. Фото поломки от клиента (Google Drive)
                           _buildOrderPhotoSection(isDark),
 
@@ -1868,35 +1949,67 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                   ),
                                 ),
                                 if (!isJustDelayed &&
-                                    _orderData['job_details'] != null &&
-                                    _orderData['job_details']
+                                    ((_orderData['job_details'] ??
+                                            _orderData['admin_comment'] ??
+                                            '')
                                         .toString()
                                         .trim()
-                                        .isNotEmpty)
+                                        .isNotEmpty))
                                   Padding(
-                                    padding: const EdgeInsets.only(top: 4),
+                                    padding: const EdgeInsets.only(top: 6),
                                     child: Text(
-                                      'Работы: ${_orderData['job_details']}',
+                                      'Выполнено: ${(_orderData['job_details'] ?? _orderData['admin_comment']).toString().trim()}',
                                       style: TextStyle(
                                         fontSize: 13,
+                                        fontWeight: FontWeight.w600,
                                         color: isDark
-                                            ? Colors.white70
+                                            ? Colors.white
                                             : Colors.black87,
                                       ),
                                     ),
                                   ),
-                                if (_orderData['delay_reason'] != null &&
-                                    _orderData['delay_reason']
+                                if (!isJustDelayed &&
+                                    (_orderData['deferred_next_task'] ?? '')
                                         .toString()
                                         .trim()
                                         .isNotEmpty)
-                                  Padding(
-                                    padding: const EdgeInsets.only(top: 4),
+                                  Container(
+                                    margin: const EdgeInsets.only(top: 8),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 6,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: Colors.orange.withOpacity(0.16),
+                                      borderRadius: BorderRadius.circular(8),
+                                      border: Border.all(
+                                        color: Colors.orange.withOpacity(0.5),
+                                      ),
+                                    ),
                                     child: Text(
-                                      'Причина переноса: ${_orderData['delay_reason']}',
+                                      '+ Перенос: ${_orderData['deferred_next_task'].toString().trim()}',
                                       style: TextStyle(
                                         fontSize: 13,
-                                        color: Colors.orange[800],
+                                        fontWeight: FontWeight.bold,
+                                        color: isDark
+                                            ? Colors.orange[200]
+                                            : Colors.orange[900],
+                                      ),
+                                    ),
+                                  ),
+                                if ((_orderData['delay_reason'] ?? '')
+                                    .toString()
+                                    .trim()
+                                    .isNotEmpty)
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 6),
+                                    child: Text(
+                                      'Причина переноса: ${_orderData['delay_reason'].toString().trim()}',
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        color: isDark
+                                            ? Colors.orange[300]
+                                            : Colors.orange[800],
                                       ),
                                     ),
                                   ),
@@ -2160,30 +2273,64 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                 bottom: 16,
                                 top: 8,
                               ),
-                              child: TextField(
-                                controller: _delayReasonCtrl,
-                                style: TextStyle(
-                                  color:
-                                      isDark ? Colors.white : Colors.black87,
-                                ),
-                                decoration: InputDecoration(
-                                  labelText:
-                                      'Что нужно сделать (попадёт в заголовок новой заявки)',
-                                  labelStyle: TextStyle(
-                                    color: isDark
-                                        ? Colors.white54
-                                        : Colors.grey[700],
+                              child: Column(
+                                children: [
+                                  TextField(
+                                    controller: _delayNextTaskCtrl,
+                                    style: TextStyle(
+                                      color: isDark
+                                          ? Colors.white
+                                          : Colors.black87,
+                                    ),
+                                    decoration: InputDecoration(
+                                      labelText:
+                                          'Что нужно сделать (новый заголовок)${_isTimely ? ' *' : ''}',
+                                      labelStyle: TextStyle(
+                                        color: isDark
+                                            ? Colors.white54
+                                            : Colors.grey[700],
+                                      ),
+                                      helperText: _isTimely
+                                          ? 'Обязательно: новая задача для перенесённого заказа'
+                                          : 'Оставьте пустым, если задача осталась прежней',
+                                      helperMaxLines: 2,
+                                      helperStyle: TextStyle(
+                                        color: isDark
+                                            ? Colors.white38
+                                            : Colors.grey,
+                                      ),
+                                      border: const OutlineInputBorder(),
+                                    ),
+                                    maxLines: 2,
                                   ),
-                                  helperText:
-                                      'Будет создана новая чистая заявка в «Поступивших»',
-                                  helperStyle: TextStyle(
-                                    color: isDark
-                                        ? Colors.white38
-                                        : Colors.grey,
+                                  const SizedBox(height: 10),
+                                  TextField(
+                                    controller: _delayReasonCtrl,
+                                    style: TextStyle(
+                                      color: isDark
+                                          ? Colors.white
+                                          : Colors.black87,
+                                    ),
+                                    decoration: InputDecoration(
+                                      labelText: 'Причина переноса',
+                                      labelStyle: TextStyle(
+                                        color: isDark
+                                            ? Colors.white54
+                                            : Colors.grey[700],
+                                      ),
+                                      helperText:
+                                          'Например: клиент ушёл раньше, не успели сегодня, нет запчасти',
+                                      helperMaxLines: 2,
+                                      helperStyle: TextStyle(
+                                        color: isDark
+                                            ? Colors.white38
+                                            : Colors.grey,
+                                      ),
+                                      border: const OutlineInputBorder(),
+                                    ),
+                                    maxLines: 2,
                                   ),
-                                  border: const OutlineInputBorder(),
-                                ),
-                                maxLines: 2,
+                                ],
                               ),
                             ),
                           const Divider(height: 32),
@@ -2300,16 +2447,35 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                     );
                                     return;
                                   }
-                                  if (_isDelayed &&
-                                      _delayReasonCtrl.text.trim().isEmpty) {
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      const SnackBar(
-                                        content: Text(
-                                            'Укажите причину отложенного выполнения'),
-                                        backgroundColor: Colors.red,
-                                      ),
-                                    );
-                                    return;
+                                  if (_isDelayed) {
+                                    final nextTask =
+                                        _delayNextTaskCtrl.text.trim();
+                                    final reason =
+                                        _delayReasonCtrl.text.trim();
+                                    if (_isTimely && nextTask.isEmpty) {
+                                      ScaffoldMessenger.of(context)
+                                          .showSnackBar(
+                                        const SnackBar(
+                                          content: Text(
+                                              'Укажите в поле «Что нужно сделать» задачу для нового заказа'),
+                                          backgroundColor: Colors.red,
+                                        ),
+                                      );
+                                      return;
+                                    }
+                                    if (!_isTimely &&
+                                        nextTask.isEmpty &&
+                                        reason.isEmpty) {
+                                      ScaffoldMessenger.of(context)
+                                          .showSnackBar(
+                                        const SnackBar(
+                                          content: Text(
+                                              'Укажите новую задачу или причину переноса'),
+                                          backgroundColor: Colors.red,
+                                        ),
+                                      );
+                                      return;
+                                    }
                                   }
 
                                   await _processAdvancedCompletion(
@@ -2319,6 +2485,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                     jobDetails: _jobDetailsCtrl.text.trim(),
                                     priceStr: _priceCtrl.text.trim(),
                                     paidStr: _paidCtrl.text.trim(),
+                                    delayNextTask:
+                                        _delayNextTaskCtrl.text.trim(),
                                     delayReason: _delayReasonCtrl.text.trim(),
                                     cancelReason: _cancelReasonCtrl.text.trim(),
                                     cancelSum: _cancelSumCtrl.text.trim(),
