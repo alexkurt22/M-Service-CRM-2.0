@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:intl/intl.dart';
+import '../theme/app_theme.dart';
 import '../utils/debt_helper.dart';
+import '../widgets/responsive_layout.dart';
 import 'order_details_screen.dart';
 import 'offline_order_screen.dart';
 
@@ -300,48 +302,43 @@ class _OrdersScreenState extends State<OrdersScreen> {
             // 2-я строка: номер + имя (если есть)
             final String clientLine = _formatClientLine(data);
 
+            final c = context.appColors;
             // Левая иконка по статусу / 4 типам входящих
             Color iconColor = typeMeta['color'] as Color;
             IconData statusIcon = typeMeta['icon'] as IconData;
 
             if (currentStatus == 'awaiting_approval') {
-              iconColor = Colors.deepPurple;
-              statusIcon = Icons.local_offer;
+              iconColor = c.warning;
+              statusIcon = Icons.local_offer_outlined;
             } else if (currentStatus == 'in_progress') {
-              iconColor = Colors.blue;
+              iconColor = c.inProgress;
               statusIcon = data['is_from_store'] == true
-                  ? Icons.local_shipping
-                  : Icons.build_circle;
+                  ? Icons.local_shipping_outlined
+                  : Icons.build_circle_outlined;
             } else if (currentStatus == 'completed') {
-              iconColor = isJustDelayed ? Colors.orange : Colors.teal;
+              iconColor = isJustDelayed ? c.warning : c.success;
               statusIcon =
-                  isJustDelayed ? Icons.redo_rounded : Icons.check_circle;
+                  isJustDelayed ? Icons.redo_rounded : Icons.check_circle_outline_rounded;
             } else if (currentStatus == 'canceled') {
-              iconColor = Colors.red;
-              statusIcon = Icons.cancel;
+              iconColor = c.danger;
+              statusIcon = Icons.cancel_outlined;
             }
 
-            Color cardColor = Theme.of(context).cardColor;
-            BorderSide borderSide =
-                BorderSide(color: isDark ? Colors.grey[800]! : Colors.transparent);
+            Color cardColor = c.surface;
+            BorderSide borderSide = BorderSide(color: c.border, width: 1);
 
             if (hasUnreadUpdate) {
-              cardColor = isDark
-                  ? Colors.red[900]!.withOpacity(0.3)
-                  : Colors.red[50]!;
-              borderSide = BorderSide(
-                color: isDark ? Colors.red[700]! : Colors.red[300]!,
-                width: 2,
-              );
+              cardColor = c.danger.withOpacity(isDark ? 0.16 : 0.06);
+              borderSide = BorderSide(color: c.danger, width: 1.5);
             } else if (debtAmount > 0) {
-              borderSide = BorderSide(color: Colors.red.withOpacity(0.5), width: 1.5);
+              borderSide = BorderSide(color: c.danger.withOpacity(0.65), width: 1.4);
             } else if (currentStatus == 'completed') {
               borderSide = BorderSide(
-                color: (isJustDelayed ? Colors.orange : Colors.teal).withOpacity(0.5),
+                color: (isJustDelayed ? c.warning : c.success).withOpacity(0.45),
                 width: 1,
               );
             } else if (currentStatus == 'canceled') {
-              borderSide = BorderSide(color: Colors.red.withOpacity(0.3), width: 1);
+              borderSide = BorderSide(color: c.danger.withOpacity(0.35), width: 1);
             }
 
             final assignedName = (data['assigned_name'] ?? '').toString().trim();
@@ -360,13 +357,13 @@ class _OrdersScreenState extends State<OrdersScreen> {
                     (deferredNextTask.isNotEmpty || delayReason.isNotEmpty);
 
             return Card(
-              elevation: hasUnreadUpdate ? 3 : 1,
+              elevation: 0,
               color: cardColor,
               shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: BorderRadius.circular(AppTheme.radiusCard),
                 side: borderSide,
               ),
-              margin: const EdgeInsets.only(bottom: 12.0),
+              margin: const EdgeInsets.only(bottom: 10.0),
               child: InkWell(
                 borderRadius: BorderRadius.circular(12),
                 onTap: () async {
@@ -483,7 +480,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                                 if (currentStatus == 'awaiting_approval')
                                   _buildPill(
                                     label: 'Торг',
-                                    color: Colors.deepPurple,
+                                    color: c.warning,
                                   ),
                                 if (currentStatus == 'in_progress' &&
                                     data['is_from_store'] == true)
@@ -687,12 +684,11 @@ class _OrdersScreenState extends State<OrdersScreen> {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final c = context.appColors;
 
     return Scaffold(
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+      backgroundColor: c.background,
       appBar: AppBar(
-        backgroundColor: isDark ? Colors.grey[900] : Colors.blueGrey[900],
-        foregroundColor: Colors.white,
         title: Text(widget.title),
       ),
       floatingActionButton:
@@ -710,14 +706,12 @@ class _OrdersScreenState extends State<OrdersScreen> {
                         ),
                       );
                     },
-                    backgroundColor: Colors.orange[600],
-                    icon: const Icon(Icons.add, color: Colors.white),
+                    backgroundColor: c.accent,
+                    foregroundColor: Colors.white,
+                    icon: const Icon(Icons.add_rounded),
                     label: const Text(
-                      'ОФФЛАЙН ЗАКАЗ',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.bold,
-                      ),
+                      'Оффлайн заказ',
+                      style: TextStyle(fontWeight: FontWeight.w600),
                     ),
                   ),
                 )
@@ -725,53 +719,45 @@ class _OrdersScreenState extends State<OrdersScreen> {
       body: Column(
         children: [
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
             decoration: BoxDecoration(
-              color: Theme.of(context).cardColor,
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withOpacity(isDark ? 0.3 : 0.05),
-                  blurRadius: 5,
-                  offset: const Offset(0, 2),
-                ),
-              ],
+              color: c.surface,
+              border: Border(bottom: BorderSide(color: c.border, width: 1)),
             ),
-            child: TextField(
-              controller: _searchController,
-              style: TextStyle(color: isDark ? Colors.white : Colors.black87),
-              onChanged: (val) {
-                setState(() {
-                  _searchQuery = val.trim();
-                });
-              },
-              decoration: InputDecoration(
-                hintText: 'Поиск по задаче, номеру, имени или адресу...',
-                hintStyle:
-                    TextStyle(color: isDark ? Colors.white54 : Colors.grey),
-                prefixIcon: Icon(
-                  Icons.search,
-                  color: isDark ? Colors.white54 : Colors.grey,
-                ),
-                suffixIcon: _searchQuery.isNotEmpty
-                    ? IconButton(
-                        icon: const Icon(Icons.clear, color: Colors.red),
-                        onPressed: () {
-                          _searchController.clear();
-                          setState(() => _searchQuery = '');
-                        },
-                      )
-                    : null,
-                filled: true,
-                fillColor: isDark ? Colors.grey[800] : Colors.grey[100],
-                contentPadding: const EdgeInsets.symmetric(vertical: 0),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  borderSide: BorderSide.none,
+            child: ResponsiveBody(
+              preset: ResponsivePreset.list,
+              child: TextField(
+                controller: _searchController,
+                style: TextStyle(color: c.textPrimary),
+                onChanged: (val) {
+                  setState(() {
+                    _searchQuery = val.trim();
+                  });
+                },
+                decoration: InputDecoration(
+                  hintText: 'Поиск по задаче, номеру, имени или адресу...',
+                  prefixIcon: Icon(Icons.search_rounded, color: c.textSecondary),
+                  suffixIcon: _searchQuery.isNotEmpty
+                      ? IconButton(
+                          icon: Icon(Icons.clear_rounded, color: c.danger),
+                          onPressed: () {
+                            _searchController.clear();
+                            setState(() => _searchQuery = '');
+                          },
+                        )
+                      : null,
+                  isDense: true,
+                  contentPadding: const EdgeInsets.symmetric(vertical: 11),
                 ),
               ),
             ),
           ),
-          Expanded(child: _buildOrdersList(widget.status, isDark)),
+          Expanded(
+            child: ResponsiveBody(
+              preset: ResponsivePreset.list,
+              child: _buildOrdersList(widget.status, isDark),
+            ),
+          ),
         ],
       ),
     );

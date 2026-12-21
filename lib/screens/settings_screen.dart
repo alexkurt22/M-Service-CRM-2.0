@@ -6,6 +6,8 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../main.dart' show crmThemeNotifier;
 import '../services/windows_desktop_service.dart';
+import '../theme/app_theme.dart';
+import '../widgets/responsive_layout.dart';
 import 'categories_management_screen.dart'; 
 import 'catalog_editor_screen.dart'; 
 import 'employees_management_screen.dart'; 
@@ -177,9 +179,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Widget _buildSectionHeader(String title, bool isDark) {
+    final c = context.appColors;
     return Padding(
-      padding: const EdgeInsets.only(top: 16.0, bottom: 8.0),
-      child: Text(title, style: TextStyle(color: isDark ? Colors.grey[500] : Colors.blueGrey[600], fontWeight: FontWeight.bold, fontSize: 14, letterSpacing: 1.2)),
+      padding: const EdgeInsets.only(top: 18.0, bottom: 8.0),
+      child: Text(
+        title,
+        style: TextStyle(
+          color: c.textSecondary,
+          fontWeight: FontWeight.w600,
+          fontSize: 12,
+          letterSpacing: 1.2,
+        ),
+      ),
     );
   }
 
@@ -329,7 +340,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         tooltip: 'Прослушать мелодию',
                         icon: Icon(
                           Icons.play_arrow_rounded,
-                          color: isNone ? Colors.grey : Colors.orange,
+                          color: isNone
+                              ? context.appColors.textSecondary
+                              : context.appColors.accentText,
                         ),
                         onPressed: isNone ? null : onPreview,
                       ),
@@ -388,263 +401,254 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final bool isAdmin = _isAdmin; // Проверка роли
+    final c = context.appColors;
+    final bool isAdmin = _isAdmin;
 
     return Scaffold(
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+      backgroundColor: c.background,
       appBar: AppBar(
-        backgroundColor: isDark ? Colors.grey[900] : Colors.blueGrey[900],
-        foregroundColor: Colors.white,
-        title: const Text('Настройки', style: TextStyle(fontWeight: FontWeight.bold)),
+        title: const Text('Настройки'),
       ),
       body: _isLoading
-          ? const Center(child: CircularProgressIndicator())
-          : ListView(
-              padding: const EdgeInsets.all(16.0),
-              children: [
-                // --- БЛОК 1: ИНТЕРФЕЙС (ВИДЕН ВСЕМ, ВКЛЮЧАЯ МАСТЕРОВ) ---
-                _buildSectionHeader('ИНТЕРФЕЙС', isDark),
-                Card(
-                  color: Theme.of(context).cardColor,
-                  elevation: 1,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
-                    side: BorderSide(color: isDark ? Colors.grey[800]! : Colors.transparent)
-                  ),
-                  child: SwitchListTile(
-                    secondary: Icon(_isDarkMode ? Icons.dark_mode : Icons.light_mode, color: _isDarkMode ? Colors.amber : Colors.blue),
-                    title: Text('Тёмная тема', style: TextStyle(fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black87)),
-                    subtitle: Text('Переключается мгновенно', style: TextStyle(color: isDark ? Colors.white54 : Colors.grey[600])),
-                    activeColor: Colors.orange,
-                    value: _isDarkMode,
-                    onChanged: (val) {
-                      _toggleTheme(val); 
-                    },
-                  ),
-                ),
-
-                // --- БЛОК 1.5: WINDOWS DESKTOP (ВИДЕН ТОЛЬКО НА WINDOWS) ---
-                if (!kIsWeb && Platform.isWindows) ...[
-                  const SizedBox(height: 8),
-                  _buildSectionHeader('WINDOWS DESKTOP', isDark),
-                  Card(
-                    color: Theme.of(context).cardColor,
-                    elevation: 1,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16),
-                      side: BorderSide(
-                        color: isDark ? Colors.grey[800]! : Colors.transparent,
+          ? Center(child: CircularProgressIndicator(color: c.accent))
+          : ResponsiveBody(
+              preset: ResponsivePreset.form,
+              child: ListView(
+                  padding: const EdgeInsets.all(16.0),
+                  children: [
+                    // --- БЛОК 1: ИНТЕРФЕЙС (ВИДЕН ВСЕМ, ВКЛЮЧАЯ МАСТЕРОВ) ---
+                    _buildSectionHeader('ИНТЕРФЕЙС', isDark),
+                    Card(
+                      color: c.surface,
+                      elevation: 0,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(AppTheme.radiusCard),
+                        side: BorderSide(color: c.border, width: 1),
+                      ),
+                      child: SwitchListTile(
+                        secondary: Icon(
+                          _isDarkMode
+                              ? Icons.dark_mode_outlined
+                              : Icons.light_mode_outlined,
+                          color: c.accentText,
+                        ),
+                        title: Text(
+                          'Тёмная тема',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w600,
+                            color: c.textPrimary,
+                          ),
+                        ),
+                        subtitle: Text(
+                          'Переключается мгновенно',
+                          style: TextStyle(color: c.textSecondary, fontSize: 12),
+                        ),
+                        value: _isDarkMode,
+                        onChanged: (val) {
+                          _toggleTheme(val);
+                        },
                       ),
                     ),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 6.0),
-                      child: Column(
-                        children: [
-                          ValueListenableBuilder<bool>(
-                            valueListenable:
-                                windowsDesktopService.autostartEnabled,
-                            builder: (_, enabled, __) => SwitchListTile(
-                              secondary: const Icon(Icons.power_settings_new,
-                                  color: Colors.blue),
-                              title: Text(
-                                'Запускать вместе с Windows',
-                                style: TextStyle(
-                                  fontWeight: FontWeight.bold,
-                                  color: isDark ? Colors.white : Colors.black87,
-                                ),
-                              ),
-                              subtitle: Text(
-                                'Автозапуск при входе в систему (без прав администратора)',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: isDark
-                                      ? Colors.white54
-                                      : Colors.grey[600],
-                                ),
-                              ),
-                              activeColor: Colors.blue,
-                              value: enabled,
-                              onChanged: (val) async {
-                                final ok = await windowsDesktopService
-                                    .setAutostartEnabled(val);
-                                if (!ok && mounted) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(
-                                      content: Text(
-                                          'Не удалось обновить автозапуск в реестре Windows'),
-                                      backgroundColor: Colors.red,
-                                    ),
-                                  );
-                                }
-                              },
-                            ),
-                          ),
-                          Divider(
-                            indent: 16,
-                            endIndent: 16,
-                            color: isDark ? Colors.grey[800] : Colors.grey[300],
-                          ),
-                          ValueListenableBuilder<bool>(
-                            valueListenable:
-                                windowsDesktopService.startMinimized,
-                            builder: (_, minimized, __) => SwitchListTile(
-                              secondary: const Icon(Icons.minimize_rounded,
-                                  color: Colors.teal),
-                              title: Text(
-                                'Запускать свёрнутым в трей',
-                                style: TextStyle(
-                                  fontWeight: FontWeight.bold,
-                                  color: isDark ? Colors.white : Colors.black87,
-                                ),
-                              ),
-                              subtitle: Text(
-                                'При автозапуске CRM стартует тихо в системном трее (--minimized)',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: isDark
-                                      ? Colors.white54
-                                      : Colors.grey[600],
-                                ),
-                              ),
-                              activeColor: Colors.teal,
-                              value: minimized,
-                              onChanged: (val) =>
-                                  windowsDesktopService.setStartMinimized(val),
-                            ),
-                          ),
-                          Divider(
-                            indent: 16,
-                            endIndent: 16,
-                            color: isDark ? Colors.grey[800] : Colors.grey[300],
-                          ),
-                          ValueListenableBuilder<bool>(
-                            valueListenable:
-                                windowsDesktopService.notificationsEnabled,
-                            builder: (_, notifOn, __) => SwitchListTile(
-                              secondary: const Icon(
-                                Icons.notifications_active_outlined,
-                                color: Colors.orange,
-                              ),
-                              title: Text(
-                                'Показывать Windows-уведомления',
-                                style: TextStyle(
-                                  fontWeight: FontWeight.bold,
-                                  color: isDark ? Colors.white : Colors.black87,
-                                ),
-                              ),
-                              subtitle: Text(
-                                'Новые заказы, магазин, чаты и напоминания (в т.ч. из трея)',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: isDark
-                                      ? Colors.white54
-                                      : Colors.grey[600],
-                                ),
-                              ),
-                              activeColor: Colors.orange,
-                              value: notifOn,
-                              onChanged: (val) => windowsDesktopService
-                                  .setNotificationsEnabled(val),
-                            ),
-                          ),
-                          Divider(
-                            indent: 16,
-                            endIndent: 16,
-                            color: isDark ? Colors.grey[800] : Colors.grey[300],
-                          ),
-                          ValueListenableBuilder<bool>(
-                            valueListenable:
-                                windowsDesktopService.notificationsSound,
-                            builder: (_, soundOn, __) => Column(
-                              children: [
-                                SwitchListTile(
-                                  secondary: Icon(
-                                    soundOn
-                                        ? Icons.volume_up
-                                        : Icons.volume_off,
-                                    color: Colors.blueGrey,
-                                  ),
+
+                    // --- БЛОК 1.5: WINDOWS DESKTOP (ВИДЕН ТОЛЬКО НА WINDOWS) ---
+                    if (!kIsWeb && Platform.isWindows) ...[
+                      const SizedBox(height: 6),
+                      _buildSectionHeader('WINDOWS DESKTOP', isDark),
+                      Card(
+                        color: c.surface,
+                        elevation: 0,
+                        shape: RoundedRectangleBorder(
+                          borderRadius:
+                              BorderRadius.circular(AppTheme.radiusCard),
+                          side: BorderSide(color: c.border, width: 1),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 6.0),
+                          child: Column(
+                            children: [
+                              ValueListenableBuilder<bool>(
+                                valueListenable:
+                                    windowsDesktopService.autostartEnabled,
+                                builder: (_, enabled, __) => SwitchListTile(
+                                  secondary: Icon(Icons.power_settings_new,
+                                      color: c.accentText),
                                   title: Text(
-                                    'Звук уведомлений',
+                                    'Запускать вместе с Windows',
                                     style: TextStyle(
-                                      fontWeight: FontWeight.bold,
-                                      color: isDark
-                                          ? Colors.white
-                                          : Colors.black87,
+                                      fontWeight: FontWeight.w600,
+                                      color: c.textPrimary,
                                     ),
                                   ),
                                   subtitle: Text(
-                                    'Собственные .wav-мелодии (независимо от системного звука Windows)',
+                                    'Автозапуск при входе в систему (без прав администратора)',
                                     style: TextStyle(
                                       fontSize: 12,
-                                      color: isDark
-                                          ? Colors.white54
-                                          : Colors.grey[600],
+                                      color: c.textSecondary,
                                     ),
                                   ),
-                                  activeColor: Colors.orange,
-                                  value: soundOn,
-                                  onChanged: (val) => windowsDesktopService
-                                      .setNotificationsSound(val),
-                                ),
-                                Opacity(
-                                  opacity: soundOn ? 1.0 : 0.45,
-                                  child: Column(
-                                    children: [
-                                      _buildWindowsSoundSelector(
-                                        isDark: isDark,
-                                        title: 'Звук для заказов',
-                                        icon: Icons.shopping_bag_outlined,
-                                        iconColor: Colors.amber[700]!,
-                                        soundIdNotifier:
-                                            windowsDesktopService.orderSoundId,
-                                        customPathNotifier:
-                                            windowsDesktopService
-                                                .customOrderSoundPath,
-                                        forOrder: true,
-                                        onPreview: () => windowsDesktopService
-                                            .previewOrderSound(),
-                                      ),
-                                      _buildWindowsSoundSelector(
-                                        isDark: isDark,
-                                        title: 'Звук для чатов и сообщений',
-                                        icon: Icons.chat_bubble_outline,
-                                        iconColor: Colors.lightBlue,
-                                        soundIdNotifier:
-                                            windowsDesktopService.chatSoundId,
-                                        customPathNotifier:
-                                            windowsDesktopService
-                                                .customChatSoundPath,
-                                        forOrder: false,
-                                        onPreview: () => windowsDesktopService
-                                            .previewChatSound(),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
-                            child: SizedBox(
-                              width: double.infinity,
-                              child: OutlinedButton.icon(
-                                onPressed: () =>
-                                    windowsDesktopService.showTestNotification(),
-                                icon: const Icon(Icons.notifications_none),
-                                label: const Text(
-                                  'Проверить уведомление',
-                                  style: TextStyle(fontWeight: FontWeight.bold),
+                                  value: enabled,
+                                  onChanged: (val) async {
+                                    final ok = await windowsDesktopService
+                                        .setAutostartEnabled(val);
+                                    if (!ok && mounted) {
+                                      ScaffoldMessenger.of(context)
+                                          .showSnackBar(
+                                        SnackBar(
+                                          content: const Text(
+                                              'Не удалось обновить автозапуск в реестре Windows'),
+                                          backgroundColor: c.danger,
+                                        ),
+                                      );
+                                    }
+                                  },
                                 ),
                               ),
-                            ),
+                              Divider(indent: 16, endIndent: 16, color: c.border),
+                              ValueListenableBuilder<bool>(
+                                valueListenable:
+                                    windowsDesktopService.startMinimized,
+                                builder: (_, minimized, __) => SwitchListTile(
+                                  secondary: Icon(Icons.minimize_rounded,
+                                      color: c.accentText),
+                                  title: Text(
+                                    'Запускать свёрнутым в трей',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w600,
+                                      color: c.textPrimary,
+                                    ),
+                                  ),
+                                  subtitle: Text(
+                                    'При автозапуске CRM стартует тихо в системном трее (--minimized)',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: c.textSecondary,
+                                    ),
+                                  ),
+                                  value: minimized,
+                                  onChanged: (val) => windowsDesktopService
+                                      .setStartMinimized(val),
+                                ),
+                              ),
+                              Divider(indent: 16, endIndent: 16, color: c.border),
+                              ValueListenableBuilder<bool>(
+                                valueListenable:
+                                    windowsDesktopService.notificationsEnabled,
+                                builder: (_, notifOn, __) => SwitchListTile(
+                                  secondary: Icon(
+                                    Icons.notifications_active_outlined,
+                                    color: c.accentText,
+                                  ),
+                                  title: Text(
+                                    'Показывать Windows-уведомления',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w600,
+                                      color: c.textPrimary,
+                                    ),
+                                  ),
+                                  subtitle: Text(
+                                    'Новые заказы, магазин, чаты и напоминания (в т.ч. из трея)',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: c.textSecondary,
+                                    ),
+                                  ),
+                                  value: notifOn,
+                                  onChanged: (val) => windowsDesktopService
+                                      .setNotificationsEnabled(val),
+                                ),
+                              ),
+                              Divider(indent: 16, endIndent: 16, color: c.border),
+                              ValueListenableBuilder<bool>(
+                                valueListenable:
+                                    windowsDesktopService.notificationsSound,
+                                builder: (_, soundOn, __) => Column(
+                                  children: [
+                                    SwitchListTile(
+                                      secondary: Icon(
+                                        soundOn
+                                            ? Icons.volume_up_outlined
+                                            : Icons.volume_off_outlined,
+                                        color: c.accentText,
+                                      ),
+                                      title: Text(
+                                        'Звук уведомлений',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w600,
+                                          color: c.textPrimary,
+                                        ),
+                                      ),
+                                      subtitle: Text(
+                                        'Собственные .wav-мелодии (независимо от системного звука Windows)',
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: c.textSecondary,
+                                        ),
+                                      ),
+                                      value: soundOn,
+                                      onChanged: (val) => windowsDesktopService
+                                          .setNotificationsSound(val),
+                                    ),
+                                    Opacity(
+                                      opacity: soundOn ? 1.0 : 0.45,
+                                      child: Column(
+                                        children: [
+                                          _buildWindowsSoundSelector(
+                                            isDark: isDark,
+                                            title: 'Звук для заказов',
+                                            icon: Icons.shopping_bag_outlined,
+                                            iconColor: c.accentText,
+                                            soundIdNotifier:
+                                                windowsDesktopService
+                                                    .orderSoundId,
+                                            customPathNotifier:
+                                                windowsDesktopService
+                                                    .customOrderSoundPath,
+                                            forOrder: true,
+                                            onPreview: () =>
+                                                windowsDesktopService
+                                                    .previewOrderSound(),
+                                          ),
+                                          _buildWindowsSoundSelector(
+                                            isDark: isDark,
+                                            title: 'Звук для чатов и сообщений',
+                                            icon: Icons.chat_bubble_outline,
+                                            iconColor: c.accentText,
+                                            soundIdNotifier:
+                                                windowsDesktopService
+                                                    .chatSoundId,
+                                            customPathNotifier:
+                                                windowsDesktopService
+                                                    .customChatSoundPath,
+                                            forOrder: false,
+                                            onPreview: () =>
+                                                windowsDesktopService
+                                                    .previewChatSound(),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Padding(
+                                padding:
+                                    const EdgeInsets.fromLTRB(16, 4, 16, 10),
+                                child: SizedBox(
+                                  width: double.infinity,
+                                  child: OutlinedButton.icon(
+                                    onPressed: () => windowsDesktopService
+                                        .showTestNotification(),
+                                    icon: const Icon(
+                                        Icons.notifications_none_rounded),
+                                    label: const Text('Проверить уведомление'),
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
-                        ],
+                        ),
                       ),
-                    ),
-                  ),
-                ],
+                    ],
 
                 // --- ВСЁ ЧТО НИЖЕ — ВИДНО ТОЛЬКО АДМИНУ / ВЛАДЕЛЬЦУ ---
                 if (isAdmin) ...[
@@ -698,36 +702,33 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
                   _buildSectionHeader('УПРАВЛЕНИЕ УВЕДОМЛЕНИЯМИ', isDark),
                   Card(
-                    color: Theme.of(context).cardColor,
-                    elevation: 1,
+                    color: c.surface,
+                    elevation: 0,
                     shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16),
-                      side: BorderSide(color: isDark ? Colors.grey[800]! : Colors.transparent)
+                      borderRadius: BorderRadius.circular(AppTheme.radiusCard),
+                      side: BorderSide(color: c.border, width: 1),
                     ),
                     child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 8.0),
+                      padding: const EdgeInsets.symmetric(vertical: 6.0),
                       child: Column(
                         children: [
                           SwitchListTile(
-                            title: Text('Согласование ремонта', style: TextStyle(fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black87)),
-                            subtitle: Text('Отправка цен и вариантов клиенту', style: TextStyle(color: isDark ? Colors.white54 : Colors.grey[600])),
-                            activeColor: Colors.orange,
+                            title: Text('Согласование ремонта', style: TextStyle(fontWeight: FontWeight.w600, color: c.textPrimary)),
+                            subtitle: Text('Отправка цен и вариантов клиенту', style: TextStyle(color: c.textSecondary, fontSize: 12)),
                             value: _pushOnNegotiation,
                             onChanged: (val) => setState(() => _pushOnNegotiation = val),
                           ),
-                          Divider(indent: 16, endIndent: 16, color: isDark ? Colors.grey[800] : Colors.grey[300]),
+                          Divider(indent: 16, endIndent: 16, color: c.border),
                           SwitchListTile(
-                            title: Text('Начисление бонусов', style: TextStyle(fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black87)),
-                            subtitle: Text('Уведомление при начислении или подарке бонусов', style: TextStyle(color: isDark ? Colors.white54 : Colors.grey[600])),
-                            activeColor: Colors.orange,
+                            title: Text('Начисление бонусов', style: TextStyle(fontWeight: FontWeight.w600, color: c.textPrimary)),
+                            subtitle: Text('Уведомление при начислении или подарке бонусов', style: TextStyle(color: c.textSecondary, fontSize: 12)),
                             value: _pushOnBonus,
                             onChanged: (val) => setState(() => _pushOnBonus = val),
                           ),
-                          Divider(indent: 16, endIndent: 16, color: isDark ? Colors.grey[800] : Colors.grey[300]),
+                          Divider(indent: 16, endIndent: 16, color: c.border),
                           SwitchListTile(
-                            title: Text('Чат поддержки', style: TextStyle(fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black87)),
-                            subtitle: Text('Новые сообщения от администратора', style: TextStyle(color: isDark ? Colors.white54 : Colors.grey[600])),
-                            activeColor: Colors.orange,
+                            title: Text('Чат поддержки', style: TextStyle(fontWeight: FontWeight.w600, color: c.textPrimary)),
+                            subtitle: Text('Новые сообщения от администратора', style: TextStyle(color: c.textSecondary, fontSize: 12)),
                             value: _pushOnChat,
                             onChanged: (val) => setState(() => _pushOnChat = val),
                           ),
@@ -774,9 +775,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           const SizedBox(height: 8),
                           SwitchListTile(
                             contentPadding: EdgeInsets.zero,
-                            title: Text('Приветственный бонус', style: TextStyle(fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black87)),
-                            subtitle: Text('Начислять новым клиентам при регистрации', style: TextStyle(color: isDark ? Colors.white54 : Colors.grey[600], fontSize: 12)),
-                            activeColor: Colors.green,
+                            title: Text('Приветственный бонус', style: TextStyle(fontWeight: FontWeight.w600, color: c.textPrimary)),
+                            subtitle: Text('Начислять новым клиентам при регистрации', style: TextStyle(color: c.textSecondary, fontSize: 12)),
                             value: _isWelcomeBonusEnabled,
                             onChanged: (val) => setState(() => _isWelcomeBonusEnabled = val),
                           ),
@@ -964,19 +964,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     width: double.infinity,
                     height: 50,
                     child: ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: isDark ? Colors.blueGrey[700] : Colors.blueGrey[900], 
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))
-                      ),
                       onPressed: _isSaving ? null : _saveAllSettings,
-                      icon: _isSaving ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2)) : const Icon(Icons.save, color: Colors.white),
-                      label: Text(_isSaving ? 'Сохранение...' : 'СОХРАНИТЬ ВСЕ НАСТРОЙКИ', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                      icon: _isSaving
+                          ? const SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(
+                                color: Colors.white,
+                                strokeWidth: 2,
+                              ),
+                            )
+                          : const Icon(Icons.save_outlined, color: Colors.white),
+                      label: Text(
+                        _isSaving ? 'Сохранение...' : 'Сохранить все настройки',
+                      ),
                     ),
                   ),
                   const SizedBox(height: 32),
                 ],
               ],
             ),
+          ),
     );
   }
 }

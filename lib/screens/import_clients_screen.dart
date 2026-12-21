@@ -1,3 +1,4 @@
+import '../widgets/responsive_layout.dart';
 import 'dart:io';
 import 'dart:convert';
 import 'package:flutter/material.dart';
@@ -295,8 +296,11 @@ class _ImportClientsScreenState extends State<ImportClientsScreen> {
         backgroundColor: Colors.blueGrey[900],
         foregroundColor: Colors.white,
       ),
-      body: SafeArea(
+      body: ResponsiveBody(
+        preset: ResponsivePreset.form,
+        child: SafeArea(
         child: _step == 1 ? _buildStep1Input() : _buildStep2Review(),
+      ),
       ),
     );
   }

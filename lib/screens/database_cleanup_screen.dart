@@ -1,3 +1,4 @@
+import '../widgets/responsive_layout.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
@@ -356,13 +357,16 @@ class _DatabaseCleanupScreenState extends State<DatabaseCleanupScreen> with Sing
               )
             : null,
             
-          body: TabBarView(
+          body: ResponsiveBody(
+        preset: ResponsivePreset.form,
+        child: TabBarView(
             controller: _tabController,
             children: [
               _buildClientsList(isDark),
               _buildOrdersList(isDark),
             ],
           ),
+      ),
         ),
         
         // --- ЭКРАН ЗАГРУЗКИ ПОВЕРХ ВСЕГО ---

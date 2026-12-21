@@ -1,3 +1,4 @@
+import '../widgets/responsive_layout.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:intl/intl.dart';
@@ -105,7 +106,9 @@ class _BulkPushScreenState extends State<BulkPushScreen> {
         foregroundColor: Colors.white,
         title: const Text('Маркетинговая рассылка', style: TextStyle(fontSize: 18)),
       ),
-      body: Column(
+      body: ResponsiveBody(
+        preset: ResponsivePreset.form,
+        child: Column(
         children: [
           // --- БЛОК 1: ФОРМА СООБЩЕНИЯ ---
           Container(
@@ -311,6 +314,7 @@ class _BulkPushScreenState extends State<BulkPushScreen> {
             ),
           )
         ],
+      ),
       ),
     );
   }

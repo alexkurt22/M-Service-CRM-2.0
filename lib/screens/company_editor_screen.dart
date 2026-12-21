@@ -1,3 +1,4 @@
+import '../widgets/responsive_layout.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
@@ -151,7 +152,10 @@ class _CompanyEditorScreenState extends State<CompanyEditorScreen> {
       return Scaffold(
         backgroundColor: Theme.of(context).scaffoldBackgroundColor,
         appBar: AppBar(title: const Text('Инфо о компании')),
-        body: const Center(child: CircularProgressIndicator()),
+        body: ResponsiveBody(
+        preset: ResponsivePreset.form,
+        child: const Center(child: CircularProgressIndicator()),
+      ),
       );
     }
 
@@ -173,7 +177,9 @@ class _CompanyEditorScreenState extends State<CompanyEditorScreen> {
             ],
           ),
         ),
-        body: TabBarView(
+        body: ResponsiveBody(
+        preset: ResponsivePreset.form,
+        child: TabBarView(
           children: [
             // Вкладка 1: КОНТАКТЫ И О НАС
             SingleChildScrollView(
@@ -282,6 +288,7 @@ class _CompanyEditorScreenState extends State<CompanyEditorScreen> {
             ),
           ],
         ),
+      ),
       ),
     );
   }

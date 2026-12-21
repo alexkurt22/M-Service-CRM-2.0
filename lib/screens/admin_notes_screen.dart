@@ -1,3 +1,4 @@
+import '../widgets/responsive_layout.dart';
 import 'dart:io';
 import 'dart:convert';
 import 'package:flutter/material.dart';
@@ -320,7 +321,9 @@ class _AdminNotesScreenState extends State<AdminNotesScreen> {
         icon: const Icon(Icons.add, color: Colors.white),
         label: const Text('Создать', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
       ),
-      body: Column(
+      body: ResponsiveBody(
+        preset: ResponsivePreset.list,
+        child: Column(
         children: [
           Container(
             height: 50,
@@ -437,6 +440,7 @@ class _AdminNotesScreenState extends State<AdminNotesScreen> {
             ),
           )
         ],
+      ),
       ),
     );
   }

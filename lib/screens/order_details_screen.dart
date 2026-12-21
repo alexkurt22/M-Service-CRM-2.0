@@ -3,6 +3,8 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import '../theme/app_theme.dart';
+import '../widgets/responsive_layout.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:intl/intl.dart';
@@ -2007,15 +2009,14 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
 
     final phone = (_orderData['phone'] ?? '').toString().trim();
 
+    final c = context.appColors;
     return Scaffold(
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+      backgroundColor: c.background,
       appBar: AppBar(
-        backgroundColor: isDark ? Colors.grey[900] : Colors.blueGrey[900],
-        foregroundColor: Colors.white,
-        title: const Text('Детали заказа', style: TextStyle(fontSize: 18)),
+        title: const Text('Детали заказа'),
       ),
       body: _myPhone == null || _isLoading
-          ? const Center(child: CircularProgressIndicator())
+          ? Center(child: CircularProgressIndicator(color: c.accent))
           : SingleChildScrollView(
               padding: EdgeInsets.only(
                 left: 16.0,
@@ -2023,18 +2024,18 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                 top: 16.0,
                 bottom: MediaQuery.of(context).padding.bottom + 80.0,
               ),
-              child: Column(
+              child: ResponsiveBody(
+                preset: ResponsivePreset.details,
+                child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   // --- ВЕРХНЯЯ КАРТОЧКА КЛИЕНТА, АДРЕСА И ЗАДАЧИ ---
                   Card(
-                    elevation: 2,
-                    color: Theme.of(context).cardColor,
+                    elevation: 0,
+                    color: c.surface,
                     shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      side: BorderSide(
-                        color: isDark ? Colors.grey[800]! : Colors.grey[300]!,
-                      ),
+                      borderRadius: BorderRadius.circular(AppTheme.radiusCard),
+                      side: BorderSide(color: c.border, width: 1),
                     ),
                     child: Padding(
                       padding: const EdgeInsets.all(18.0),
@@ -3919,6 +3920,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                 ],
               ),
             ),
+          ),
     );
   }
 }

@@ -1,3 +1,4 @@
+import '../widgets/responsive_layout.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -61,7 +62,9 @@ class _ClientChatsListScreenState extends State<ClientChatsListScreen> {
 
     return Scaffold(
       appBar: AppBar(title: const Text('Чаты с клиентами'), backgroundColor: Colors.blue[700], foregroundColor: Colors.white),
-      body: StreamBuilder<QuerySnapshot>(
+      body: ResponsiveBody(
+        preset: ResponsivePreset.list,
+        child: StreamBuilder<QuerySnapshot>(
         stream: FirebaseFirestore.instance.collection('chat_rooms').snapshots(),
         builder: (context, snapshot) {
           if (snapshot.connectionState == ConnectionState.waiting) return const Center(child: CircularProgressIndicator());
@@ -126,6 +129,7 @@ class _ClientChatsListScreenState extends State<ClientChatsListScreen> {
             },
           );
         },
+      ),
       ),
     );
   }
@@ -291,7 +295,9 @@ class _TeamChatsListScreenState extends State<TeamChatsListScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text('Чат команды'), backgroundColor: Colors.orange[600], foregroundColor: Colors.white),
       floatingActionButton: FloatingActionButton(onPressed: _showCreateGroupDialog, backgroundColor: Colors.orange[600], foregroundColor: Colors.white, child: const Icon(Icons.group_add)),
-      body: StreamBuilder<QuerySnapshot>(
+      body: ResponsiveBody(
+        preset: ResponsivePreset.list,
+        child: StreamBuilder<QuerySnapshot>(
         stream: FirebaseFirestore.instance.collection('chat_rooms').where('is_group', isEqualTo: true).where('participants', arrayContains: _myPhone).snapshots(),
         builder: (context, groupSnapshot) {
           return StreamBuilder<QuerySnapshot>(
@@ -353,6 +359,7 @@ class _TeamChatsListScreenState extends State<TeamChatsListScreen> {
             },
           );
         },
+      ),
       ),
     );
   }

@@ -1,3 +1,4 @@
+import '../widgets/responsive_layout.dart';
 import 'dart:io';
 import 'dart:convert';
 import 'package:flutter/material.dart';
@@ -415,7 +416,9 @@ class _ContentManagerScreenState extends State<ContentManagerScreen> {
         icon: const Icon(Icons.add_box, color: Colors.white),
         label: const Text('Создать пост', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
       ),
-      body: StreamBuilder<QuerySnapshot>(
+      body: ResponsiveBody(
+        preset: ResponsivePreset.list,
+        child: StreamBuilder<QuerySnapshot>(
         stream: FirebaseFirestore.instance.collection('news_feed').orderBy('created_at', descending: true).snapshots(),
         builder: (context, snapshot) {
           if (snapshot.connectionState == ConnectionState.waiting) return const Center(child: CircularProgressIndicator());
@@ -585,6 +588,7 @@ class _ContentManagerScreenState extends State<ContentManagerScreen> {
             },
           );
         },
+      ),
       ),
     );
   }

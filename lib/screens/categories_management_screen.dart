@@ -1,3 +1,4 @@
+import '../widgets/responsive_layout.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
@@ -167,7 +168,9 @@ class CategoriesManagementScreen extends StatelessWidget {
         icon: const Icon(Icons.add),
         label: const Text('Создать направление', style: TextStyle(fontWeight: FontWeight.bold)),
       ),
-      body: StreamBuilder<DocumentSnapshot>(
+      body: ResponsiveBody(
+        preset: ResponsivePreset.list,
+        child: StreamBuilder<DocumentSnapshot>(
         stream: _categoriesDoc.snapshots(),
         builder: (context, snapshot) {
           if (snapshot.connectionState == ConnectionState.waiting) {
@@ -275,6 +278,7 @@ class CategoriesManagementScreen extends StatelessWidget {
             },
           );
         },
+      ),
       ),
     );
   }

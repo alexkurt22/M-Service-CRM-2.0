@@ -1,3 +1,4 @@
+import '../widgets/responsive_layout.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
@@ -255,7 +256,9 @@ class _EmployeesManagementScreenState extends State<EmployeesManagementScreen> {
             ],
           ),
         ),
-        body: StreamBuilder<QuerySnapshot>(
+        body: ResponsiveBody(
+        preset: ResponsivePreset.list,
+        child: StreamBuilder<QuerySnapshot>(
           stream: FirebaseFirestore.instance.collection('employees').orderBy('created_at', descending: true).snapshots(),
           builder: (context, snapshot) {
             if (snapshot.connectionState == ConnectionState.waiting) {
@@ -340,6 +343,7 @@ class _EmployeesManagementScreenState extends State<EmployeesManagementScreen> {
             );
           },
         ),
+      ),
       ),
     );
   }

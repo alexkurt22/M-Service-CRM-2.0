@@ -9,7 +9,10 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 
 import '../main.dart' show logWindowsError;
 import '../services/windows_desktop_service.dart';
+import '../theme/app_theme.dart';
 import '../utils/debt_helper.dart';
+import '../widgets/brand_widgets.dart';
+import '../widgets/responsive_layout.dart';
 import 'users_screen.dart';
 import 'orders_screen.dart';
 import 'debtors_screen.dart';
@@ -365,239 +368,205 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
   }
 
-  Widget _buildDrawer(BuildContext context, bool isDark) {
-    return Drawer(
-      backgroundColor: Theme.of(context).cardColor,
-      child: SafeArea(
-        child: Column(
-          children: [
-            UserAccountsDrawerHeader(
-              decoration: BoxDecoration(
-                  color: isDark ? Colors.grey[900] : Colors.blueGrey[900]),
-              accountName: const Text('M-SERVICE CRM',
-                  style: TextStyle(
-                      fontSize: 22,
-                      fontWeight: FontWeight.w900,
-                      letterSpacing: 1.5,
-                      color: Colors.white)),
-              accountEmail: Text(_myRole,
-                  style: const TextStyle(color: Colors.white70, fontSize: 14)),
-              currentAccountPicture: CircleAvatar(
-                  backgroundColor: isDark ? Colors.grey[800] : Colors.white,
-                  child: Icon(Icons.admin_panel_settings,
-                      size: 40,
-                      color: isDark ? Colors.white : Colors.blueGrey[900])),
+  void _openFromSidebar(BuildContext context, bool isDrawer, Widget page) {
+    if (isDrawer) Navigator.pop(context);
+    Navigator.push(context, MaterialPageRoute(builder: (_) => page));
+  }
+
+  Widget _buildSidebarContent(
+    BuildContext context,
+    bool isDark, {
+    required bool isDrawer,
+  }) {
+    final c = context.appColors;
+    return SafeArea(
+      child: Column(
+        children: [
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.fromLTRB(20, 22, 20, 20),
+            decoration: BoxDecoration(
+              color: c.surfaceSubtle,
+              border: Border(bottom: BorderSide(color: c.border, width: 1)),
             ),
-            Expanded(
-              child: ListView(
-                padding: EdgeInsets.zero,
-                children: [
-                  Padding(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 16.0, vertical: 12.0),
-                      child: Text('ИНСТРУМЕНТЫ',
-                          style: TextStyle(
-                              color: isDark
-                                  ? Colors.grey[500]
-                                  : Colors.blueGrey[400],
-                              fontWeight: FontWeight.bold,
-                              fontSize: 13,
-                              letterSpacing: 1.2))),
-                  if (_hasPermission('view_finance'))
-                    ListTile(
-                        leading: Icon(Icons.bar_chart,
-                            color: isDark
-                                ? Colors.white70
-                                : Colors.blueGrey[700]),
-                        title: Text('Статистика',
-                            style: TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.bold,
-                                color: isDark ? Colors.white : Colors.black87)),
-                        onTap: () {
-                          Navigator.pop(context);
-                          Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                  builder: (_) => const StatisticsScreen()));
-                        }),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const BrandMonogram(height: 24, showWordmark: true),
+                const SizedBox(height: 12),
+                StatusBadge(
+                  label: _myRole,
+                  tone: StatusBadgeTone.inProgress,
+                  compact: true,
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              children: [
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 16.0, vertical: 10.0),
+                  child: Text(
+                    'ИНСТРУМЕНТЫ',
+                    style: TextStyle(
+                      color: c.textSecondary,
+                      fontWeight: FontWeight.w600,
+                      fontSize: 12,
+                      letterSpacing: 1.2,
+                    ),
+                  ),
+                ),
+                if (_hasPermission('view_finance'))
                   ListTile(
-                      leading: const Icon(Icons.account_balance_wallet,
-                          color: Colors.green),
-                      title: Text('Касса и Долги',
-                          style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.bold,
-                              color: isDark ? Colors.white : Colors.black87)),
-                      onTap: () {
-                        Navigator.pop(context);
-                        Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                                builder: (_) => const CashRegisterScreen()));
-                      }),
-                  if (_hasPermission('send_push'))
-                    ListTile(
-                        leading: Icon(Icons.send_to_mobile,
-                            color: isDark
-                                ? Colors.white70
-                                : Colors.blueGrey[700]),
-                        title: Text('Создать рассылку',
-                            style: TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.bold,
-                                color: isDark ? Colors.white : Colors.black87)),
-                        onTap: () {
-                          Navigator.pop(context);
-                          Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                  builder: (_) => const BulkPushScreen()));
-                        }),
+                    leading: Icon(Icons.bar_chart_rounded, color: c.accentText),
+                    title: Text('Статистика',
+                        style: TextStyle(
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w600,
+                            color: c.textPrimary)),
+                    onTap: () => _openFromSidebar(
+                        context, isDrawer, const StatisticsScreen()),
+                  ),
+                ListTile(
+                  leading: Icon(Icons.account_balance_wallet_outlined,
+                      color: c.success),
+                  title: Text('Касса и Долги',
+                      style: TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w600,
+                          color: c.textPrimary)),
+                  onTap: () => _openFromSidebar(
+                      context, isDrawer, const CashRegisterScreen()),
+                ),
+                if (_hasPermission('send_push'))
                   ListTile(
-                      leading:
-                          const Icon(Icons.campaign, color: Colors.blueAccent),
-                      title: Text('Рекламные кампании',
-                          style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.bold,
-                              color: isDark ? Colors.white : Colors.black87)),
-                      onTap: () {
-                        Navigator.pop(context);
-                        Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                                builder: (_) => const MarketingScreen()));
-                      }),
+                    leading:
+                        Icon(Icons.send_to_mobile_outlined, color: c.accentText),
+                    title: Text('Создать рассылку',
+                        style: TextStyle(
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w600,
+                            color: c.textPrimary)),
+                    onTap: () => _openFromSidebar(
+                        context, isDrawer, const BulkPushScreen()),
+                  ),
+                ListTile(
+                  leading: Icon(Icons.campaign_outlined, color: c.accentText),
+                  title: Text('Рекламные кампании',
+                      style: TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w600,
+                          color: c.textPrimary)),
+                  onTap: () => _openFromSidebar(
+                      context, isDrawer, const MarketingScreen()),
+                ),
+                ListTile(
+                  leading:
+                      Icon(Icons.menu_book_outlined, color: c.textSecondary),
+                  title: Text('База знаний',
+                      style: TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w600,
+                          color: c.textPrimary)),
+                  onTap: () => _openFromSidebar(
+                      context, isDrawer, const AdminNotesScreen()),
+                ),
+                if (_hasPermission('manage_settings')) ...[
                   ListTile(
-                      leading: Icon(Icons.menu_book,
-                          color:
-                              isDark ? Colors.white70 : Colors.blueGrey[700]),
-                      title: Text('База знаний',
-                          style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.bold,
-                              color: isDark ? Colors.white : Colors.black87)),
-                      onTap: () {
-                        Navigator.pop(context);
-                        Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                                builder: (_) => const AdminNotesScreen()));
-                      }),
-                  if (_hasPermission('manage_settings')) ...[
-                    ListTile(
-                        leading: Icon(Icons.storefront,
-                            color:
-                                isDark ? Colors.green[300] : Colors.green[700]),
-                        title: Text('Магазин и Склад',
-                            style: TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.bold,
-                                color: isDark ? Colors.white : Colors.black87)),
-                        onTap: () {
-                          Navigator.pop(context);
-                          Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                  builder: (_) =>
-                                      const StoreManagementScreen()));
-                        }),
-                    ListTile(
-                        leading: Icon(Icons.dynamic_feed,
-                            color:
-                                isDark ? Colors.pink[300] : Colors.pink[600]),
-                        title: Text('Контент-завод',
-                            style: TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.bold,
-                                color: isDark ? Colors.white : Colors.black87)),
-                        onTap: () {
-                          Navigator.pop(context);
-                          Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                  builder: (_) =>
-                                      const ContentManagerScreen()));
-                        }),
-                    ListTile(
-                        leading: const Icon(Icons.business, color: Colors.indigo),
-                        title: Text('Инфо о компании (FAQ)',
-                            style: TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.bold,
-                                color: isDark ? Colors.white : Colors.black87)),
-                        onTap: () {
-                          Navigator.pop(context);
-                          Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                  builder: (_) =>
-                                      const CompanyEditorScreen()));
-                        }),
-                    ListTile(
-                        leading: Icon(Icons.settings,
-                            color: isDark
-                                ? Colors.white70
-                                : Colors.blueGrey[700]),
-                        title: Text('Настройки',
-                            style: TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.bold,
-                                color: isDark ? Colors.white : Colors.black87)),
-                        onTap: () {
-                          Navigator.pop(context);
-                          Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                  builder: (_) => const SettingsScreen()));
-                        }),
-                  ]
+                    leading:
+                        Icon(Icons.storefront_outlined, color: c.success),
+                    title: Text('Магазин и Склад',
+                        style: TextStyle(
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w600,
+                            color: c.textPrimary)),
+                    onTap: () => _openFromSidebar(
+                        context, isDrawer, const StoreManagementScreen()),
+                  ),
+                  ListTile(
+                    leading:
+                        Icon(Icons.dynamic_feed_outlined, color: c.warning),
+                    title: Text('Контент-завод',
+                        style: TextStyle(
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w600,
+                            color: c.textPrimary)),
+                    onTap: () => _openFromSidebar(
+                        context, isDrawer, const ContentManagerScreen()),
+                  ),
+                  ListTile(
+                    leading:
+                        Icon(Icons.business_outlined, color: c.accentText),
+                    title: Text('Инфо о компании (FAQ)',
+                        style: TextStyle(
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w600,
+                            color: c.textPrimary)),
+                    onTap: () => _openFromSidebar(
+                        context, isDrawer, const CompanyEditorScreen()),
+                  ),
+                  ListTile(
+                    leading:
+                        Icon(Icons.settings_outlined, color: c.textSecondary),
+                    title: Text('Настройки',
+                        style: TextStyle(
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w600,
+                            color: c.textPrimary)),
+                    onTap: () => _openFromSidebar(
+                        context, isDrawer, const SettingsScreen()),
+                  ),
                 ],
+              ],
+            ),
+          ),
+          if (_myRole == 'Владелец') ...[
+            Divider(height: 1, color: c.border),
+            ListTile(
+              tileColor: c.danger.withOpacity(isDark ? 0.14 : 0.06),
+              leading: Icon(Icons.delete_sweep_outlined, color: c.danger),
+              title: Text(
+                'Очистка базы данных',
+                style: TextStyle(
+                  color: c.danger,
+                  fontWeight: FontWeight.w600,
+                  fontSize: 14,
+                ),
+              ),
+              onTap: () => _openFromSidebar(
+                  context, isDrawer, const DatabaseCleanupScreen()),
+            ),
+          ],
+          Divider(height: 1, color: c.border),
+          ListTile(
+            leading: Icon(Icons.logout_rounded, color: c.danger),
+            title: Text(
+              'Выйти из аккаунта',
+              style: TextStyle(
+                color: c.danger,
+                fontSize: 14.5,
+                fontWeight: FontWeight.w600,
               ),
             ),
-            if (_myRole == 'Владелец') ...[
-              Divider(
-                  height: 1,
-                  color: isDark ? Colors.grey[800] : Colors.grey[300]),
-              ListTile(
-                  tileColor: isDark
-                      ? Colors.red[900]?.withOpacity(0.2)
-                      : Colors.red[50],
-                  leading: Icon(Icons.delete_sweep,
-                      color: isDark ? Colors.red[300] : Colors.red),
-                  title: Text('Очистка базы данных',
-                      style: TextStyle(
-                          color: isDark ? Colors.red[300] : Colors.red,
-                          fontWeight: FontWeight.bold,
-                          fontSize: 15)),
-                  onTap: () {
-                    Navigator.pop(context);
-                    Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                            builder: (_) => const DatabaseCleanupScreen()));
-                  }),
-            ],
-            Divider(
-                height: 1,
-                color: isDark ? Colors.grey[800] : Colors.grey[300]),
-            ListTile(
-              leading: const Icon(Icons.exit_to_app, color: Colors.red),
-              title: const Text('Выйти из аккаунта',
-                  style: TextStyle(
-                      color: Colors.red,
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold)),
-              onTap: () {
-                Navigator.pop(context);
-                _signOut();
-              },
-            ),
-            const SizedBox(height: 8),
-          ],
-        ),
+            onTap: () {
+              if (isDrawer) Navigator.pop(context);
+              _signOut();
+            },
+          ),
+          const SizedBox(height: 6),
+        ],
       ),
+    );
+  }
+
+  Widget _buildDrawer(BuildContext context, bool isDark) {
+    final c = context.appColors;
+    return Drawer(
+      backgroundColor: c.surface,
+      child: _buildSidebarContent(context, isDark, isDrawer: true),
     );
   }
 
@@ -610,32 +579,47 @@ class _DashboardScreenState extends State<DashboardScreen> {
     required VoidCallback onTap,
     required bool isDark,
   }) {
+    final c = context.appColors;
     return Card(
-      elevation: 2,
-      color: Theme.of(context).cardColor,
+      elevation: 0,
+      color: c.surface,
       shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
-          side: BorderSide(
-              color: isDark ? Colors.grey[800]! : Colors.transparent)),
+        borderRadius: BorderRadius.circular(AppTheme.radiusCard),
+        side: BorderSide(color: c.border, width: 1),
+      ),
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(AppTheme.radiusCard),
         child: Padding(
-          padding: const EdgeInsets.all(12.0),
+          padding: const EdgeInsets.all(14.0),
           child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(icon, size: 32, color: color),
-                const SizedBox(height: 8),
-                child,
-                const SizedBox(height: 8),
-                Text(title,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.bold,
-                        color: isDark ? Colors.grey[400] : Colors.blueGrey))
-              ]),
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Container(
+                width: 42,
+                height: 42,
+                decoration: BoxDecoration(
+                  color: color.withOpacity(isDark ? 0.16 : 0.11),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(icon, size: 22, color: color),
+              ),
+              const SizedBox(height: 10),
+              child,
+              const SizedBox(height: 6),
+              Text(
+                title,
+                textAlign: TextAlign.center,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: c.textSecondary,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -647,25 +631,34 @@ class _DashboardScreenState extends State<DashboardScreen> {
     required Color color,
     int unreadCount = 0,
   }) {
+    final c = context.appColors;
     if (!loaded) {
-      return const SizedBox(
-          height: 24,
-          width: 24,
-          child: CircularProgressIndicator(strokeWidth: 2));
+      return SizedBox(
+        height: 24,
+        width: 24,
+        child: CircularProgressIndicator(strokeWidth: 2, color: c.accent),
+      );
     }
 
-    Widget numberWidget = Text(
+    final Widget numberWidget = Text(
       count.toString(),
-      style: TextStyle(
-          fontSize: 26, color: color, fontWeight: FontWeight.w900),
+      style: AppTheme.displayStyle(
+        fontSize: 28,
+        fontWeight: FontWeight.w700,
+        color: color,
+      ),
     );
 
     if (unreadCount > 0) {
       return Badge(
-        label: Text(unreadCount.toString(),
-            style: const TextStyle(
-                color: Colors.white, fontWeight: FontWeight.bold)),
-        backgroundColor: Colors.red,
+        label: Text(
+          unreadCount.toString(),
+          style: const TextStyle(
+            color: Colors.white,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        backgroundColor: c.danger,
         offset: const Offset(12, -8),
         child: numberWidget,
       );
@@ -779,45 +772,304 @@ class _DashboardScreenState extends State<DashboardScreen> {
       if (!isApproved && hasRejection) rejectedClientsCount++;
     }
 
-    return Scaffold(
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-      appBar: AppBar(
-        backgroundColor: isDark ? Colors.grey[900] : Colors.blueGrey[900],
-        foregroundColor: Colors.white,
-        title: const Text('Сводка CRM',
-            style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-        elevation: 0,
-        leading: Builder(
-          builder: (ctx) => IconButton(
-            icon: Badge(
-              isLabelVisible: incomingUnread > 0,
-              label: Text('$incomingUnread',
-                  style: const TextStyle(
-                      color: Colors.white, fontWeight: FontWeight.bold)),
-              backgroundColor: Colors.red,
-              child: const Icon(Icons.menu),
-            ),
-            onPressed: () => Scaffold.of(ctx).openDrawer(),
+    final c = context.appColors;
+    final double screenWidth = MediaQuery.sizeOf(context).width;
+    final bool showPermanentSidebar =
+        ResponsiveBreakpoints.showPermanentSidebar(screenWidth);
+    final double contentWidth =
+        showPermanentSidebar ? (screenWidth - 256.0) : screenWidth;
+    final int gridCols = contentWidth >= 760 ? 4 : 2;
+    final double gridAspect = contentWidth >= 760 ? 1.25 : 1.12;
+
+    final Widget dashboardContent = SafeArea(
+      child: SingleChildScrollView(
+        padding: EdgeInsets.only(
+          left: 16.0,
+          right: 16.0,
+          top: 18.0,
+          bottom: MediaQuery.of(context).padding.bottom + 140.0,
+        ),
+        child: ResponsiveBody(
+          preset: ResponsivePreset.wide,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.home_repair_service_outlined,
+                      size: 20, color: c.accentText),
+                  const SizedBox(width: 8),
+                  Text(
+                    'Заказы',
+                    style: AppTheme.displayStyle(
+                      fontSize: 19,
+                      color: c.textPrimary,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              GridView.count(
+                crossAxisCount: gridCols,
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                mainAxisSpacing: 12,
+                crossAxisSpacing: 12,
+                childAspectRatio: gridAspect,
+                children: [
+                  _buildStatCard(
+                    context: context,
+                    isDark: isDark,
+                    title: 'Поступившие',
+                    icon: Icons.inbox_outlined,
+                    color: c.accent,
+                    child: _buildCountWidget(
+                      loaded: _ordersLoaded,
+                      count: incomingOrders.length,
+                      color: c.accentText,
+                      unreadCount: incomingUnread,
+                    ),
+                    onTap: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => const OrdersScreen(
+                          status: 'incoming',
+                          title: 'Поступившие',
+                        ),
+                      ),
+                    ),
+                  ),
+                  _buildStatCard(
+                    context: context,
+                    isDark: isDark,
+                    title: 'В работе',
+                    icon: Icons.build_circle_outlined,
+                    color: c.warning,
+                    child: _buildCountWidget(
+                      loaded: _ordersLoaded,
+                      count: inProgressOrders.length,
+                      color: c.warning,
+                      unreadCount: inProgressUnread,
+                    ),
+                    onTap: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => const OrdersScreen(
+                          status: 'in_progress',
+                          title: 'В работе',
+                        ),
+                      ),
+                    ),
+                  ),
+                  _buildStatCard(
+                    context: context,
+                    isDark: isDark,
+                    title: 'Архив',
+                    icon: Icons.archive_outlined,
+                    color: c.success,
+                    child: _buildCountWidget(
+                      loaded: _ordersLoaded,
+                      count: archiveOrders.length,
+                      color: c.success,
+                      unreadCount: archiveUnread,
+                    ),
+                    onTap: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => const OrdersScreen(
+                          status: 'archive',
+                          title: 'Архив',
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (canViewDebtors)
+                    _buildStatCard(
+                      context: context,
+                      isDark: isDark,
+                      title: 'Должники',
+                      icon: Icons.money_off_csred_outlined,
+                      color: c.danger,
+                      child: _buildCountWidget(
+                        loaded: _ordersLoaded,
+                        count: debtorsOrders.length,
+                        color: c.danger,
+                      ),
+                      onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                            builder: (_) => const DebtorsScreen()),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 28),
+              if (_hasPermission('manage_clients')) ...[
+                Row(
+                  children: [
+                    Icon(Icons.people_outline_rounded,
+                        size: 20, color: c.accentText),
+                    const SizedBox(width: 8),
+                    Text(
+                      'Клиенты',
+                      style: AppTheme.displayStyle(
+                        fontSize: 19,
+                        color: c.textPrimary,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                GridView.count(
+                  crossAxisCount: gridCols,
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  mainAxisSpacing: 12,
+                  crossAxisSpacing: 12,
+                  childAspectRatio: gridAspect,
+                  children: [
+                    _buildStatCard(
+                      context: context,
+                      isDark: isDark,
+                      title: 'Ждут одобрения',
+                      icon: Icons.schedule_rounded,
+                      color: c.warning,
+                      child: _buildCountWidget(
+                        loaded: _clientsLoaded,
+                        count: pendingClientsCount,
+                        color: c.warning,
+                      ),
+                      onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => const UsersScreen(
+                            tabType: 0,
+                            title: 'Ждут одобрения',
+                          ),
+                        ),
+                      ),
+                    ),
+                    _buildStatCard(
+                      context: context,
+                      isDark: isDark,
+                      title: 'Без приложения',
+                      icon: Icons.person_outline_rounded,
+                      color: c.textSecondary,
+                      child: _buildCountWidget(
+                        loaded: _clientsLoaded,
+                        count: offlineClientsCount,
+                        color: c.textPrimary,
+                      ),
+                      onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => const UsersScreen(
+                            tabType: 1,
+                            title: 'Без приложения',
+                          ),
+                        ),
+                      ),
+                    ),
+                    _buildStatCard(
+                      context: context,
+                      isDark: isDark,
+                      title: 'С приложением',
+                      icon: Icons.verified_user_outlined,
+                      color: c.success,
+                      child: _buildCountWidget(
+                        loaded: _clientsLoaded,
+                        count: appClientsCount,
+                        color: c.success,
+                      ),
+                      onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => const UsersScreen(
+                            tabType: 2,
+                            title: 'С приложением',
+                          ),
+                        ),
+                      ),
+                    ),
+                    _buildStatCard(
+                      context: context,
+                      isDark: isDark,
+                      title: 'Отклонённые',
+                      icon: Icons.block_rounded,
+                      color: c.danger,
+                      child: _buildCountWidget(
+                        loaded: _clientsLoaded,
+                        count: rejectedClientsCount,
+                        color: c.danger,
+                      ),
+                      onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => const UsersScreen(
+                            tabType: 3,
+                            title: 'Отклоненные',
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 24),
+              ],
+            ],
           ),
         ),
+      ),
+    );
+
+    return Scaffold(
+      backgroundColor: c.background,
+      appBar: AppBar(
+        automaticallyImplyLeading: false,
+        title: const BrandMonogram(height: 20, showWordmark: true),
+        leading: showPermanentSidebar
+            ? null
+            : Builder(
+                builder: (ctx) => IconButton(
+                  icon: Badge(
+                    isLabelVisible: incomingUnread > 0,
+                    label: Text(
+                      '$incomingUnread',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    backgroundColor: c.danger,
+                    child: const Icon(Icons.menu_rounded),
+                  ),
+                  onPressed: () => Scaffold.of(ctx).openDrawer(),
+                ),
+              ),
         actions: [
           IconButton(
             icon: Badge(
               isLabelVisible: urgentTasks > 0,
-              label: Text('$urgentTasks',
-                  style: const TextStyle(
-                      color: Colors.white, fontWeight: FontWeight.bold)),
-              backgroundColor: Colors.red,
-              child: const Icon(Icons.notifications),
+              label: Text(
+                '$urgentTasks',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              backgroundColor: c.danger,
+              child: const Icon(Icons.notifications_none_rounded),
             ),
-            tooltip: 'Задачи и Напоминания',
-            onPressed: () => Navigator.push(context,
-                MaterialPageRoute(builder: (_) => const TasksScreen())),
+            tooltip: 'Задачи и напоминания',
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const TasksScreen()),
+            ),
           ),
           const SizedBox(width: 8),
         ],
       ),
-      drawer: _buildDrawer(context, isDark),
+      drawer: showPermanentSidebar ? null : _buildDrawer(context, isDark),
       floatingActionButton: Column(
         mainAxisAlignment: MainAxisAlignment.end,
         crossAxisAlignment: CrossAxisAlignment.end,
@@ -825,251 +1077,78 @@ class _DashboardScreenState extends State<DashboardScreen> {
           if (_hasPermission('manage_clients'))
             Badge(
               isLabelVisible: unreadClientChats > 0,
-              label: Text(unreadClientChats.toString(),
-                  style: const TextStyle(
-                      color: Colors.white, fontWeight: FontWeight.bold)),
-              backgroundColor: Colors.red,
+              label: Text(
+                unreadClientChats.toString(),
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              backgroundColor: c.danger,
               offset: const Offset(-4, -4),
               child: FloatingActionButton.extended(
                 heroTag: 'client_chat_btn',
                 onPressed: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                        builder: (_) => const ClientChatsListScreen())),
-                backgroundColor: Colors.blue[700],
-                icon: const Icon(Icons.support_agent, color: Colors.white),
-                label: const Text('Чаты с клиентами',
-                    style: TextStyle(
-                        color: Colors.white, fontWeight: FontWeight.bold)),
+                  context,
+                  MaterialPageRoute(
+                      builder: (_) => const ClientChatsListScreen()),
+                ),
+                backgroundColor: c.accent,
+                foregroundColor: Colors.white,
+                elevation: 2,
+                icon: const Icon(Icons.support_agent_rounded),
+                label: const Text(
+                  'Чаты с клиентами',
+                  style: TextStyle(fontWeight: FontWeight.w600),
+                ),
               ),
             ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 12),
           Badge(
             isLabelVisible: unreadTeamChats > 0,
-            label: Text(unreadTeamChats.toString(),
-                style: const TextStyle(
-                    color: Colors.white, fontWeight: FontWeight.bold)),
-            backgroundColor: Colors.red,
+            label: Text(
+              unreadTeamChats.toString(),
+              style: const TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            backgroundColor: c.danger,
             offset: const Offset(-4, -4),
             child: FloatingActionButton.extended(
               heroTag: 'team_chat_btn',
               onPressed: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                      builder: (_) => const TeamChatsListScreen())),
-              backgroundColor: Colors.orange[600],
-              icon: const Icon(Icons.groups, color: Colors.white),
-              label: const Text('Чат команды',
-                  style: TextStyle(
-                      color: Colors.white, fontWeight: FontWeight.bold)),
+                context,
+                MaterialPageRoute(builder: (_) => const TeamChatsListScreen()),
+              ),
+              backgroundColor: isDark ? c.surfaceSubtle : const Color(0xFF1E2229),
+              foregroundColor: Colors.white,
+              elevation: 2,
+              icon: const Icon(Icons.groups_outlined),
+              label: const Text(
+                'Чат команды',
+                style: TextStyle(fontWeight: FontWeight.w600),
+              ),
             ),
           ),
         ],
       ),
-      body: SafeArea(
-        child: SingleChildScrollView(
-          padding: EdgeInsets.only(
-              left: 16.0,
-              right: 16.0,
-              top: 16.0,
-              bottom: MediaQuery.of(context).padding.bottom + 140.0),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(children: [
-                Icon(Icons.home_repair_service,
-                    color: isDark ? Colors.blueGrey[300] : Colors.blueGrey[800]),
-                const SizedBox(width: 8),
-                Text('Заказы',
-                    style: TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.w900,
-                        color: isDark ? Colors.white : Colors.blueGrey[900],
-                        letterSpacing: 1.2))
-              ]),
-              const SizedBox(height: 12),
-              GridView.count(
-                crossAxisCount: 2,
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                mainAxisSpacing: 12,
-                crossAxisSpacing: 12,
-                childAspectRatio: 1.1,
-                children: [
-                  _buildStatCard(
-                    context: context,
-                    isDark: isDark,
-                    title: 'Поступившие',
-                    icon: Icons.inbox,
-                    color: Colors.blue,
-                    child: _buildCountWidget(
-                      loaded: _ordersLoaded,
-                      count: incomingOrders.length,
-                      color: isDark ? Colors.blue[300]! : Colors.blue[800]!,
-                      unreadCount: incomingUnread,
-                    ),
-                    onTap: () => Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                            builder: (_) => const OrdersScreen(
-                                status: 'incoming', title: 'Поступившие'))),
+      body: showPermanentSidebar
+          ? Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Container(
+                  width: 256,
+                  decoration: BoxDecoration(
+                    color: c.surface,
+                    border: Border(right: BorderSide(color: c.border, width: 1)),
                   ),
-                  _buildStatCard(
-                    context: context,
-                    isDark: isDark,
-                    title: 'В работе',
-                    icon: Icons.build_circle,
-                    color: Colors.orange,
-                    child: _buildCountWidget(
-                      loaded: _ordersLoaded,
-                      count: inProgressOrders.length,
-                      color: isDark ? Colors.orange[300]! : Colors.orange[800]!,
-                      unreadCount: inProgressUnread,
-                    ),
-                    onTap: () => Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                            builder: (_) => const OrdersScreen(
-                                status: 'in_progress',
-                                title: 'В работе'))),
-                  ),
-                  _buildStatCard(
-                    context: context,
-                    isDark: isDark,
-                    title: 'Архив',
-                    icon: Icons.archive,
-                    color: Colors.teal,
-                    child: _buildCountWidget(
-                      loaded: _ordersLoaded,
-                      count: archiveOrders.length,
-                      color: isDark ? Colors.teal[300]! : Colors.teal[800]!,
-                      unreadCount: archiveUnread,
-                    ),
-                    onTap: () => Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                            builder: (_) => const OrdersScreen(
-                                status: 'archive', title: 'Архив'))),
-                  ),
-                  if (canViewDebtors)
-                    _buildStatCard(
-                      context: context,
-                      isDark: isDark,
-                      title: 'Должники',
-                      icon: Icons.money_off_csred,
-                      color: Colors.red,
-                      child: _buildCountWidget(
-                        loaded: _ordersLoaded,
-                        count: debtorsOrders.length,
-                        color: isDark ? Colors.red[300]! : Colors.red[700]!,
-                      ),
-                      onTap: () => Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                              builder: (_) => const DebtorsScreen())),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 32),
-              if (_hasPermission('manage_clients')) ...[
-                Row(children: [
-                  Icon(Icons.people_alt,
-                      color:
-                          isDark ? Colors.blueGrey[300] : Colors.blueGrey[800]),
-                  const SizedBox(width: 8),
-                  Text('Клиенты',
-                      style: TextStyle(
-                          fontSize: 20,
-                          fontWeight: FontWeight.w900,
-                          color: isDark ? Colors.white : Colors.blueGrey[900],
-                          letterSpacing: 1.2))
-                ]),
-                const SizedBox(height: 12),
-                GridView.count(
-                  crossAxisCount: 2,
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  mainAxisSpacing: 12,
-                  crossAxisSpacing: 12,
-                  childAspectRatio: 1.1,
-                  children: [
-                    _buildStatCard(
-                      context: context,
-                      isDark: isDark,
-                      title: 'Ждут одобрения',
-                      icon: Icons.timer,
-                      color: Colors.orange,
-                      child: _buildCountWidget(
-                        loaded: _clientsLoaded,
-                        count: pendingClientsCount,
-                        color:
-                            isDark ? Colors.orange[300]! : Colors.orange[800]!,
-                      ),
-                      onTap: () => Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                              builder: (_) => const UsersScreen(
-                                  tabType: 0, title: 'Ждут одобрения'))),
-                    ),
-                    _buildStatCard(
-                      context: context,
-                      isDark: isDark,
-                      title: 'Без приложения',
-                      icon: Icons.person_outline,
-                      color: Colors.grey,
-                      child: _buildCountWidget(
-                        loaded: _clientsLoaded,
-                        count: offlineClientsCount,
-                        color: isDark ? Colors.grey[400]! : Colors.grey[800]!,
-                      ),
-                      onTap: () => Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                              builder: (_) => const UsersScreen(
-                                  tabType: 1, title: 'Без приложения'))),
-                    ),
-                    _buildStatCard(
-                      context: context,
-                      isDark: isDark,
-                      title: 'С приложением',
-                      icon: Icons.verified_user,
-                      color: Colors.green,
-                      child: _buildCountWidget(
-                        loaded: _clientsLoaded,
-                        count: appClientsCount,
-                        color: isDark ? Colors.green[300]! : Colors.green[800]!,
-                      ),
-                      onTap: () => Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                              builder: (_) => const UsersScreen(
-                                  tabType: 2, title: 'С приложением'))),
-                    ),
-                    _buildStatCard(
-                      context: context,
-                      isDark: isDark,
-                      title: 'Отклоненные',
-                      icon: Icons.block,
-                      color: Colors.red,
-                      child: _buildCountWidget(
-                        loaded: _clientsLoaded,
-                        count: rejectedClientsCount,
-                        color: isDark ? Colors.red[300]! : Colors.red[800]!,
-                      ),
-                      onTap: () => Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                              builder: (_) => const UsersScreen(
-                                  tabType: 3, title: 'Отклоненные'))),
-                    ),
-                  ],
+                  child: _buildSidebarContent(context, isDark, isDrawer: false),
                 ),
-                const SizedBox(height: 32),
+                Expanded(child: dashboardContent),
               ],
-            ],
-          ),
-        ),
-      ),
+            )
+          : dashboardContent,
     );
   }
 }

@@ -1,3 +1,4 @@
+import '../widgets/responsive_layout.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/services.dart';
@@ -174,7 +175,9 @@ class _OfflineOrderScreenState extends State<OfflineOrderScreen> {
         foregroundColor: Colors.white,
         title: const Text('Новый оффлайн-заказ', style: TextStyle(fontSize: 18)),
       ),
-      body: _isLoading
+      body: ResponsiveBody(
+        preset: ResponsivePreset.form,
+        child: _isLoading
           ? const Center(child: CircularProgressIndicator())
           : SingleChildScrollView(
               padding: EdgeInsets.only(
@@ -350,6 +353,7 @@ class _OfflineOrderScreenState extends State<OfflineOrderScreen> {
                 ),
               ),
             ),
+      ),
     );
   }
 }

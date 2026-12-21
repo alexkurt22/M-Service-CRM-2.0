@@ -1,3 +1,4 @@
+import '../widgets/responsive_layout.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -266,7 +267,9 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
            )
         ],
       ),
-      body: Column(
+      body: ResponsiveBody(
+        preset: ResponsivePreset.wide,
+        child: Column(
         children: [
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
@@ -505,6 +508,7 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
             ),
           ),
         ],
+      ),
       ),
     );
   }

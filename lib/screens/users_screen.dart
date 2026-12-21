@@ -1,3 +1,4 @@
+import '../widgets/responsive_layout.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -595,7 +596,9 @@ class _UsersScreenState extends State<UsersScreen> {
               label: const Text('Добавить', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
             )
           : null,
-      body: Column(
+      body: ResponsiveBody(
+        preset: ResponsivePreset.list,
+        child: Column(
         children: [
           // ПОЛОСА УМНОГО ПОИСКА
           Container(
@@ -636,6 +639,7 @@ class _UsersScreenState extends State<UsersScreen> {
           // СПИСОК КЛИЕНТОВ
           Expanded(child: _buildUsersList(isDark)),
         ],
+      ),
       ), 
     );
   }

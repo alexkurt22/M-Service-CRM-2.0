@@ -1,3 +1,4 @@
+import '../widgets/responsive_layout.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'cash_register_screen.dart'; // Импорт нового экрана кассы
@@ -60,7 +61,9 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
           )
         ],
       ),
-      body: Column(
+      body: ResponsiveBody(
+        preset: ResponsivePreset.wide,
+        child: Column(
         children: [
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
@@ -155,6 +158,7 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
             ),
           ),
         ],
+      ),
       ),
     );
   }

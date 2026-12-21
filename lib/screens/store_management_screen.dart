@@ -1,5 +1,7 @@
 import 'dart:io';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import '../theme/app_theme.dart';
+import '../widgets/responsive_layout.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
@@ -351,15 +353,11 @@ class _StoreManagementScreenState extends State<StoreManagementScreen> {
                 .where((c) => catParentById[c.id] == null)
                 .toList();
 
+            final c = context.appColors;
             return Scaffold(
-              backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+              backgroundColor: c.background,
               appBar: AppBar(
-                backgroundColor:
-                    isDark ? Colors.grey[900] : Colors.blueGrey[900],
-                foregroundColor: Colors.white,
-                title: const Text('Склад и Витрина',
-                    style:
-                        TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                title: const Text('Склад и Витрина'),
                 actions: [
                   if (_canManageStore)
                     TextButton.icon(
@@ -371,12 +369,12 @@ class _StoreManagementScreenState extends State<StoreManagementScreen> {
                           ),
                         );
                       },
-                      icon: const Icon(Icons.category_outlined,
-                          color: Colors.white, size: 19),
-                      label: const Text(
+                      icon: Icon(Icons.category_outlined,
+                          color: c.accentText, size: 19),
+                      label: Text(
                         'Категории',
                         style: TextStyle(
-                            color: Colors.white, fontWeight: FontWeight.bold),
+                            color: c.accentText, fontWeight: FontWeight.w600),
                       ),
                     ),
                 ],
@@ -387,30 +385,23 @@ class _StoreManagementScreenState extends State<StoreManagementScreen> {
                         categories: allCategories,
                         knownSuppliers: knownSuppliers,
                       ),
-                      backgroundColor: Colors.blueGrey[800],
-                      icon: const Icon(Icons.add_shopping_cart,
-                          color: Colors.white),
+                      backgroundColor: c.accent,
+                      foregroundColor: Colors.white,
+                      icon: const Icon(Icons.add_shopping_cart_rounded),
                       label: const Text('Добавить товар',
-                          style: TextStyle(
-                              color: Colors.white,
-                              fontWeight: FontWeight.bold)),
+                          style: TextStyle(fontWeight: FontWeight.w600)),
                     )
                   : null,
-              body: Column(
+              body: ResponsiveBody(
+                preset: ResponsivePreset.wide,
+                child: Column(
                 children: [
                   // Поиск + фильтр Все / Новые / Б/У + категории
                   Container(
                     padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
                     decoration: BoxDecoration(
-                      color: Theme.of(context).cardColor,
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black
-                              .withOpacity(isDark ? 0.3 : 0.05),
-                          blurRadius: 5,
-                          offset: const Offset(0, 2),
-                        ),
-                      ],
+                      color: c.surface,
+                      border: Border(bottom: BorderSide(color: c.border, width: 1)),
                     ),
                     child: Column(
                       children: [
@@ -618,23 +609,25 @@ class _StoreManagementScreenState extends State<StoreManagementScreen> {
                                   ],
                                 ),
                               )
-                            : ListView.builder(
-                                padding: EdgeInsets.only(
-                                  top: 12,
-                                  left: 12,
-                                  right: 12,
-                                  bottom:
-                                      MediaQuery.of(context).padding.bottom +
-                                          90,
-                                ),
-                                itemCount: docs.length,
-                                itemBuilder: (context, index) {
-                                  final doc = docs[index];
-                                  final data =
-                                      doc.data() as Map<String, dynamic>;
-                                  final name =
-                                      (data['name'] ?? 'Без названия').toString();
-                                  final price = parseStorePrice(data['price']);
+                            : LayoutBuilder(
+                                builder: (context, listConstraints) {
+                                  final bool useGrid =
+                                      listConstraints.maxWidth >= 820;
+                                  final listPadding = EdgeInsets.only(
+                                    top: 12,
+                                    left: 12,
+                                    right: 12,
+                                    bottom:
+                                        MediaQuery.of(context).padding.bottom +
+                                            90,
+                                  );
+                                  Widget buildItem(BuildContext context, int index) {
+                                    final doc = docs[index];
+                                    final data =
+                                        doc.data() as Map<String, dynamic>;
+                                    final name =
+                                        (data['name'] ?? 'Без названия').toString();
+                                    final price = parseStorePrice(data['price']);
                                   final oldPrice =
                                       parseStorePrice(data['old_price']);
                                   final discount =
@@ -986,10 +979,32 @@ class _StoreManagementScreenState extends State<StoreManagementScreen> {
                                       ),
                                     ),
                                   );
+                                  }
+
+                                  if (useGrid) {
+                                    return GridView.builder(
+                                      padding: listPadding,
+                                      gridDelegate:
+                                          const SliverGridDelegateWithMaxCrossAxisExtent(
+                                        maxCrossAxisExtent: 460,
+                                        mainAxisExtent: 204,
+                                        crossAxisSpacing: 12,
+                                        mainAxisSpacing: 10,
+                                      ),
+                                      itemCount: docs.length,
+                                      itemBuilder: buildItem,
+                                    );
+                                  }
+                                  return ListView.builder(
+                                    padding: listPadding,
+                                    itemCount: docs.length,
+                                    itemBuilder: buildItem,
+                                  );
                                 },
                               ),
                   ),
                 ],
+              ),
               ),
             );
           },

@@ -1,3 +1,4 @@
+import '../widgets/responsive_layout.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
@@ -89,7 +90,9 @@ class CatalogEditorScreen extends StatelessWidget {
         icon: const Icon(Icons.add, color: Colors.white),
         label: const Text('Добавить', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
       ),
-      body: StreamBuilder<QuerySnapshot>(
+      body: ResponsiveBody(
+        preset: ResponsivePreset.list,
+        child: StreamBuilder<QuerySnapshot>(
         stream: FirebaseFirestore.instance.collection('services_catalog').orderBy('created_at').snapshots(),
         builder: (context, snapshot) {
           if (snapshot.connectionState == ConnectionState.waiting) return const Center(child: CircularProgressIndicator());
@@ -134,6 +137,7 @@ class CatalogEditorScreen extends StatelessWidget {
             },
           );
         },
+      ),
       ),
     );
   }

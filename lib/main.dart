@@ -13,6 +13,8 @@ import 'screens/login_screen.dart';
 import 'screens/orders_screen.dart';
 import 'screens/chat_lists_screen.dart';
 import 'services/windows_desktop_service.dart';
+import 'theme/app_theme.dart';
+import 'theme/brand_config.dart';
 
 final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
 final ValueNotifier<ThemeMode> crmThemeNotifier = ValueNotifier(ThemeMode.light);
@@ -219,10 +221,23 @@ class _MyAppState extends State<MyApp> {
         return MaterialApp(
           navigatorKey: navigatorKey,
           debugShowCheckedModeBanner: false,
-          title: 'M-Service CRM',
-          theme: ThemeData(brightness: Brightness.light, useMaterial3: true),
-          darkTheme: ThemeData(brightness: Brightness.dark, useMaterial3: true),
+          title: '${BrandConfig.name} CRM',
+          theme: AppTheme.lightTheme,
+          darkTheme: AppTheme.darkTheme,
           themeMode: currentMode,
+          builder: (context, child) {
+            final double w = MediaQuery.sizeOf(context).width;
+            if (w >= 720) {
+              final theme = Theme.of(context);
+              return Theme(
+                data: theme.copyWith(
+                  snackBarTheme: theme.snackBarTheme.copyWith(width: 480),
+                ),
+                child: child ?? const SizedBox.shrink(),
+              );
+            }
+            return child ?? const SizedBox.shrink();
+          },
           home: widget.startScreen,
         );
       },

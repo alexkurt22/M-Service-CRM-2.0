@@ -8,6 +8,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:file_picker/file_picker.dart';
 import '../services/media_service.dart';
 import '../widgets/drive_media_widgets.dart';
+import '../widgets/responsive_layout.dart';
 
 class _PendingAttachment {
   final File file;
@@ -560,7 +561,7 @@ class _PrivateChatScreenState extends State<PrivateChatScreen> {
           ),
           padding: const EdgeInsets.all(12),
           constraints: BoxConstraints(
-            maxWidth: MediaQuery.of(context).size.width * 0.80,
+            maxWidth: (MediaQuery.sizeOf(context).width * 0.78).clamp(240.0, 560.0),
           ),
           decoration: BoxDecoration(
             color: isRightSide
@@ -759,7 +760,9 @@ class _PrivateChatScreenState extends State<PrivateChatScreen> {
           ),
         ],
       ),
-      body: Column(
+      body: ResponsiveBody(
+        preset: ResponsivePreset.details,
+        child: Column(
         children: [
           Expanded(
             child: StreamBuilder<QuerySnapshot>(
@@ -985,6 +988,7 @@ class _PrivateChatScreenState extends State<PrivateChatScreen> {
             ),
           ),
         ],
+      ),
       ),
     );
   }

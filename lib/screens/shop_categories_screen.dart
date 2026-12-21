@@ -1,3 +1,4 @@
+import '../widgets/responsive_layout.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 
@@ -312,7 +313,9 @@ class _ShopCategoriesScreenState extends State<ShopCategoriesScreen> {
                 style: TextStyle(
                     color: Colors.white, fontWeight: FontWeight.bold)),
           ),
-          body: snapshot.connectionState == ConnectionState.waiting
+          body: ResponsiveBody(
+        preset: ResponsivePreset.list,
+        child: snapshot.connectionState == ConnectionState.waiting
               ? const Center(child: CircularProgressIndicator())
               : allDocs.isEmpty
                   ? Center(
@@ -492,6 +495,7 @@ class _ShopCategoriesScreenState extends State<ShopCategoriesScreen> {
                         );
                       },
                     ),
+      ),
         );
       },
     );

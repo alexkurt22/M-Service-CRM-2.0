@@ -6,7 +6,9 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:intl/intl.dart'; 
 import 'private_chat_screen.dart';
 import 'order_details_screen.dart';
+import '../theme/app_theme.dart';
 import '../utils/chat_helper.dart';
+import '../widgets/responsive_layout.dart';
 import '../utils/debt_helper.dart';
 import '../utils/loyalty_helper.dart';
 
@@ -256,10 +258,10 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
   }
 
   Color _getRatingColor(double rating) {
-    if (_commentsCount == 0) return Colors.blueGrey[900]!; 
-    if (rating >= 4.0) return Colors.green[700]!; 
-    if (rating >= 2.5) return Colors.orange[700]!; 
-    return Colors.red[800]!; 
+    if (_commentsCount == 0) return const Color(0xFF1E2229);
+    if (rating >= 4.0) return AppColors.light.success;
+    if (rating >= 2.5) return AppColors.light.warning;
+    return AppColors.light.danger;
   }
 
   // Функция для красивого вывода даты
@@ -281,9 +283,13 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
     final isOffline = widget.clientData['is_offline'] == true;
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
+    final c = context.appColors;
+
     return Scaffold(
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-      body: StreamBuilder<DocumentSnapshot>(
+      backgroundColor: c.background,
+      body: ResponsiveBody(
+        preset: ResponsivePreset.details,
+        child: StreamBuilder<DocumentSnapshot>(
         stream: FirebaseFirestore.instance.collection('clients').doc(widget.clientId).snapshots(),
         builder: (context, clientSnap) {
           int currentRefills = 0;
@@ -917,6 +923,7 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
             }
           );
         }
+      ),
       ),
     );
   }

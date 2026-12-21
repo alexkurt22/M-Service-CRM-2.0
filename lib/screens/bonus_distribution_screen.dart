@@ -1,3 +1,4 @@
+import '../widgets/responsive_layout.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -200,7 +201,9 @@ class _BonusDistributionScreenState extends State<BonusDistributionScreen> {
         backgroundColor: Colors.blueGrey[900],
         foregroundColor: Colors.white,
       ),
-      body: !_isLoading && !_hasAccess
+      body: ResponsiveBody(
+        preset: ResponsivePreset.form,
+        child: !_isLoading && !_hasAccess
           ? const Center(
               child: Padding(
                 padding: EdgeInsets.all(24),
@@ -283,6 +286,7 @@ class _BonusDistributionScreenState extends State<BonusDistributionScreen> {
                       ),
           ),
         ],
+      ),
       ),
       floatingActionButton: _selectedPhones.isNotEmpty
           ? FloatingActionButton.extended(

@@ -1,3 +1,4 @@
+import '../widgets/responsive_layout.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:intl/intl.dart';
@@ -299,12 +300,15 @@ class _TasksScreenState extends State<TasksScreen> with SingleTickerProviderStat
         icon: const Icon(Icons.add, color: Colors.white),
         label: const Text('Добавить', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
       ),
-      body: TabBarView(
+      body: ResponsiveBody(
+        preset: ResponsivePreset.list,
+        child: TabBarView(
         controller: _tabController,
         children: [
           _buildTasksList(false, isDark), // Активные
           _buildTasksList(true, isDark),  // Выполненные
         ],
+      ),
       ),
     );
   }

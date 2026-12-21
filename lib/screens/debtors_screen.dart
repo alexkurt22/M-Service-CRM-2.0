@@ -1,3 +1,4 @@
+import '../widgets/responsive_layout.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -91,7 +92,9 @@ class _DebtorsScreenState extends State<DebtorsScreen> {
         foregroundColor: Colors.white,
         title: const Text('Должники'),
       ),
-      body: _loadingUser
+      body: ResponsiveBody(
+        preset: ResponsivePreset.list,
+        child: _loadingUser
           ? const Center(child: CircularProgressIndicator())
           : !hasAccess
               ? const Center(
@@ -427,6 +430,7 @@ class _DebtorsScreenState extends State<DebtorsScreen> {
                     );
                   },
                 ),
+      ),
     );
   }
 }

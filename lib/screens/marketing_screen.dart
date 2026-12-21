@@ -1,3 +1,4 @@
+import '../widgets/responsive_layout.dart';
 import 'dart:io';
 import 'dart:convert';
 import 'package:flutter/material.dart';
@@ -369,7 +370,9 @@ class _MarketingScreenState extends State<MarketingScreen> {
         icon: const Icon(Icons.campaign, color: Colors.white),
         label: const Text('Новый пост', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
       ),
-      body: _isLoading 
+      body: ResponsiveBody(
+        preset: ResponsivePreset.list,
+        child: _isLoading 
         ? const Center(child: CircularProgressIndicator())
         : StreamBuilder<QuerySnapshot>(
             stream: FirebaseFirestore.instance.collection('marketing_campaigns').orderBy('created_at', descending: true).snapshots(),
@@ -454,6 +457,7 @@ class _MarketingScreenState extends State<MarketingScreen> {
               );
             },
           ),
+      ),
     );
   }
 }

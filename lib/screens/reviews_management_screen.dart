@@ -1,3 +1,4 @@
+import '../widgets/responsive_layout.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
@@ -157,12 +158,15 @@ class ReviewsManagementScreen extends StatelessWidget {
             ],
           ),
         ),
-        body: TabBarView(
+        body: ResponsiveBody(
+        preset: ResponsivePreset.list,
+        child: TabBarView(
           children: [
             _buildReviewsList(false), 
             _buildReviewsList(true), 
           ],
         ),
+      ),
       ),
     );
   }
