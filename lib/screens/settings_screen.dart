@@ -20,9 +20,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
       'Я отправил тебе {amount} бонусов в M-Service! Скачай приложение и забери их.';
 
   final TextEditingController _welcomeController = TextEditingController();
-  final TextEditingController _discountController = TextEditingController();
   final TextEditingController _punchCycleController = TextEditingController();
   final TextEditingController _inviteSmsTemplateController = TextEditingController();
+
+  int _maxDiscountPercent = 100;
 
   bool _pushOnNegotiation = true;
   bool _pushOnBonus = true;
@@ -53,7 +54,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   void dispose() {
     _welcomeController.dispose();
-    _discountController.dispose();
     _punchCycleController.dispose();
     _inviteSmsTemplateController.dispose();
     super.dispose();
@@ -81,7 +81,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
           final data = loyaltyDoc.data()!;
           _isWelcomeBonusEnabled = data['is_welcome_bonus_enabled'] ?? false;
           _welcomeController.text = (data['welcome_points'] ?? 10).toString();
-          _discountController.text = (data['max_discount_percent'] ?? 30).toString();
+          final rawDiscount =
+              ((data['max_discount_percent'] ?? 100) as num).toInt().clamp(0, 100);
+          _maxDiscountPercent = ((rawDiscount / 5).round() * 5).clamp(0, 100);
           _punchCycleController.text = (data['punch_cycle'] ?? 5).toString();
           final rawSmsTpl = (data['invite_sms_template'] ?? '').toString().trim();
           _inviteSmsTemplateController.text =
@@ -89,7 +91,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         } else {
           _isWelcomeBonusEnabled = false;
           _welcomeController.text = '10';
-          _discountController.text = '30';
+          _maxDiscountPercent = 100;
           _punchCycleController.text = '5';
           _inviteSmsTemplateController.text = _defaultInviteSmsTemplate;
         }
@@ -122,7 +124,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     setState(() => _isSaving = true);
     
     int welcome = int.tryParse(_welcomeController.text.trim()) ?? 10;
-    int discount = int.tryParse(_discountController.text.trim()) ?? 30;
+    int discount = _maxDiscountPercent.clamp(0, 100);
     int punchCycle = int.tryParse(_punchCycleController.text.trim()) ?? 5;
     final String rawSmsTemplate = _inviteSmsTemplateController.text.trim();
     final String inviteSmsTemplate = rawSmsTemplate.isNotEmpty
@@ -363,16 +365,119 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             ),
                           ),
                           const SizedBox(height: 16),
-                          TextField(
-                            controller: _discountController,
-                            keyboardType: TextInputType.number,
-                            style: TextStyle(color: isDark ? Colors.white : Colors.black87),
-                            decoration: InputDecoration(
-                              labelText: 'Макс. % оплаты бонусами (1 бонус = 1 TMT)',
-                              labelStyle: TextStyle(color: isDark ? Colors.white54 : Colors.grey[700]),
-                              prefixIcon: const Icon(Icons.percent, color: Colors.blue), 
-                              border: const OutlineInputBorder(),
-                              enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: isDark ? Colors.grey[700]! : Colors.grey)),
+                          Container(
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: isDark ? Colors.grey[850] : Colors.blueGrey[50],
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: isDark ? Colors.grey[700]! : Colors.blueGrey.withOpacity(0.2),
+                              ),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        'Лимит оплаты бонусами (1 бонус = 1 TMT)',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 13,
+                                          color: isDark ? Colors.white : Colors.black87,
+                                        ),
+                                      ),
+                                    ),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                      decoration: BoxDecoration(
+                                        color: _maxDiscountPercent == 0
+                                            ? Colors.red.withOpacity(0.16)
+                                            : (_maxDiscountPercent == 100
+                                                ? Colors.green.withOpacity(0.18)
+                                                : Colors.blue.withOpacity(0.16)),
+                                        borderRadius: BorderRadius.circular(8),
+                                      ),
+                                      child: Text(
+                                        '$_maxDiscountPercent%',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w900,
+                                          fontSize: 15,
+                                          color: _maxDiscountPercent == 0
+                                              ? Colors.red[700]
+                                              : (_maxDiscountPercent == 100
+                                                  ? Colors.green[700]
+                                                  : Colors.blue[700]),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                Slider(
+                                  value: _maxDiscountPercent.toDouble(),
+                                  min: 0,
+                                  max: 100,
+                                  divisions: 20,
+                                  label: '$_maxDiscountPercent%',
+                                  activeColor: _maxDiscountPercent == 0
+                                      ? Colors.red
+                                      : (_maxDiscountPercent == 100
+                                          ? Colors.green
+                                          : Colors.blue),
+                                  onChanged: (val) {
+                                    setState(() {
+                                      _maxDiscountPercent =
+                                          ((val / 5).round() * 5).clamp(0, 100);
+                                    });
+                                  },
+                                ),
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 6,
+                                  children: [20, 30, 50, 100].map((preset) {
+                                    final selected = _maxDiscountPercent == preset;
+                                    return ChoiceChip(
+                                      label: Text(
+                                        '$preset%',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 12,
+                                          color: selected
+                                              ? Colors.white
+                                              : (isDark ? Colors.white70 : Colors.black87),
+                                        ),
+                                      ),
+                                      selected: selected,
+                                      selectedColor: preset == 100
+                                          ? Colors.green[700]
+                                          : Colors.blue[700],
+                                      showCheckmark: false,
+                                      onSelected: (_) => setState(
+                                        () => _maxDiscountPercent = preset,
+                                      ),
+                                    );
+                                  }).toList(),
+                                ),
+                                const SizedBox(height: 8),
+                                Text(
+                                  _maxDiscountPercent == 100
+                                      ? 'Клиенты могут оплачивать заказы бонусами полностью (100%)'
+                                      : (_maxDiscountPercent == 0
+                                          ? 'Списание бонусов временно отключено'
+                                          : 'Оплата бонусами до $_maxDiscountPercent% от суммы заказа'),
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: _maxDiscountPercent == 0
+                                        ? Colors.red[600]
+                                        : (_maxDiscountPercent == 100
+                                            ? Colors.green[700]
+                                            : (isDark ? Colors.white70 : Colors.blueGrey[700])),
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                           const SizedBox(height: 16),

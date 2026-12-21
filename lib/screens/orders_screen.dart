@@ -488,14 +488,53 @@ class _OrdersScreenState extends State<OrdersScreen> {
                                     label: 'Перенесён',
                                     color: Colors.orange[700]!,
                                   ),
-                                if (currentStatus == 'completed' &&
-                                    !isJustDelayed &&
-                                    data['price'] != null &&
-                                    data['price'].toString().trim().isNotEmpty)
-                                  _buildPill(
-                                    label: '${data['price']} TMT',
-                                    color: Colors.teal[700]!,
-                                  ),
+                                Builder(
+                                  builder: (_) {
+                                    final int bonusesUsed =
+                                        ((data['bonuses_used'] ?? 0) as num?)
+                                                ?.toInt() ??
+                                            0;
+                                    final bool bonusesRefunded =
+                                        data['bonuses_refunded'] == true;
+
+                                    if (bonusesUsed > 0 && !isJustDelayed) {
+                                      final double cashVal = currentStatus ==
+                                              'completed'
+                                          ? parseOrderAmount(data['paid_cash'] ??
+                                              data['paid_amount_num'] ??
+                                              data['paid_amount'] ??
+                                              data['cash_due'] ??
+                                              data['price'])
+                                          : parseOrderAmount(data['cash_due'] ??
+                                              data['price_num'] ??
+                                              data['price']);
+                                      final String label = bonusesRefunded
+                                          ? 'Деньгами: ${formatOrderAmount(cashVal)} TMT • Бонусы возвращены ($bonusesUsed)'
+                                          : 'Деньгами: ${formatOrderAmount(cashVal)} TMT • Бонусами: $bonusesUsed';
+                                      return _buildPill(
+                                        label: label,
+                                        color: bonusesRefunded
+                                            ? Colors.grey[700]!
+                                            : Colors.teal[700]!,
+                                      );
+                                    }
+
+                                    if (currentStatus == 'completed' &&
+                                        !isJustDelayed &&
+                                        data['price'] != null &&
+                                        data['price']
+                                            .toString()
+                                            .trim()
+                                            .isNotEmpty) {
+                                      return _buildPill(
+                                        label: '${data['price']} TMT',
+                                        color: Colors.teal[700]!,
+                                      );
+                                    }
+
+                                    return const SizedBox.shrink();
+                                  },
+                                ),
                                 if (debtAmount > 0)
                                   _buildPill(
                                     label: 'Долг: ${formatOrderAmount(debtAmount)} TMT',

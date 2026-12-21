@@ -6,6 +6,14 @@ int getClientRefills(Map<String, dynamic>? data) {
   return int.tryParse(raw.toString()) ?? 0;
 }
 
+/// Единое безопасное чтение баланса бонусов клиента.
+int getClientBonuses(Map<String, dynamic>? data) {
+  if (data == null) return 0;
+  final raw = data['bonus_points'] ?? data['points'] ?? 0;
+  if (raw is num) return raw.toInt();
+  return int.tryParse(raw.toString()) ?? 0;
+}
+
 /// Проверяет, является ли клиент оффлайн-профилем (без зарегистрированного аккаунта в приложении).
 bool isClientWithoutApp(Map<String, dynamic>? data) {
   if (data == null) return true;

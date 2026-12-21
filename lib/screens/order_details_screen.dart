@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -48,12 +49,19 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
   String _myRole = 'Сотрудник';
   List<dynamic> _myPermissions = [];
 
-  // Подтянутый адрес и данные Punch-карты клиента
+  // Подтянутый адрес и данные лояльности клиента
   String _clientProfileAddress = '';
   int _clientRefills = 0;
+  int _clientBonuses = 0;
   int _punchCycle = 5;
+  int _maxDiscountPercent = 100;
   bool _isClientOffline = true;
   int _refillsAdded = 0;
+
+  // Списание бонусов при закрытии обычного заказа в CRM
+  bool _useClientBonuses = false;
+  int _crmBonusesToUse = 0;
+  bool _didPrefillStoreClosing = false;
 
   // Контроллеры и состояния для встроенных чекбоксов закрытия
   bool _isTimely = false;
@@ -63,6 +71,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
   final TextEditingController _jobDetailsCtrl = TextEditingController();
   final TextEditingController _priceCtrl = TextEditingController();
   final TextEditingController _paidCtrl = TextEditingController();
+  final TextEditingController _crmBonusesCtrl = TextEditingController();
   final TextEditingController _delayNextTaskCtrl = TextEditingController();
   final TextEditingController _delayReasonCtrl = TextEditingController();
   final TextEditingController _cancelReasonCtrl = TextEditingController();
@@ -70,6 +79,24 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
 
   bool get _canManageOrders =>
       canManageOrdersAndDebts(_myRole, _myPermissions);
+
+  int get _orderPrepaidBonuses =>
+      ((_orderData['bonuses_used'] ?? 0) as num?)?.toInt() ?? 0;
+
+  bool get _hasPrepaidBonuses =>
+      _orderPrepaidBonuses > 0 && _orderData['bonuses_refunded'] != true;
+
+  double get _orderTotalPrice => parseOrderAmount(_orderData['total_price'] ??
+      _orderData['subtotal'] ??
+      _orderData['price_num'] ??
+      _orderData['price']);
+
+  double get _orderCashDue {
+    if (_orderData['cash_due'] != null) {
+      return parseOrderAmount(_orderData['cash_due']);
+    }
+    return math.max(0.0, _orderTotalPrice - _orderPrepaidBonuses);
+  }
 
   String get _effectiveAddress {
     final orderAddr = (_orderData['address'] ?? '').toString().trim();
@@ -136,9 +163,15 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
           .doc('loyalty')
           .get();
       if (doc.exists && doc.data() != null) {
-        final raw = ((doc.data()!['punch_cycle'] ?? 5) as num).toInt();
-        if (raw >= 2 && mounted) {
-          setState(() => _punchCycle = raw);
+        final data = doc.data()!;
+        final rawCycle = ((data['punch_cycle'] ?? 5) as num).toInt();
+        final rawDiscount =
+            ((data['max_discount_percent'] ?? 100) as num).toInt().clamp(0, 100);
+        if (mounted) {
+          setState(() {
+            if (rawCycle >= 2) _punchCycle = rawCycle;
+            _maxDiscountPercent = rawDiscount;
+          });
         }
       }
     } catch (_) {}
@@ -171,6 +204,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
         setState(() {
           if (addr.isNotEmpty) _clientProfileAddress = addr;
           _clientRefills = getClientRefills(clientData);
+          _clientBonuses = getClientBonuses(clientData);
           _isClientOffline = isClientWithoutApp(clientData);
         });
       }
@@ -202,6 +236,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     _jobDetailsCtrl.dispose();
     _priceCtrl.dispose();
     _paidCtrl.dispose();
+    _crmBonusesCtrl.dispose();
     _delayNextTaskCtrl.dispose();
     _delayReasonCtrl.dispose();
     _cancelReasonCtrl.dispose();
@@ -765,6 +800,32 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     );
   }
 
+  int _calcCrmMaxAllowedBonuses(double totalPrice) {
+    if (_isClientOffline ||
+        _hasPrepaidBonuses ||
+        _clientBonuses <= 0 ||
+        _maxDiscountPercent <= 0 ||
+        totalPrice <= 0) {
+      return 0;
+    }
+    final byPercent = ((totalPrice * _maxDiscountPercent) / 100.0).floor();
+    return math.min(_clientBonuses, math.max(0, byPercent));
+  }
+
+  void _setCrmBonuses(int value, int maxAllowed) {
+    final clamped = value.clamp(0, maxAllowed);
+    setState(() {
+      _crmBonusesToUse = clamped;
+      final s = clamped.toString();
+      if (_crmBonusesCtrl.text != s) {
+        _crmBonusesCtrl.text = s;
+        _crmBonusesCtrl.selection = TextSelection.fromPosition(
+          TextPosition(offset: _crmBonusesCtrl.text.length),
+        );
+      }
+    });
+  }
+
   Future<void> _processAdvancedCompletion({
     required bool isTimely,
     required bool isDelayed,
@@ -773,6 +834,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     String? priceStr,
     String? paidStr,
     int refillsAdded = 0,
+    int crmBonusesRequested = 0,
     String? delayNextTask,
     String? delayReason,
     String? cancelReason,
@@ -780,21 +842,72 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
   }) async {
     setState(() => _isLoading = true);
     try {
-      final batch = FirebaseFirestore.instance.batch();
-      final orderRef =
-          FirebaseFirestore.instance.collection('orders').doc(widget.orderId);
+      final db = FirebaseFirestore.instance;
+      final orderRef = db.collection('orders').doc(widget.orderId);
+      final phone = (_orderData['phone'] ?? '').toString().trim();
+      final DocumentReference? clientRef =
+          phone.isNotEmpty ? db.collection('clients').doc(phone) : null;
 
-      if (isCanceled) {
-        batch.update(orderRef, {
-          'status': 'canceled',
-          'canceled_by': 'admin',
-          'cancel_reason': cancelReason,
-          if (cancelSum != null && cancelSum.isNotEmpty) 'cancel_sum': cancelSum,
-          'canceled_at': FieldValue.serverTimestamp(),
-          'has_unread_update': true,
-          'has_debt': false,
-        });
-      } else {
+      bool refundedOnCancel = false;
+      int refundedAmount = 0;
+
+      await db.runTransaction((tx) async {
+        // 1. Все чтения строго ДО любых записей
+        final freshOrderSnap = await tx.get(orderRef);
+        final freshOrder = freshOrderSnap.data() ?? _orderData;
+
+        final int existingBonusesUsed =
+            ((freshOrder['bonuses_used'] ?? 0) as num?)?.toInt() ?? 0;
+        final bool alreadyRefunded = freshOrder['bonuses_refunded'] == true;
+        final bool orderHasPrepaid =
+            existingBonusesUsed > 0 && !alreadyRefunded;
+
+        final bool needClientRead = clientRef != null &&
+            ((isCanceled && orderHasPrepaid) ||
+                (isTimely && !orderHasPrepaid && crmBonusesRequested > 0) ||
+                (isTimely && refillsAdded > 0));
+
+        Map<String, dynamic>? clientData;
+        if (needClientRead) {
+          final cSnap = await tx.get(clientRef!);
+          clientData = cSnap.data() as Map<String, dynamic>?;
+        }
+
+        if (isCanceled) {
+          final Map<String, dynamic> cancelUpdates = {
+            'status': 'canceled',
+            'canceled_by': 'admin',
+            'cancel_reason': cancelReason,
+            if (cancelSum != null && cancelSum.isNotEmpty)
+              'cancel_sum': cancelSum,
+            'canceled_at': FieldValue.serverTimestamp(),
+            'has_unread_update': true,
+            'has_debt': false,
+          };
+
+          // Автовозврат ранее списанных бонусов при отмене заказа
+          if (orderHasPrepaid && clientRef != null) {
+            final int freshBalance = getClientBonuses(clientData);
+            tx.set(
+              clientRef,
+              {'bonus_points': freshBalance + existingBonusesUsed},
+              SetOptions(merge: true),
+            );
+            final histRef = clientRef.collection('bonus_history').doc();
+            tx.set(histRef, {
+              'amount': existingBonusesUsed,
+              'description': 'Возврат бонусов за отменённый заказ',
+              'created_at': FieldValue.serverTimestamp(),
+            });
+            cancelUpdates['bonuses_refunded'] = true;
+            refundedOnCancel = true;
+            refundedAmount = existingBonusesUsed;
+          }
+
+          tx.update(orderRef, cancelUpdates);
+          return;
+        }
+
         final Map<String, dynamic> updates = {
           'status': 'completed',
           'completed_at': FieldValue.serverTimestamp(),
@@ -802,19 +915,67 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
         };
 
         if (isTimely) {
-          final double price = parseOrderAmount(priceStr);
-          final double paid = (paidStr == null || paidStr.trim().isEmpty)
-              ? price
-              : parseOrderAmount(paidStr);
-          double debt = ((price - paid) * 100).round() / 100.0;
+          double totalPrice;
+          int bonusesUsed;
+          double cashDue;
+
+          if (orderHasPrepaid) {
+            // Бонусы уже были списаны ранее (в корзине магазина) — повторно НЕ списываем!
+            bonusesUsed = existingBonusesUsed;
+            cashDue = math.max(0.0, parseOrderAmount(priceStr));
+            final double storedTotal = parseOrderAmount(
+              freshOrder['total_price'] ?? freshOrder['subtotal'],
+            );
+            totalPrice = storedTotal > 0 ? storedTotal : (cashDue + bonusesUsed);
+          } else {
+            // Обычный заказ на услуги: опциональное списание бонусов в CRM
+            totalPrice = math.max(0.0, parseOrderAmount(priceStr));
+            bonusesUsed = 0;
+
+            if (crmBonusesRequested > 0 &&
+                clientRef != null &&
+                _maxDiscountPercent > 0) {
+              final int freshBalance = getClientBonuses(clientData);
+              final int maxByPercent =
+                  ((totalPrice * _maxDiscountPercent) / 100.0).floor();
+              bonusesUsed = math.min(
+                crmBonusesRequested,
+                math.min(freshBalance, math.max(0, maxByPercent)),
+              );
+              if (bonusesUsed > 0) {
+                tx.set(
+                  clientRef,
+                  {'bonus_points': freshBalance - bonusesUsed},
+                  SetOptions(merge: true),
+                );
+                final histRef = clientRef.collection('bonus_history').doc();
+                tx.set(histRef, {
+                  'amount': -bonusesUsed,
+                  'description': 'Оплата заказа бонусами',
+                  'created_at': FieldValue.serverTimestamp(),
+                });
+              }
+            }
+
+            cashDue = math.max(0.0, totalPrice - bonusesUsed);
+          }
+
+          final double paidCash = (paidStr == null || paidStr.trim().isEmpty)
+              ? cashDue
+              : math.max(0.0, parseOrderAmount(paidStr));
+          double debt = ((cashDue - paidCash) * 100).round() / 100.0;
           if (debt < 0.01) debt = 0.0;
           final bool hasDebt = debt > 0.009;
 
           updates['job_details'] = jobDetails;
-          updates['price'] = formatOrderAmount(price);
-          updates['price_num'] = price;
-          updates['paid_amount'] = formatOrderAmount(paid);
-          updates['paid_amount_num'] = paid;
+          updates['total_price'] = totalPrice;
+          updates['bonuses_used'] = bonusesUsed;
+          updates['cash_due'] = cashDue;
+          updates['paid_cash'] = paidCash;
+          updates['price'] = formatOrderAmount(cashDue);
+          updates['price_num'] = cashDue;
+          updates['paid_amount'] = formatOrderAmount(paidCash);
+          updates['paid_amount_num'] = paidCash;
           updates['debt_amount'] = formatOrderAmount(debt);
           updates['debt_amount_num'] = debt;
           updates['has_debt'] = hasDebt;
@@ -831,18 +992,20 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
               updates['free_refills_count'] = freeRefills;
             }
 
-            final phone = (_orderData['phone'] ?? '').toString().trim();
-            if (phone.isNotEmpty) {
-              final clientRef =
-                  FirebaseFirestore.instance.collection('clients').doc(phone);
-              batch.set(
+            if (clientRef != null) {
+              final int curRefills = getClientRefills(clientData);
+              final int nextRefills = curRefills + refillsAdded;
+              tx.set(
                 clientRef,
                 {
                   'phone': phone,
-                  if ((_orderData['client_name'] ?? '').toString().trim().isNotEmpty)
+                  if ((_orderData['client_name'] ?? '')
+                      .toString()
+                      .trim()
+                      .isNotEmpty)
                     'name': _orderData['client_name'].toString().trim(),
-                  'refills_count': FieldValue.increment(refillsAdded),
-                  'cartridge_refills': FieldValue.increment(refillsAdded),
+                  'refills_count': nextRefills,
+                  'cartridge_refills': nextRefills,
                   'last_refill_added': refillsAdded,
                   'last_refill_at': FieldValue.serverTimestamp(),
                 },
@@ -872,9 +1035,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
             updates['is_just_delayed'] = true;
           }
 
-          // Создаём ЧИСТУЮ копию заказа без старых полей Торга, цены, долга и is_from_store
-          final newOrderRef =
-              FirebaseFirestore.instance.collection('orders').doc();
+          // Создаём ЧИСТУЮ копию заказа без старых полей Торга, цены, бонусов, долга и is_from_store
+          final newOrderRef = db.collection('orders').doc();
           final Map<String, dynamic> newOrderData = {
             'client_name': _orderData['client_name'] ?? 'Без имени',
             'phone': _orderData['phone'] ?? '',
@@ -894,18 +1056,20 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
             'has_debt': false,
           };
 
-          batch.set(newOrderRef, newOrderData);
+          tx.set(newOrderRef, newOrderData);
         }
 
-        batch.update(orderRef, updates);
-      }
-
-      await batch.commit();
+        tx.update(orderRef, updates);
+      });
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Действие успешно выполнено!'),
+          SnackBar(
+            content: Text(
+              refundedOnCancel
+                  ? 'Заказ отменён! Возвращено $refundedAmount бонусов клиенту.'
+                  : 'Действие успешно выполнено!',
+            ),
             backgroundColor: Colors.green,
           ),
         );
@@ -1442,48 +1606,92 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
             ],
             if (subtotal > 0 || totalPrice > 0 || bonusesUsed > 0) ...[
               const Divider(height: 16),
-              if (subtotal > 0 && bonusesUsed > 0)
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).cardColor,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: bonusesUsed > 0
+                        ? Colors.orange.withOpacity(0.5)
+                        : Colors.green.withOpacity(0.35),
+                  ),
+                ),
+                child: Column(
                   children: [
-                    const Text('Сумма товаров:', style: TextStyle(fontSize: 12)),
-                    Text('${formatStorePrice(subtotal)} TMT',
-                        style: const TextStyle(fontSize: 12)),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text('Сумма заказа:',
+                            style: TextStyle(fontSize: 13)),
+                        Text(
+                          '${formatStorePrice(_orderTotalPrice > 0 ? _orderTotalPrice : subtotal)} TMT',
+                          style: const TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (bonusesUsed > 0) ...[
+                      const SizedBox(height: 4),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            _orderData['bonuses_refunded'] == true
+                                ? 'Бонусы (возвращены):'
+                                : 'Уже оплачено бонусами:',
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: _orderData['bonuses_refunded'] == true
+                                  ? Colors.grey
+                                  : Colors.orange[700],
+                            ),
+                          ),
+                          Text(
+                            _orderData['bonuses_refunded'] == true
+                                ? '$bonusesUsed (возврат)'
+                                : '−$bonusesUsed',
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.bold,
+                              color: _orderData['bonuses_refunded'] == true
+                                  ? Colors.grey
+                                  : Colors.orange[700],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                    const Divider(height: 14),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Expanded(
+                          child: Text(
+                            'К получению в кассу деньгами:',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                        Text(
+                          _orderCashDue < 0.009
+                              ? '0 TMT (бонусами)'
+                              : '${formatStorePrice(_orderCashDue)} TMT',
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w900,
+                            color: Colors.green,
+                          ),
+                        ),
+                      ],
+                    ),
                   ],
                 ),
-              if (bonusesUsed > 0)
-                Padding(
-                  padding: const EdgeInsets.only(top: 2),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      const Text('Оплачено бонусами:',
-                          style: TextStyle(fontSize: 12, color: Colors.orange)),
-                      Text('-$bonusesUsed TMT',
-                          style: const TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.bold,
-                              color: Colors.orange)),
-                    ],
-                  ),
-                ),
-              if (totalPrice > 0)
-                Padding(
-                  padding: const EdgeInsets.only(top: 4),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      const Text('Итого к оплате:',
-                          style: TextStyle(
-                              fontSize: 14, fontWeight: FontWeight.bold)),
-                      Text('${formatStorePrice(totalPrice)} TMT',
-                          style: const TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w900,
-                              color: Colors.green)),
-                    ],
-                  ),
-                ),
+              ),
             ],
           ],
         ),
@@ -1537,10 +1745,13 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
 
   Widget _buildDebtBlock(bool isDark) {
     final double debt = getOrderDebt(_orderData);
-    final double price =
-        parseOrderAmount(_orderData['price_num'] ?? _orderData['price']);
+    final double cashDue = _orderCashDue;
     final double paid = parseOrderAmount(
-        _orderData['paid_amount_num'] ?? _orderData['paid_amount']);
+      _orderData['paid_cash'] ??
+          _orderData['paid_amount_num'] ??
+          _orderData['paid_amount'],
+    );
+    final int bonusesUsed = _orderPrepaidBonuses;
     final debtPaidAt = _orderData['debt_paid_at'] as Timestamp?;
     final debtPaidByName = (_orderData['debt_paid_by_name'] ?? '').toString();
 
@@ -1574,7 +1785,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        'Оплачено ${formatOrderAmount(paid)} из ${formatOrderAmount(price)} TMT',
+                        'Оплачено деньгами ${formatOrderAmount(paid)} из ${formatOrderAmount(cashDue)} TMT${bonusesUsed > 0 ? ' • Бонусами: $bonusesUsed' : ''}',
                         style: TextStyle(
                           fontSize: 12,
                           color: isDark ? Colors.white70 : Colors.red[700],
@@ -2341,6 +2552,48 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                       ),
                                     ),
                                   ),
+                                if (!isJustDelayed &&
+                                    (_orderTotalPrice > 0 ||
+                                        _orderPrepaidBonuses > 0)) ...[
+                                  const SizedBox(height: 8),
+                                  Builder(
+                                    builder: (_) {
+                                      final double paidCashVal = parseOrderAmount(
+                                        _orderData['paid_cash'] ??
+                                            _orderData['paid_amount_num'] ??
+                                            _orderData['paid_amount'] ??
+                                            _orderData['cash_due'] ??
+                                            _orderData['price'],
+                                      );
+                                      final int bUsed = _orderPrepaidBonuses;
+                                      return Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 10,
+                                          vertical: 6,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: Theme.of(context)
+                                              .cardColor
+                                              .withOpacity(0.85),
+                                          borderRadius:
+                                              BorderRadius.circular(8),
+                                        ),
+                                        child: Text(
+                                          bUsed > 0
+                                              ? 'Итого: ${formatOrderAmount(_orderTotalPrice)} TMT  •  Деньгами: ${formatOrderAmount(paidCashVal)} TMT  •  Бонусами: $bUsed'
+                                              : 'Оплачено деньгами: ${formatOrderAmount(paidCashVal)} TMT',
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w800,
+                                            color: isDark
+                                                ? Colors.green[300]
+                                                : Colors.green[900],
+                                          ),
+                                        ),
+                                      );
+                                    },
+                                  ),
+                                ],
                                 if ((_orderData['delay_reason'] ?? '')
                                     .toString()
                                     .trim()
@@ -2505,7 +2758,33 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                             activeColor: Colors.green,
                             onChanged: _isCanceled
                                 ? null
-                                : (val) => setState(() => _isTimely = val!),
+                                : (val) {
+                                    final checked = val ?? false;
+                                    setState(() {
+                                      _isTimely = checked;
+                                      if (checked && !_didPrefillStoreClosing) {
+                                        if (_orderData['is_from_store'] == true ||
+                                            _hasPrepaidBonuses) {
+                                          if (_jobDetailsCtrl.text
+                                              .trim()
+                                              .isEmpty) {
+                                            final prob =
+                                                (_orderData['problem'] ?? '')
+                                                    .toString()
+                                                    .trim();
+                                            _jobDetailsCtrl.text = prob.isNotEmpty
+                                                ? 'Выдача заказа из магазина: $prob'
+                                                : 'Выдача заказа из магазина';
+                                          }
+                                          if (_priceCtrl.text.trim().isEmpty) {
+                                            _priceCtrl.text =
+                                                formatOrderAmount(_orderCashDue);
+                                          }
+                                          _didPrefillStoreClosing = true;
+                                        }
+                                      }
+                                    });
+                                  },
                           ),
                           if (_isTimely)
                             Padding(
@@ -2761,8 +3040,43 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                     maxLines: 3,
                                   ),
                                   const SizedBox(height: 8),
+                                  if (_hasPrepaidBonuses)
+                                    Container(
+                                      margin: const EdgeInsets.only(bottom: 10),
+                                      padding: const EdgeInsets.all(10),
+                                      decoration: BoxDecoration(
+                                        color: Colors.orange.withOpacity(0.14),
+                                        borderRadius: BorderRadius.circular(10),
+                                        border: Border.all(
+                                            color:
+                                                Colors.orange.withOpacity(0.5)),
+                                      ),
+                                      child: Text(
+                                        'Бонусы уже списаны в корзине ($_orderPrepaidBonuses). Сумма заказа: ${formatOrderAmount(_orderTotalPrice)} TMT. В поле ниже указан остаток к получению в кассу деньгами (${formatOrderAmount(_orderCashDue)} TMT) — повторного списания бонусов не будет.',
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600,
+                                          color: isDark
+                                              ? Colors.orange[200]
+                                              : Colors.orange[900],
+                                        ),
+                                      ),
+                                    ),
                                   TextField(
                                     controller: _priceCtrl,
+                                    onChanged: (_) {
+                                      if (_useClientBonuses) {
+                                        final double curTotal =
+                                            parseOrderAmount(_priceCtrl.text);
+                                        final int maxA =
+                                            _calcCrmMaxAllowedBonuses(curTotal);
+                                        if (_crmBonusesToUse > maxA) {
+                                          _setCrmBonuses(maxA, maxA);
+                                          return;
+                                        }
+                                      }
+                                      setState(() {});
+                                    },
                                     style: TextStyle(
                                       color: isDark
                                           ? Colors.white
@@ -2773,15 +3087,21 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                       decimal: true,
                                     ),
                                     decoration: InputDecoration(
-                                      labelText: 'Итоговая цена (TMT)',
-                                      helperText: calcFreeRefills(
-                                                currentRefills: _clientRefills,
-                                                added: _refillsAdded,
-                                                cycle: _punchCycle,
-                                              ) >
-                                              0
-                                          ? 'Для бесплатной заправки можно оставить 0 TMT'
-                                          : null,
+                                      labelText: _hasPrepaidBonuses
+                                          ? 'К получению в кассу деньгами (TMT)'
+                                          : 'Итоговая цена (TMT)',
+                                      helperText: _hasPrepaidBonuses &&
+                                              _orderCashDue < 0.009
+                                          ? 'Заказ на 100% оплачен бонусами — можно закрыть с 0 TMT'
+                                          : (calcFreeRefills(
+                                                    currentRefills:
+                                                        _clientRefills,
+                                                    added: _refillsAdded,
+                                                    cycle: _punchCycle,
+                                                  ) >
+                                                  0
+                                              ? 'Для бесплатной заправки можно оставить 0 TMT'
+                                              : null),
                                       labelStyle: TextStyle(
                                         color: isDark
                                             ? Colors.white54
@@ -2792,6 +3112,211 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                       border: const OutlineInputBorder(),
                                     ),
                                   ),
+
+                                  // СПИСАНИЕ БОНУСОВ КЛИЕНТА ПРИ ЗАКРЫТИИ ОБЫЧНОГО ЗАКАЗА
+                                  if (!_hasPrepaidBonuses &&
+                                      !_isClientOffline &&
+                                      _clientBonuses > 0 &&
+                                      _maxDiscountPercent > 0)
+                                    Builder(
+                                      builder: (_) {
+                                        final double enteredTotal =
+                                            parseOrderAmount(_priceCtrl.text);
+                                        final int maxAllowed =
+                                            _calcCrmMaxAllowedBonuses(
+                                                enteredTotal);
+                                        final int appliedBonuses =
+                                            _useClientBonuses
+                                                ? _crmBonusesToUse.clamp(
+                                                    0, maxAllowed)
+                                                : 0;
+                                        final double cashToCollect = math.max(
+                                          0.0,
+                                          enteredTotal - appliedBonuses,
+                                        );
+
+                                        return Container(
+                                          margin:
+                                              const EdgeInsets.only(top: 10),
+                                          padding: const EdgeInsets.all(10),
+                                          decoration: BoxDecoration(
+                                            color: isDark
+                                                ? Colors.grey[850]
+                                                : Colors.amber[50],
+                                            borderRadius:
+                                                BorderRadius.circular(12),
+                                            border: Border.all(
+                                              color: Colors.orange
+                                                  .withOpacity(0.45),
+                                            ),
+                                          ),
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              SwitchListTile(
+                                                dense: true,
+                                                contentPadding: EdgeInsets.zero,
+                                                secondary: const Icon(
+                                                  Icons.stars_rounded,
+                                                  color: Colors.orange,
+                                                ),
+                                                title: Text(
+                                                  'Списать бонусы клиента',
+                                                  style: TextStyle(
+                                                    fontWeight: FontWeight.bold,
+                                                    fontSize: 13,
+                                                    color: isDark
+                                                        ? Colors.white
+                                                        : Colors.black87,
+                                                  ),
+                                                ),
+                                                subtitle: Text(
+                                                  'Баланс: $_clientBonuses бонусов • Лимит до $_maxDiscountPercent%',
+                                                  style: const TextStyle(
+                                                      fontSize: 11),
+                                                ),
+                                                activeColor: Colors.orange,
+                                                value: _useClientBonuses,
+                                                onChanged: (val) {
+                                                  setState(() {
+                                                    _useClientBonuses = val;
+                                                    if (val) {
+                                                      _crmBonusesToUse =
+                                                          maxAllowed;
+                                                      _crmBonusesCtrl.text =
+                                                          maxAllowed.toString();
+                                                    } else {
+                                                      _crmBonusesToUse = 0;
+                                                      _crmBonusesCtrl.clear();
+                                                    }
+                                                  });
+                                                },
+                                              ),
+                                              if (_useClientBonuses) ...[
+                                                if (enteredTotal <= 0)
+                                                  const Text(
+                                                    'Введите общую цену выше, чтобы рассчитать доступную сумму бонусов.',
+                                                    style: TextStyle(
+                                                      fontSize: 11,
+                                                      color: Colors.grey,
+                                                    ),
+                                                  )
+                                                else ...[
+                                                  const SizedBox(height: 6),
+                                                  Row(
+                                                    children: [
+                                                      Expanded(
+                                                        child: TextField(
+                                                          controller:
+                                                              _crmBonusesCtrl,
+                                                          keyboardType:
+                                                              TextInputType
+                                                                  .number,
+                                                          inputFormatters: [
+                                                            FilteringTextInputFormatter
+                                                                .digitsOnly,
+                                                          ],
+                                                          onChanged: (raw) {
+                                                            final parsed =
+                                                                int.tryParse(
+                                                                        raw) ??
+                                                                    0;
+                                                            if (parsed >
+                                                                maxAllowed) {
+                                                              _setCrmBonuses(
+                                                                  maxAllowed,
+                                                                  maxAllowed);
+                                                            } else {
+                                                              setState(() =>
+                                                                  _crmBonusesToUse =
+                                                                      parsed);
+                                                            }
+                                                          },
+                                                          style: TextStyle(
+                                                            fontWeight:
+                                                                FontWeight.bold,
+                                                            color: isDark
+                                                                ? Colors.white
+                                                                : Colors
+                                                                    .black87,
+                                                          ),
+                                                          decoration:
+                                                              InputDecoration(
+                                                            labelText:
+                                                                'Бонусов к списанию',
+                                                            isDense: true,
+                                                            suffixText:
+                                                                'макс $maxAllowed',
+                                                            border:
+                                                                const OutlineInputBorder(),
+                                                          ),
+                                                        ),
+                                                      ),
+                                                      const SizedBox(width: 8),
+                                                      ElevatedButton(
+                                                        style: ElevatedButton
+                                                            .styleFrom(
+                                                          backgroundColor:
+                                                              Colors
+                                                                  .orange[700],
+                                                          foregroundColor:
+                                                              Colors.white,
+                                                          padding:
+                                                              const EdgeInsets
+                                                                  .symmetric(
+                                                            horizontal: 12,
+                                                            vertical: 12,
+                                                          ),
+                                                        ),
+                                                        onPressed: () =>
+                                                            _setCrmBonuses(
+                                                                maxAllowed,
+                                                                maxAllowed),
+                                                        child: const Text(
+                                                          'Макс',
+                                                          style: TextStyle(
+                                                            fontWeight:
+                                                                FontWeight.bold,
+                                                          ),
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                  const SizedBox(height: 8),
+                                                  Container(
+                                                    width: double.infinity,
+                                                    padding: const EdgeInsets
+                                                        .symmetric(
+                                                      horizontal: 10,
+                                                      vertical: 7,
+                                                    ),
+                                                    decoration: BoxDecoration(
+                                                      color: Colors.green
+                                                          .withOpacity(0.14),
+                                                      borderRadius:
+                                                          BorderRadius.circular(
+                                                              8),
+                                                    ),
+                                                    child: Text(
+                                                      'Бонусами: $appliedBonuses • В кассу деньгами: ${formatOrderAmount(cashToCollect)} TMT',
+                                                      style: TextStyle(
+                                                        fontSize: 12,
+                                                        fontWeight:
+                                                            FontWeight.w900,
+                                                        color: isDark
+                                                            ? Colors.green[300]
+                                                            : Colors.green[900],
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ],
+                                              ],
+                                            ],
+                                          ),
+                                        );
+                                      },
+                                    ),
                                   const SizedBox(height: 8),
                                   TextField(
                                     controller: _paidCtrl,
@@ -2805,7 +3330,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                       decimal: true,
                                     ),
                                     decoration: InputDecoration(
-                                      labelText: 'Оплачено по факту (TMT)',
+                                      labelText:
+                                          'Получено деньгами в кассу (TMT)',
                                       labelStyle: TextStyle(
                                         color: isDark
                                             ? Colors.white54
@@ -2817,7 +3343,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                       ),
                                       border: const OutlineInputBorder(),
                                       helperText:
-                                          'Если пусто — считается оплачено полностью; 0 или меньше цены — разница уйдет в долг',
+                                          'Если пусто — считается оплачено деньгами полностью; меньше денежного остатка — разница уйдёт в долг',
                                       helperMaxLines: 2,
                                       helperStyle: TextStyle(
                                         color: isDark
@@ -3029,8 +3555,12 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                       );
                                       return;
                                     }
+                                    final bool allowZeroPrice =
+                                        freeRefillsNow > 0 ||
+                                            (_hasPrepaidBonuses &&
+                                                _orderCashDue < 0.009);
                                     if (_priceCtrl.text.trim().isEmpty &&
-                                        freeRefillsNow == 0) {
+                                        !allowZeroPrice) {
                                       ScaffoldMessenger.of(context).showSnackBar(
                                         const SnackBar(
                                           content: Text('Укажите итоговую цену'),
@@ -3071,6 +3601,18 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                     }
                                   }
 
+                                  final double enteredPrice =
+                                      parseOrderAmount(_priceCtrl.text);
+                                  final int maxCrmBonuses =
+                                      _calcCrmMaxAllowedBonuses(enteredPrice);
+                                  final int crmBonusesToApply =
+                                      (_isTimely &&
+                                              !_hasPrepaidBonuses &&
+                                              _useClientBonuses)
+                                          ? _crmBonusesToUse.clamp(
+                                              0, maxCrmBonuses)
+                                          : 0;
+
                                   await _processAdvancedCompletion(
                                     isTimely: _isTimely,
                                     isDelayed: _isDelayed,
@@ -3081,6 +3623,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                         : _priceCtrl.text.trim(),
                                     paidStr: _paidCtrl.text.trim(),
                                     refillsAdded: _isTimely ? _refillsAdded : 0,
+                                    crmBonusesRequested: crmBonusesToApply,
                                     delayNextTask:
                                         _delayNextTaskCtrl.text.trim(),
                                     delayReason: _delayReasonCtrl.text.trim(),

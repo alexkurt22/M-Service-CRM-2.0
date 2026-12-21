@@ -214,7 +214,8 @@ Future<bool> showPayDebtDialog({
                           }
 
                           final double currentPaid = parseOrderAmount(
-                            current['paid_amount_num'] ??
+                            current['paid_cash'] ??
+                                current['paid_amount_num'] ??
                                 current['paid_amount'],
                           );
                           final double newPaid =
@@ -240,6 +241,7 @@ Future<bool> showPayDebtDialog({
                           });
 
                           tx.update(orderRef, {
+                            'paid_cash': newPaid,
                             'paid_amount': formatOrderAmount(newPaid),
                             'paid_amount_num': newPaid,
                             'debt_amount': formatOrderAmount(newDebt),
