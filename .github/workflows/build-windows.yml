@@ -34,6 +34,68 @@ jobs:
         run: flutter pub get
         shell: bash
 
+      - name: Patch local_notifier for silent Windows Toast
+        run: |
+          cat << 'EOF' > patch_local_notifier.dart
+          import 'dart:io';
+
+          void main() {
+            final roots = <String>[
+              if (Platform.environment['PUB_CACHE'] != null)
+                '${Platform.environment['PUB_CACHE']}\\hosted',
+              if (Platform.environment['LOCALAPPDATA'] != null)
+                '${Platform.environment['LOCALAPPDATA']}\\Pub\\Cache\\hosted',
+              if (Platform.environment['USERPROFILE'] != null)
+                '${Platform.environment['USERPROFILE']}\\.pub-cache\\hosted',
+            ];
+
+            int patched = 0;
+            for (final root in roots) {
+              final dir = Directory(root);
+              if (!dir.existsSync()) continue;
+              for (final entity in dir.listSync(recursive: true, followLinks: false)) {
+                if (entity is! File) continue;
+                final p = entity.path.replaceAll('\\', '/');
+                if (!p.contains('/local_notifier-') ||
+                    !p.endsWith('/windows/local_notifier_plugin.cpp')) {
+                  continue;
+                }
+                var text = entity.readAsStringSync();
+                if (text.contains('AudioOption::Silent')) {
+                  stdout.writeln('OK: Already patched -> ${entity.path}');
+                  patched++;
+                  continue;
+                }
+                const anchor =
+                    'toast.setTextField(converter.from_bytes(body), WinToastTemplate::SecondLine);';
+                if (!text.contains(anchor)) {
+                  stderr.writeln('ERROR: Anchor not found in ${entity.path}');
+                  exit(1);
+                }
+                const replacement =
+                    'toast.setTextField(converter.from_bytes(body), WinToastTemplate::SecondLine);\n'
+                    '  auto silent_it = args.find(flutter::EncodableValue("silent"));\n'
+                    '  if (silent_it != args.end() &&\n'
+                    '      std::holds_alternative<bool>(silent_it->second) &&\n'
+                    '      std::get<bool>(silent_it->second)) {\n'
+                    '    toast.setAudioOption(WinToastTemplate::AudioOption::Silent);\n'
+                    '  }';
+                text = text.replaceFirst(anchor, replacement);
+                entity.writeAsStringSync(text);
+                stdout.writeln('OK: Patched local_notifier_plugin.cpp for WinToastTemplate::AudioOption::Silent -> ${entity.path}');
+                patched++;
+              }
+            }
+            if (patched == 0) {
+              stderr.writeln('ERROR: local_notifier_plugin.cpp not found in pub cache!');
+              exit(1);
+            }
+          }
+          EOF
+          dart patch_local_notifier.dart
+          rm -f patch_local_notifier.dart
+        shell: bash
+
       - name: Fix CMake and Visual Studio errors
         run: |
           echo 'set(CMAKE_POLICY_VERSION_MINIMUM "3.5" CACHE STRING "Fix Firebase" FORCE)' > temp.txt

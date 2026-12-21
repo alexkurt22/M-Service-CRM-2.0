@@ -1,4 +1,5 @@
-import 'dart:io' show Platform;
+import 'dart:io' show File, Platform;
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -182,6 +183,208 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
+  Future<bool> _pickCustomWavFile({required bool forOrder}) async {
+    if (kIsWeb || !Platform.isWindows) return false;
+    try {
+      final result = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: const ['wav'],
+        dialogTitle: forOrder
+            ? 'Выберите .wav для новых заказов'
+            : 'Выберите .wav для чатов и сообщений',
+      );
+      final pickedPath = result?.files.single.path;
+      if (pickedPath == null || pickedPath.isEmpty) return false;
+      if (!File(pickedPath).existsSync()) return false;
+
+      if (forOrder) {
+        await windowsDesktopService.setCustomOrderSoundPath(pickedPath);
+        windowsDesktopService.previewOrderSound();
+      } else {
+        await windowsDesktopService.setCustomChatSoundPath(pickedPath);
+        windowsDesktopService.previewChatSound();
+      }
+      return true;
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Не удалось выбрать .wav: $e'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+      return false;
+    }
+  }
+
+  String _wavFileLabel(String path) {
+    if (path.trim().isEmpty) return 'Файл не выбран';
+    final normalized = path.replaceAll('\\', '/');
+    final idx = normalized.lastIndexOf('/');
+    return idx >= 0 ? normalized.substring(idx + 1) : normalized;
+  }
+
+  Widget _buildWindowsSoundSelector({
+    required bool isDark,
+    required String title,
+    required IconData icon,
+    required Color iconColor,
+    required ValueNotifier<String> soundIdNotifier,
+    required ValueNotifier<String> customPathNotifier,
+    required bool forOrder,
+    required VoidCallback onPreview,
+  }) {
+    const soundOptions = <MapEntry<String, String>>[
+      MapEntry(WindowsDesktopService.soundOrder, 'Заказ (звоночек)'),
+      MapEntry(WindowsDesktopService.soundChat, 'Чат (пинг)'),
+      MapEntry(
+          WindowsDesktopService.soundReminder, 'Напоминание (колокольчик)'),
+      MapEntry(WindowsDesktopService.soundCustom, 'Свой .wav'),
+      MapEntry(WindowsDesktopService.soundNone, 'Без звука'),
+    ];
+
+    return ValueListenableBuilder<String>(
+      valueListenable: soundIdNotifier,
+      builder: (_, selectedId, __) {
+        return ValueListenableBuilder<String>(
+          valueListenable: customPathNotifier,
+          builder: (_, customPath, __) {
+            final bool isCustom =
+                selectedId == WindowsDesktopService.soundCustom;
+            final bool isNone = selectedId == WindowsDesktopService.soundNone;
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 12, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(icon, size: 20, color: iconColor),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          title,
+                          style: TextStyle(
+                            fontWeight: FontWeight.w600,
+                            fontSize: 14,
+                            color: isDark ? Colors.white : Colors.black87,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      DropdownButtonHideUnderline(
+                        child: DropdownButton<String>(
+                          value: selectedId,
+                          isDense: true,
+                          dropdownColor:
+                              isDark ? Colors.grey[850] : Colors.white,
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: isDark ? Colors.white : Colors.black87,
+                          ),
+                          items: soundOptions
+                              .map(
+                                (e) => DropdownMenuItem<String>(
+                                  value: e.key,
+                                  child: Text(e.value),
+                                ),
+                              )
+                              .toList(),
+                          onChanged: (val) async {
+                            if (val == null) return;
+                            if (val == WindowsDesktopService.soundCustom) {
+                              if (customPath.trim().isEmpty ||
+                                  !File(customPath).existsSync()) {
+                                await _pickCustomWavFile(forOrder: forOrder);
+                              } else {
+                                if (forOrder) {
+                                  await windowsDesktopService
+                                      .setOrderSoundId(val);
+                                  windowsDesktopService.previewOrderSound();
+                                } else {
+                                  await windowsDesktopService
+                                      .setChatSoundId(val);
+                                  windowsDesktopService.previewChatSound();
+                                }
+                              }
+                            } else {
+                              if (forOrder) {
+                                await windowsDesktopService
+                                    .setOrderSoundId(val);
+                                if (val != WindowsDesktopService.soundNone) {
+                                  windowsDesktopService.previewOrderSound();
+                                }
+                              } else {
+                                await windowsDesktopService.setChatSoundId(val);
+                                if (val != WindowsDesktopService.soundNone) {
+                                  windowsDesktopService.previewChatSound();
+                                }
+                              }
+                            }
+                          },
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Прослушать мелодию',
+                        icon: Icon(
+                          Icons.play_arrow_rounded,
+                          color: isNone ? Colors.grey : Colors.orange,
+                        ),
+                        onPressed: isNone ? null : onPreview,
+                      ),
+                    ],
+                  ),
+                  if (isCustom)
+                    Padding(
+                      padding: const EdgeInsets.only(left: 32, top: 2),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.audio_file_outlined,
+                            size: 16,
+                            color: isDark ? Colors.white54 : Colors.grey[600],
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              _wavFileLabel(customPath),
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: isDark
+                                    ? Colors.white60
+                                    : Colors.grey[700],
+                              ),
+                            ),
+                          ),
+                          TextButton.icon(
+                            onPressed: () =>
+                                _pickCustomWavFile(forOrder: forOrder),
+                            icon: const Icon(Icons.folder_open, size: 16),
+                            label: const Text(
+                              'Выбрать .wav',
+                              style: TextStyle(fontSize: 12),
+                            ),
+                            style: TextButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 8, vertical: 4),
+                              minimumSize: Size.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -352,22 +555,74 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           ValueListenableBuilder<bool>(
                             valueListenable:
                                 windowsDesktopService.notificationsSound,
-                            builder: (_, soundOn, __) => SwitchListTile(
-                              secondary: Icon(
-                                soundOn ? Icons.volume_up : Icons.volume_off,
-                                color: Colors.blueGrey,
-                              ),
-                              title: Text(
-                                'Звук уведомлений',
-                                style: TextStyle(
-                                  fontWeight: FontWeight.bold,
-                                  color: isDark ? Colors.white : Colors.black87,
+                            builder: (_, soundOn, __) => Column(
+                              children: [
+                                SwitchListTile(
+                                  secondary: Icon(
+                                    soundOn
+                                        ? Icons.volume_up
+                                        : Icons.volume_off,
+                                    color: Colors.blueGrey,
+                                  ),
+                                  title: Text(
+                                    'Звук уведомлений',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      color: isDark
+                                          ? Colors.white
+                                          : Colors.black87,
+                                    ),
+                                  ),
+                                  subtitle: Text(
+                                    'Собственные .wav-мелодии (независимо от системного звука Windows)',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: isDark
+                                          ? Colors.white54
+                                          : Colors.grey[600],
+                                    ),
+                                  ),
+                                  activeColor: Colors.orange,
+                                  value: soundOn,
+                                  onChanged: (val) => windowsDesktopService
+                                      .setNotificationsSound(val),
                                 ),
-                              ),
-                              activeColor: Colors.orange,
-                              value: soundOn,
-                              onChanged: (val) => windowsDesktopService
-                                  .setNotificationsSound(val),
+                                Opacity(
+                                  opacity: soundOn ? 1.0 : 0.45,
+                                  child: Column(
+                                    children: [
+                                      _buildWindowsSoundSelector(
+                                        isDark: isDark,
+                                        title: 'Звук для заказов',
+                                        icon: Icons.shopping_bag_outlined,
+                                        iconColor: Colors.amber[700]!,
+                                        soundIdNotifier:
+                                            windowsDesktopService.orderSoundId,
+                                        customPathNotifier:
+                                            windowsDesktopService
+                                                .customOrderSoundPath,
+                                        forOrder: true,
+                                        onPreview: () => windowsDesktopService
+                                            .previewOrderSound(),
+                                      ),
+                                      _buildWindowsSoundSelector(
+                                        isDark: isDark,
+                                        title: 'Звук для чатов и сообщений',
+                                        icon: Icons.chat_bubble_outline,
+                                        iconColor: Colors.lightBlue,
+                                        soundIdNotifier:
+                                            windowsDesktopService.chatSoundId,
+                                        customPathNotifier:
+                                            windowsDesktopService
+                                                .customChatSoundPath,
+                                        forOrder: false,
+                                        onPreview: () => windowsDesktopService
+                                            .previewChatSound(),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                           Padding(

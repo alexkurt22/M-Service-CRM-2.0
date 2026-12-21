@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ffi';
 import 'dart:io';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -16,11 +17,41 @@ import '../screens/orders_screen.dart';
 import '../screens/tasks_screen.dart';
 import '../utils/debt_helper.dart';
 
+enum WindowsSoundCategory {
+  order,
+  chat,
+  reminder,
+  none,
+}
+
+typedef _PlaySoundWNative = Int32 Function(
+  Pointer<Uint16> pszSound,
+  IntPtr hmod,
+  Uint32 fdwSound,
+);
+typedef _PlaySoundWDart = int Function(
+  Pointer<Uint16> pszSound,
+  int hmod,
+  int fdwSound,
+);
+
+typedef _LocalAllocNative = Pointer<Uint16> Function(
+  Uint32 uFlags,
+  IntPtr uBytes,
+);
+typedef _LocalAllocDart = Pointer<Uint16> Function(
+  int uFlags,
+  int uBytes,
+);
+
+typedef _LocalFreeNative = Pointer<Void> Function(Pointer<Uint16> hMem);
+typedef _LocalFreeDart = Pointer<Void> Function(Pointer<Uint16> hMem);
+
 /// Централизованный сервис Windows Desktop CRM:
 /// - Защита от второй копии (Single Instance через локальный TCP-порт loopback);
 /// - Сворачивание в системный трей по кнопке «X» + контекстное меню;
 /// - Автозапуск вместе с Windows через реестр HKCU (без прав администратора, с флагом --minimized);
-/// - Нативные Windows Toast-уведомления со звуком и переходом по клику, устойчивые к задержке сети.
+/// - Нативные Windows Toast-уведомления (silent) + собственные .wav-мелодии через winmm.dll PlaySoundW.
 ///
 /// Все методы полностью изолированы проверкой `if (kIsWeb || !Platform.isWindows) return;`
 /// и никак не затрагивают сборку и работу Android APK.
@@ -34,17 +65,45 @@ class WindowsDesktopService with WindowListener, TrayListener {
   static const String _prefStartMinimized = 'win_start_minimized';
   static const String _prefNotifications = 'win_notifications_enabled';
   static const String _prefNotificationsSound = 'win_notifications_sound';
+  static const String _prefOrderSoundId = 'win_order_sound_id';
+  static const String _prefChatSoundId = 'win_chat_sound_id';
+  static const String _prefCustomOrderSoundPath =
+      'win_custom_order_sound_path';
+  static const String _prefCustomChatSoundPath = 'win_custom_chat_sound_path';
+
+  // Идентификаторы мелодий
+  static const String soundOrder = 'order';
+  static const String soundChat = 'chat';
+  static const String soundReminder = 'reminder';
+  static const String soundCustom = 'custom';
+  static const String soundNone = 'none';
+
+  // Win32 флаги для PlaySoundW и LocalAlloc
+  static const int _lptr = 0x0040;
+  static const int _sndAsync = 0x0001;
+  static const int _sndNoDefault = 0x0002;
+  static const int _sndFilename = 0x00020000;
 
   ServerSocket? _instanceServer;
   bool _windowAndTrayInitialized = false;
   bool _notifierInitialized = false;
   bool _isExiting = false;
 
+  // Ленивые FFI-указатели для winmm.dll / kernel32.dll (открываются только на Windows)
+  bool _winAudioInitAttempted = false;
+  _PlaySoundWDart? _playSoundW;
+  _LocalAllocDart? _localAlloc;
+  _LocalFreeDart? _localFree;
+
   // Реактивные настройки (синхронизируются между меню трея и SettingsScreen)
   final ValueNotifier<bool> autostartEnabled = ValueNotifier<bool>(false);
   final ValueNotifier<bool> startMinimized = ValueNotifier<bool>(true);
   final ValueNotifier<bool> notificationsEnabled = ValueNotifier<bool>(true);
   final ValueNotifier<bool> notificationsSound = ValueNotifier<bool>(true);
+  final ValueNotifier<String> orderSoundId = ValueNotifier<String>(soundOrder);
+  final ValueNotifier<String> chatSoundId = ValueNotifier<String>(soundChat);
+  final ValueNotifier<String> customOrderSoundPath = ValueNotifier<String>('');
+  final ValueNotifier<String> customChatSoundPath = ValueNotifier<String>('');
 
   // Текущий авторизованный сотрудник (для фильтрации уведомлений по правам)
   String _employeePhone = '';
@@ -190,8 +249,33 @@ class WindowsDesktopService with WindowListener, TrayListener {
       notificationsEnabled.value = prefs.getBool(_prefNotifications) ?? true;
       notificationsSound.value =
           prefs.getBool(_prefNotificationsSound) ?? true;
+      orderSoundId.value = _sanitizeSoundId(
+        prefs.getString(_prefOrderSoundId),
+        fallback: soundOrder,
+      );
+      chatSoundId.value = _sanitizeSoundId(
+        prefs.getString(_prefChatSoundId),
+        fallback: soundChat,
+      );
+      customOrderSoundPath.value =
+          prefs.getString(_prefCustomOrderSoundPath) ?? '';
+      customChatSoundPath.value =
+          prefs.getString(_prefCustomChatSoundPath) ?? '';
     } catch (e, st) {
       logWindowsError('WINDOWS_LOAD_SETTINGS', e, st);
+    }
+  }
+
+  String _sanitizeSoundId(String? raw, {required String fallback}) {
+    switch (raw) {
+      case soundOrder:
+      case soundChat:
+      case soundReminder:
+      case soundCustom:
+      case soundNone:
+        return raw!;
+      default:
+        return fallback;
     }
   }
 
@@ -312,6 +396,9 @@ class WindowsDesktopService with WindowListener, TrayListener {
     if (!_isWindows) return;
     _isExiting = true;
     stopEventListeners();
+    try {
+      _playSoundW?.call(nullptr, 0, 0);
+    } catch (_) {}
     try {
       await _instanceServer?.close();
     } catch (_) {}
@@ -443,6 +530,208 @@ class WindowsDesktopService with WindowListener, TrayListener {
     }
   }
 
+  Future<void> setOrderSoundId(String soundId) async {
+    if (!_isWindows) return;
+    final clean = _sanitizeSoundId(soundId, fallback: soundOrder);
+    orderSoundId.value = clean;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_prefOrderSoundId, clean);
+    } catch (e, st) {
+      logWindowsError('WINDOWS_ORDER_SOUND_SET', e, st);
+    }
+  }
+
+  Future<void> setChatSoundId(String soundId) async {
+    if (!_isWindows) return;
+    final clean = _sanitizeSoundId(soundId, fallback: soundChat);
+    chatSoundId.value = clean;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_prefChatSoundId, clean);
+    } catch (e, st) {
+      logWindowsError('WINDOWS_CHAT_SOUND_SET', e, st);
+    }
+  }
+
+  Future<void> setCustomOrderSoundPath(String filePath) async {
+    if (!_isWindows) return;
+    customOrderSoundPath.value = filePath;
+    orderSoundId.value = soundCustom;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_prefCustomOrderSoundPath, filePath);
+      await prefs.setString(_prefOrderSoundId, soundCustom);
+    } catch (e, st) {
+      logWindowsError('WINDOWS_CUSTOM_ORDER_SOUND', e, st);
+    }
+  }
+
+  Future<void> setCustomChatSoundPath(String filePath) async {
+    if (!_isWindows) return;
+    customChatSoundPath.value = filePath;
+    chatSoundId.value = soundCustom;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_prefCustomChatSoundPath, filePath);
+      await prefs.setString(_prefChatSoundId, soundCustom);
+    } catch (e, st) {
+      logWindowsError('WINDOWS_CUSTOM_CHAT_SOUND', e, st);
+    }
+  }
+
+  // ============================================================================
+  // 3.5 ВОСПРОИЗВЕДЕНИЕ ВСТРОЕННЫХ И ПОЛЬЗОВАТЕЛЬСКИХ .WAV ЧЕРЕЗ WINMM.DLL
+  // ============================================================================
+
+  bool _ensureWinAudioBindings() {
+    if (!_isWindows) return false;
+    if (_playSoundW != null && _localAlloc != null && _localFree != null) {
+      return true;
+    }
+    if (_winAudioInitAttempted) return false;
+    _winAudioInitAttempted = true;
+
+    try {
+      final winmm = DynamicLibrary.open('winmm.dll');
+      final kernel32 = DynamicLibrary.open('kernel32.dll');
+      _playSoundW =
+          winmm.lookupFunction<_PlaySoundWNative, _PlaySoundWDart>('PlaySoundW');
+      _localAlloc = kernel32
+          .lookupFunction<_LocalAllocNative, _LocalAllocDart>('LocalAlloc');
+      _localFree = kernel32
+          .lookupFunction<_LocalFreeNative, _LocalFreeDart>('LocalFree');
+      return true;
+    } catch (e, st) {
+      logWindowsError('WINDOWS_WINMM_INIT', e, st);
+      return false;
+    }
+  }
+
+  /// Возвращает абсолютный путь к встроенному .wav относительно папки .exe
+  /// (работает корректно даже при автозапуске из C:\Windows\System32).
+  String? _resolveBundledWavPath(String fileName) {
+    if (!_isWindows) return null;
+    try {
+      final exeDir = File(Platform.resolvedExecutable).parent.path;
+      final absPath = '$exeDir\\data\\flutter_assets\\assets\\sounds\\$fileName';
+      if (File(absPath).existsSync()) return absPath;
+
+      final devPath = '${Directory.current.path}\\assets\\sounds\\$fileName';
+      if (File(devPath).existsSync()) return devPath;
+    } catch (e, st) {
+      logWindowsError('WINDOWS_RESOLVE_WAV', e, st);
+    }
+    return null;
+  }
+
+  String? _resolveSoundFilePath(String soundId, {String customPath = ''}) {
+    switch (soundId) {
+      case soundNone:
+        return null;
+      case soundOrder:
+        return _resolveBundledWavPath('order.wav');
+      case soundChat:
+        return _resolveBundledWavPath('chat.wav');
+      case soundReminder:
+        return _resolveBundledWavPath('reminder.wav');
+      case soundCustom:
+        final trimmed = customPath.trim();
+        if (trimmed.isNotEmpty && File(trimmed).existsSync()) {
+          return trimmed;
+        }
+        return null;
+      default:
+        return null;
+    }
+  }
+
+  /// Проигрывает .wav через winmm.dll PlaySoundW (SND_FILENAME | SND_ASYNC | SND_NODEFAULT).
+  bool playWavFile(String? wavPath) {
+    if (!_isWindows || wavPath == null || wavPath.isEmpty) return false;
+    if (!File(wavPath).existsSync()) return false;
+    if (!_ensureWinAudioBindings()) return false;
+
+    Pointer<Uint16> ptr = nullptr;
+    try {
+      final units = wavPath.codeUnits;
+      final byteLen = (units.length + 1) * 2;
+      ptr = _localAlloc!(_lptr, byteLen);
+      if (ptr.address == 0) return false;
+
+      final buf = ptr.asTypedList(units.length + 1);
+      for (int i = 0; i < units.length; i++) {
+        buf[i] = units[i];
+      }
+      buf[units.length] = 0;
+
+      final played = _playSoundW!(
+            ptr,
+            0,
+            _sndFilename | _sndAsync | _sndNoDefault,
+          ) !=
+          0;
+
+      // Освобождаем буфер пути с запасом после асинхронного старта PlaySoundW
+      final toFree = ptr;
+      ptr = nullptr;
+      Timer(const Duration(seconds: 2), () {
+        try {
+          _localFree?.call(toFree);
+        } catch (_) {}
+      });
+      return played;
+    } catch (e, st) {
+      if (ptr.address != 0) {
+        try {
+          _localFree?.call(ptr);
+        } catch (_) {}
+      }
+      logWindowsError('WINDOWS_PLAY_WAV', e, st);
+      return false;
+    }
+  }
+
+  bool playSoundForCategory(
+    WindowsSoundCategory category, {
+    bool ignoreMasterToggle = false,
+  }) {
+    if (!_isWindows || category == WindowsSoundCategory.none) return false;
+    if (!ignoreMasterToggle && !notificationsSound.value) return false;
+
+    String? path;
+    switch (category) {
+      case WindowsSoundCategory.order:
+        path = _resolveSoundFilePath(
+          orderSoundId.value,
+          customPath: customOrderSoundPath.value,
+        );
+        break;
+      case WindowsSoundCategory.chat:
+        path = _resolveSoundFilePath(
+          chatSoundId.value,
+          customPath: customChatSoundPath.value,
+        );
+        break;
+      case WindowsSoundCategory.reminder:
+        path = _resolveSoundFilePath(soundReminder);
+        break;
+      case WindowsSoundCategory.none:
+        return false;
+    }
+    return playWavFile(path);
+  }
+
+  bool previewOrderSound() => playSoundForCategory(
+        WindowsSoundCategory.order,
+        ignoreMasterToggle: true,
+      );
+
+  bool previewChatSound() => playSoundForCategory(
+        WindowsSoundCategory.chat,
+        ignoreMasterToggle: true,
+      );
+
   // ============================================================================
   // 4. НАТИВНЫЕ WINDOWS TOAST-УВЕДОМЛЕНИЯ И ФОНОВЫЕ СЛУШАТЕЛИ FIRESTORE
   // ============================================================================
@@ -453,6 +742,8 @@ class WindowsDesktopService with WindowListener, TrayListener {
     String? dedupKey,
     VoidCallback? onClick,
     bool force = false,
+    WindowsSoundCategory soundCategory = WindowsSoundCategory.order,
+    bool forcePlaySound = false,
   }) async {
     if (!_isWindows) return;
     if (!force && !notificationsEnabled.value) return;
@@ -469,16 +760,25 @@ class WindowsDesktopService with WindowListener, TrayListener {
       if (!_notifierInitialized) {
         await _initLocalNotifier();
       }
+      // Всегда передаём silent: true (в build-windows.yml патч local_notifier выставляет
+      // WinToastTemplate::AudioOption::Silent -> <audio silent="true"/>), чтобы системный
+      // звук Windows никогда не накладывался на нашу собственную .wav-мелодию.
       final notification = LocalNotification(
         title: title,
         body: body,
-        silent: !notificationsSound.value,
+        silent: true,
       );
       notification.onClick = () async {
         await showAndFocusWindow();
         onClick?.call();
       };
       await notification.show();
+
+      // Независимое воспроизведение встроенного или выбранного .wav через winmm.dll
+      playSoundForCategory(
+        soundCategory,
+        ignoreMasterToggle: forcePlaySound,
+      );
     } catch (e, st) {
       logWindowsError('WINDOWS_SHOW_TOAST', e, st);
     }
@@ -490,6 +790,8 @@ class WindowsDesktopService with WindowListener, TrayListener {
       body:
           'Windows-уведомления работают! Нажмите, чтобы развернуть окно CRM.',
       force: true,
+      soundCategory: WindowsSoundCategory.order,
+      forcePlaySound: notificationsSound.value,
     );
   }
 
@@ -619,6 +921,7 @@ class WindowsDesktopService with WindowListener, TrayListener {
               title: title,
               body: body,
               dedupKey: 'order_new_$id',
+              soundCategory: WindowsSoundCategory.order,
               onClick: () => _openOrderFromToast(id, data),
             );
             continue;
@@ -635,6 +938,7 @@ class WindowsDesktopService with WindowListener, TrayListener {
                   ? '$clientName — $problem'
                   : '$clientName — $deviceType',
               dedupKey: 'order_assigned_${id}_$assignedTo',
+              soundCategory: WindowsSoundCategory.order,
               onClick: () => _openOrderFromToast(id, data),
             );
           }
@@ -647,6 +951,7 @@ class WindowsDesktopService with WindowListener, TrayListener {
               title: 'Клиент согласовал ремонт!',
               body: '$clientName — $deviceType',
               dedupKey: 'order_approved_$id',
+              soundCategory: WindowsSoundCategory.order,
               onClick: () => _openOrderFromToast(id, data),
             );
           }
@@ -730,6 +1035,7 @@ class WindowsDesktopService with WindowListener, TrayListener {
               title: title,
               body: text,
               dedupKey: 'chat_${roomId}_$currentMs',
+              soundCategory: WindowsSoundCategory.chat,
               onClick: () {
                 navigatorKey.currentState?.push(
                   MaterialPageRoute(builder: (_) => const TeamChatsListScreen()),
@@ -752,6 +1058,7 @@ class WindowsDesktopService with WindowListener, TrayListener {
               title: 'Чат поддержки: $clientName',
               body: text,
               dedupKey: 'chat_${roomId}_$currentMs',
+              soundCategory: WindowsSoundCategory.chat,
               onClick: () {
                 navigatorKey.currentState?.push(
                   MaterialPageRoute(
@@ -846,6 +1153,7 @@ class WindowsDesktopService with WindowListener, TrayListener {
           title: 'Напоминание ⏰',
           body: desc.isNotEmpty ? '$title — $desc' : title,
           dedupKey: 'task_due_${doc.id}',
+          soundCategory: WindowsSoundCategory.reminder,
           onClick: () {
             navigatorKey.currentState?.push(
               MaterialPageRoute(builder: (_) => const TasksScreen()),
