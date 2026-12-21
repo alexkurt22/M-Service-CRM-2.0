@@ -8,6 +8,7 @@ import 'private_chat_screen.dart';
 import 'order_details_screen.dart';
 import '../utils/chat_helper.dart';
 import '../utils/debt_helper.dart';
+import '../utils/loyalty_helper.dart';
 
 class ClientProfileScreen extends StatefulWidget {
   final String clientId;
@@ -27,6 +28,7 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
   String _myName = 'Администратор';
   String _myRole = 'Сотрудник';
   List<dynamic> _myPermissions = [];
+  int _punchCycle = 5;
 
   bool get _canManageDebts => canManageOrdersAndDebts(_myRole, _myPermissions);
 
@@ -34,6 +36,22 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
   void initState() {
     super.initState();
     _loadStaffRole();
+    _loadPunchCycle();
+  }
+
+  Future<void> _loadPunchCycle() async {
+    try {
+      final doc = await FirebaseFirestore.instance
+          .collection('settings')
+          .doc('loyalty')
+          .get();
+      if (doc.exists && doc.data() != null) {
+        final raw = ((doc.data()!['punch_cycle'] ?? 5) as num).toInt();
+        if (raw >= 2 && mounted) {
+          setState(() => _punchCycle = raw);
+        }
+      }
+    } catch (_) {}
   }
 
   Future<void> _loadStaffRole() async {
@@ -129,27 +147,34 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
     }
   }
 
-  // --- ИСПРАВЛЕННАЯ ЛОГИКА PUNCH-КАРТЫ ( + и - ) ---
+  // --- ИСПРАВЛЕННАЯ ЛОГИКА PUNCH-КАРТЫ ( +1 и -1, только для Владельца/Админа/Менеджера) ---
   Future<void> _updateCartridgeRefills(int delta) async {
+    if (!_canManageDebts) return;
     try {
       final clientRef = FirebaseFirestore.instance.collection('clients').doc(widget.clientId);
-      
+
       await FirebaseFirestore.instance.runTransaction((transaction) async {
         final snapshot = await transaction.get(clientRef);
-        int currentRefills = 0;
-        if (snapshot.exists && snapshot.data()!.containsKey('cartridge_refills')) {
-          currentRefills = snapshot.data()!['cartridge_refills'] ?? 0;
-        }
+        final int currentRefills = getClientRefills(snapshot.data());
 
         int newRefills = currentRefills + delta;
         if (newRefills < 0) newRefills = 0; // Защита от минуса
 
-        transaction.set(clientRef, {'cartridge_refills': newRefills}, SetOptions(merge: true));
+        transaction.set(
+          clientRef,
+          {
+            'refills_count': newRefills,
+            'cartridge_refills': newRefills,
+            'last_refill_at': FieldValue.serverTimestamp(),
+          },
+          SetOptions(merge: true),
+        );
       });
-
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Ошибка обновления: $e'), backgroundColor: Colors.red));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Ошибка обновления: $e'), backgroundColor: Colors.red),
+        );
       }
     }
   }
@@ -270,7 +295,7 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
           if (clientSnap.hasData && clientSnap.data!.exists) {
             final clientMap = clientSnap.data!.data() as Map<String, dynamic>?;
             if (clientMap != null) {
-              currentRefills = ((clientMap['cartridge_refills'] ?? 0) as num).toInt();
+              currentRefills = getClientRefills(clientMap);
               currentBonuses = ((clientMap['bonus_points'] ?? clientMap['points'] ?? 0) as num).toInt();
               lastActive = (clientMap['last_seen'] ?? clientMap['last_active']) as Timestamp?;
               isDeleted = clientMap['app_deleted'] == true;
@@ -450,52 +475,169 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
                           
                           const SizedBox(height: 24),
 
-                          // --- БЛОК УПРАВЛЕНИЯ PUNCH-КАРТОЙ (ИСПРАВЛЕНО) ---
-                          Card(
-                            elevation: 1,
-                            color: Theme.of(context).cardColor,
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: isDark ? Colors.grey[800]! : Colors.grey.shade300)),
-                            child: Padding(
-                              padding: const EdgeInsets.all(16.0),
-                              child: Row(
-                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Row(
+                          // --- БЛОК УПРАВЛЕНИЯ PUNCH-КАРТОЙ ---
+                          Builder(
+                            builder: (_) {
+                              final int progress = currentRefills % _punchCycle;
+                              final int completedCards =
+                                  currentRefills ~/ _punchCycle;
+                              final bool isNextFree =
+                                  progress == _punchCycle - 1;
+
+                              return Card(
+                                elevation: isNextFree ? 2 : 1,
+                                color: Theme.of(context).cardColor,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                  side: BorderSide(
+                                    color: isNextFree
+                                        ? Colors.green
+                                        : (isDark
+                                            ? Colors.grey[800]!
+                                            : Colors.grey.shade300),
+                                    width: isNextFree ? 1.8 : 1,
+                                  ),
+                                ),
+                                child: Padding(
+                                  padding: const EdgeInsets.all(16.0),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
                                     children: [
-                                      const Icon(Icons.print, color: Colors.orange),
-                                      const SizedBox(width: 12),
-                                      Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                      Row(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.spaceBetween,
                                         children: [
-                                          Text('Заправки', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: isDark ? Colors.white : Colors.black87)),
-                                          Text('Punch-карта клиента', style: TextStyle(fontSize: 12, color: isDark ? Colors.white54 : Colors.grey)),
+                                          Expanded(
+                                            child: Row(
+                                              children: [
+                                                Icon(
+                                                  Icons.print,
+                                                  color: isNextFree
+                                                      ? Colors.green
+                                                      : Colors.orange,
+                                                ),
+                                                const SizedBox(width: 12),
+                                                Expanded(
+                                                  child: Column(
+                                                    crossAxisAlignment:
+                                                        CrossAxisAlignment
+                                                            .start,
+                                                    children: [
+                                                      Text(
+                                                        'Punch-карта заправок',
+                                                        style: TextStyle(
+                                                          fontWeight:
+                                                              FontWeight.bold,
+                                                          fontSize: 16,
+                                                          color: isDark
+                                                              ? Colors.white
+                                                              : Colors.black87,
+                                                        ),
+                                                      ),
+                                                      const SizedBox(height: 2),
+                                                      Text(
+                                                        'На круге: $progress/$_punchCycle • Всего: $currentRefills шт. • Закрыто карт: $completedCards',
+                                                        style: TextStyle(
+                                                          fontSize: 12,
+                                                          color: isDark
+                                                              ? Colors.white70
+                                                              : Colors
+                                                                  .blueGrey[700],
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                          if (_canManageDebts) ...[
+                                            const SizedBox(width: 8),
+                                            Container(
+                                              decoration: BoxDecoration(
+                                                color: isDark
+                                                    ? Colors.grey[800]
+                                                    : Colors.grey[200],
+                                                borderRadius:
+                                                    BorderRadius.circular(20),
+                                              ),
+                                              child: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  IconButton(
+                                                    tooltip: '-1 заправка',
+                                                    icon: const Icon(
+                                                      Icons.remove,
+                                                      color: Colors.redAccent,
+                                                    ),
+                                                    onPressed: currentRefills > 0
+                                                        ? () =>
+                                                            _updateCartridgeRefills(
+                                                                -1)
+                                                        : null,
+                                                  ),
+                                                  Text(
+                                                    '$currentRefills',
+                                                    style: const TextStyle(
+                                                      fontWeight:
+                                                          FontWeight.bold,
+                                                      fontSize: 16,
+                                                    ),
+                                                  ),
+                                                  IconButton(
+                                                    tooltip: '+1 заправка',
+                                                    icon: const Icon(
+                                                      Icons.add,
+                                                      color: Colors.green,
+                                                    ),
+                                                    onPressed: () =>
+                                                        _updateCartridgeRefills(
+                                                            1),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          ],
                                         ],
                                       ),
-                                    ],
-                                  ),
-                                  // Новый контроллер (+ / -)
-                                  Container(
-                                    decoration: BoxDecoration(
-                                      color: isDark ? Colors.grey[800] : Colors.grey[200],
-                                      borderRadius: BorderRadius.circular(20),
-                                    ),
-                                    child: Row(
-                                      children: [
-                                        IconButton(
-                                          icon: const Icon(Icons.remove, color: Colors.redAccent),
-                                          onPressed: currentRefills > 0 ? () => _updateCartridgeRefills(-1) : null,
-                                        ),
-                                        Text('$currentRefills', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
-                                        IconButton(
-                                          icon: const Icon(Icons.add, color: Colors.green),
-                                          onPressed: () => _updateCartridgeRefills(1),
+                                      if (isNextFree) ...[
+                                        const SizedBox(height: 10),
+                                        Container(
+                                          width: double.infinity,
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 10,
+                                            vertical: 8,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: Colors.green[700],
+                                            borderRadius:
+                                                BorderRadius.circular(8),
+                                          ),
+                                          child: const Row(
+                                            children: [
+                                              Icon(Icons.card_giftcard,
+                                                  color: Colors.white, size: 18),
+                                              SizedBox(width: 8),
+                                              Expanded(
+                                                child: Text(
+                                                  'Следующая заправка — БЕСПЛАТНО!',
+                                                  style: TextStyle(
+                                                    color: Colors.white,
+                                                    fontWeight: FontWeight.bold,
+                                                    fontSize: 13,
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
                                         ),
                                       ],
-                                    ),
+                                    ],
                                   ),
-                                ],
-                              ),
-                            ),
+                                ),
+                              );
+                            },
                           ),
 
                           const SizedBox(height: 24),

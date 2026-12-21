@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import '../utils/debt_helper.dart';
 
 class BonusDistributionScreen extends StatefulWidget {
   const BonusDistributionScreen({super.key});
@@ -13,12 +15,42 @@ class _BonusDistributionScreenState extends State<BonusDistributionScreen> {
   List<QueryDocumentSnapshot> _filteredClients = [];
   Set<String> _selectedPhones = {};
   bool _isLoading = true;
+  bool _hasAccess = false;
   String _searchQuery = '';
 
   @override
   void initState() {
     super.initState();
-    _loadClients();
+    _checkAccessAndLoad();
+  }
+
+  Future<void> _checkAccessAndLoad() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final phone = prefs.getString('employee_phone') ?? 'admin';
+      String role = phone == 'admin' ? 'admin' : 'Сотрудник';
+      List<dynamic> perms = [];
+      if (phone != 'admin') {
+        final emp = await FirebaseFirestore.instance
+            .collection('employees')
+            .doc(phone)
+            .get();
+        if (emp.exists) {
+          role = (emp.data()?['role'] ?? 'Сотрудник').toString();
+          perms = (emp.data()?['permissions'] as List<dynamic>?) ?? [];
+        }
+      }
+      final allowed = canManageOrdersAndDebts(role, perms);
+      if (mounted) setState(() => _hasAccess = allowed);
+      if (!allowed) {
+        if (mounted) setState(() => _isLoading = false);
+        return;
+      }
+      await _loadClients();
+    } catch (e) {
+      debugPrint('Ошибка проверки доступа: $e');
+      if (mounted) setState(() => _isLoading = false);
+    }
   }
 
   Future<void> _loadClients() async {
@@ -70,7 +102,7 @@ class _BonusDistributionScreenState extends State<BonusDistributionScreen> {
       builder: (ctx) => StatefulBuilder(
         builder: (context, setStateDialog) {
           return AlertDialog(
-            title: const Text('Начисление баллов', style: TextStyle(fontWeight: FontWeight.bold)),
+            title: const Text('Начисление бонусов', style: TextStyle(fontWeight: FontWeight.bold)),
             content: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -80,7 +112,7 @@ class _BonusDistributionScreenState extends State<BonusDistributionScreen> {
                 TextField(
                   controller: pointsController,
                   keyboardType: const TextInputType.numberWithOptions(signed: true),
-                  decoration: const InputDecoration(labelText: 'Количество баллов', border: OutlineInputBorder(), prefixIcon: Icon(Icons.stars, color: Colors.orange)),
+                  decoration: const InputDecoration(labelText: 'Количество бонусов (1 бонус = 1 TMT)', border: OutlineInputBorder(), prefixIcon: Icon(Icons.stars, color: Colors.orange)),
                 ),
                 const SizedBox(height: 12),
                 TextField(
@@ -100,7 +132,7 @@ class _BonusDistributionScreenState extends State<BonusDistributionScreen> {
                         final reason = reasonController.text.trim();
 
                         if (points == 0) {
-                          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Укажите количество баллов!')));
+                          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Укажите количество бонусов!')));
                           return;
                         }
                         if (reason.isEmpty) {
@@ -164,11 +196,22 @@ class _BonusDistributionScreenState extends State<BonusDistributionScreen> {
     return Scaffold(
       backgroundColor: Colors.grey[50],
       appBar: AppBar(
-        title: const Text('Рассылка баллов', style: TextStyle(fontWeight: FontWeight.bold)),
+        title: const Text('Рассылка бонусов', style: TextStyle(fontWeight: FontWeight.bold)),
         backgroundColor: Colors.blueGrey[900],
         foregroundColor: Colors.white,
       ),
-      body: Column(
+      body: !_isLoading && !_hasAccess
+          ? const Center(
+              child: Padding(
+                padding: EdgeInsets.all(24),
+                child: Text(
+                  'Управление бонусами доступно только Владельцу, Администратору и Менеджеру.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: Colors.grey, fontSize: 16),
+                ),
+              ),
+            )
+          : Column(
         children: [
           Padding(
             padding: const EdgeInsets.all(16.0),

@@ -123,7 +123,7 @@ class _UsersScreenState extends State<UsersScreen> {
         backgroundColor: Theme.of(context).cardColor,
         title: const Text('Удаление клиента', style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold)),
         content: Text(
-          'Вы уверены, что хотите безвозвратно удалить клиента "$name"?\n\nВся его история баллов, комментариев и профиль будут удалены навсегда.',
+          'Вы уверены, что хотите безвозвратно удалить клиента "$name"?\n\nВся его история бонусов, комментариев и профиль будут удалены навсегда.',
           style: TextStyle(color: isDark ? Colors.white70 : Colors.black87),
         ),
         actions: [

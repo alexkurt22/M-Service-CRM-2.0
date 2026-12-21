@@ -18,6 +18,7 @@ class SettingsScreen extends StatefulWidget {
 class _SettingsScreenState extends State<SettingsScreen> {
   final TextEditingController _welcomeController = TextEditingController();
   final TextEditingController _discountController = TextEditingController();
+  final TextEditingController _punchCycleController = TextEditingController();
 
   bool _pushOnNegotiation = true;
   bool _pushOnBonus = true;
@@ -49,6 +50,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void dispose() {
     _welcomeController.dispose();
     _discountController.dispose();
+    _punchCycleController.dispose();
     super.dispose();
   }
 
@@ -75,10 +77,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
           _isWelcomeBonusEnabled = data['is_welcome_bonus_enabled'] ?? false;
           _welcomeController.text = (data['welcome_points'] ?? 10).toString();
           _discountController.text = (data['max_discount_percent'] ?? 30).toString();
+          _punchCycleController.text = (data['punch_cycle'] ?? 5).toString();
         } else {
           _isWelcomeBonusEnabled = false;
           _welcomeController.text = '10';
           _discountController.text = '30';
+          _punchCycleController.text = '5';
         }
 
         final pushDoc = await FirebaseFirestore.instance.collection('settings').doc('notifications').get();
@@ -110,9 +114,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
     
     int welcome = int.tryParse(_welcomeController.text.trim()) ?? 10;
     int discount = int.tryParse(_discountController.text.trim()) ?? 30;
+    int punchCycle = int.tryParse(_punchCycleController.text.trim()) ?? 5;
 
+    if (welcome < 0) welcome = 0;
     if (discount > 100) discount = 100;
     if (discount < 0) discount = 0;
+    if (punchCycle < 2) punchCycle = 2;
+    if (punchCycle > 20) punchCycle = 20;
 
     try {
       final db = FirebaseFirestore.instance;
@@ -122,6 +130,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         'is_welcome_bonus_enabled': _isWelcomeBonusEnabled,
         'welcome_points': welcome,
         'max_discount_percent': discount,
+        'punch_cycle': punchCycle,
         'updated_at': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
 
@@ -260,8 +269,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           ),
                           Divider(indent: 16, endIndent: 16, color: isDark ? Colors.grey[800] : Colors.grey[300]),
                           SwitchListTile(
-                            title: Text('Начисление баллов', style: TextStyle(fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black87)),
-                            subtitle: Text('Уведомление при раздаче подарков', style: TextStyle(color: isDark ? Colors.white54 : Colors.grey[600])),
+                            title: Text('Начисление бонусов', style: TextStyle(fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black87)),
+                            subtitle: Text('Уведомление при начислении или подарке бонусов', style: TextStyle(color: isDark ? Colors.white54 : Colors.grey[600])),
                             activeColor: Colors.orange,
                             value: _pushOnBonus,
                             onChanged: (val) => setState(() => _pushOnBonus = val),
@@ -291,7 +300,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     child: ListTile(
                       contentPadding: const EdgeInsets.all(12),
                       leading: CircleAvatar(backgroundColor: isDark ? Colors.orange[900] : Colors.orange[200], child: Icon(Icons.card_giftcard, color: isDark ? Colors.white : Colors.deepOrange)),
-                      title: Text('Рассылка баллов клиентам', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: isDark ? Colors.orange[300] : Colors.black87)),
+                      title: Text('Рассылка бонусов клиентам', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: isDark ? Colors.orange[300] : Colors.black87)),
                       subtitle: Text('Индивидуально или массово', style: TextStyle(color: isDark ? Colors.white54 : Colors.grey[700])),
                       trailing: Icon(Icons.arrow_forward_ios, color: isDark ? Colors.orange[300] : Colors.orange),
                       onTap: () {
@@ -342,9 +351,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             keyboardType: TextInputType.number,
                             style: TextStyle(color: isDark ? Colors.white : Colors.black87),
                             decoration: InputDecoration(
-                              labelText: 'Макс. % оплаты баллами',
+                              labelText: 'Макс. % оплаты бонусами (1 бонус = 1 TMT)',
                               labelStyle: TextStyle(color: isDark ? Colors.white54 : Colors.grey[700]),
                               prefixIcon: const Icon(Icons.percent, color: Colors.blue), 
+                              border: const OutlineInputBorder(),
+                              enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: isDark ? Colors.grey[700]! : Colors.grey)),
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+                          TextField(
+                            controller: _punchCycleController,
+                            keyboardType: TextInputType.number,
+                            style: TextStyle(color: isDark ? Colors.white : Colors.black87),
+                            decoration: InputDecoration(
+                              labelText: 'Цикл Punch-карты (каждая N-я заправка бесплатно)',
+                              helperText: 'По умолчанию: 5 (каждая 5-я заправка картриджа бесплатно)',
+                              labelStyle: TextStyle(color: isDark ? Colors.white54 : Colors.grey[700]),
+                              prefixIcon: const Icon(Icons.print, color: Colors.orange),
                               border: const OutlineInputBorder(),
                               enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: isDark ? Colors.grey[700]! : Colors.grey)),
                             ),
