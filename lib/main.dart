@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:io' show Directory, File, FileMode, Platform;
+import 'dart:io' show Directory, File, FileMode, Platform, exit;
 import 'package:flutter/foundation.dart' show PlatformDispatcher, kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -12,6 +12,7 @@ import 'screens/dashboard_screen.dart';
 import 'screens/login_screen.dart';
 import 'screens/orders_screen.dart';
 import 'screens/chat_lists_screen.dart';
+import 'services/windows_desktop_service.dart';
 
 final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
 final ValueNotifier<ThemeMode> crmThemeNotifier = ValueNotifier(ThemeMode.light);
@@ -55,7 +56,7 @@ void _clearLegacyWindowsFirestoreCache() {
   }
 }
 
-void main() {
+void main(List<String> args) {
   runZonedGuarded(() async {
     WidgetsFlutterBinding.ensureInitialized();
 
@@ -69,14 +70,47 @@ void main() {
       return true;
     };
 
+    // 1. Защита от второй копии (Single Instance) на Windows — ДО запуска окна и Firebase
+    if (!kIsWeb && Platform.isWindows) {
+      final isFirstInstance =
+          await windowsDesktopService.ensureSingleInstance();
+      if (!isFirstInstance) {
+        exit(0);
+      }
+      await windowsDesktopService.initWindowAndTray(args);
+    }
+
     try {
       _clearLegacyWindowsFirestoreCache();
 
-      await Firebase.initializeApp(
-        options: (kIsWeb || Platform.isWindows)
-            ? DefaultFirebaseOptions.web
-            : DefaultFirebaseOptions.currentPlatform,
-      );
+      // Лёгкий ретрай инициализации Firebase на случай холодного старта ПК
+      Object? lastInitError;
+      StackTrace? lastInitStack;
+      bool firebaseReady = false;
+      for (int attempt = 1; attempt <= 3; attempt++) {
+        try {
+          await Firebase.initializeApp(
+            options: (kIsWeb || Platform.isWindows)
+                ? DefaultFirebaseOptions.web
+                : DefaultFirebaseOptions.currentPlatform,
+          );
+          firebaseReady = true;
+          break;
+        } catch (e, st) {
+          lastInitError = e;
+          lastInitStack = st;
+          logWindowsError('FIREBASE_INIT_ATTEMPT_$attempt', e, st);
+          if (attempt < 3) {
+            await Future.delayed(Duration(seconds: attempt * 2));
+          }
+        }
+      }
+      if (!firebaseReady && lastInitError != null) {
+        Error.throwWithStackTrace(
+          lastInitError,
+          lastInitStack ?? StackTrace.current,
+        );
+      }
 
       // КРИТИЧЕСКИЙ ФИКС WINDOWS: отключаем LevelDB-персистентность Firestore
       // ДО первого обращения к базе, чтобы избежать тихого падения C++ SDK.
@@ -92,8 +126,7 @@ void main() {
       crmThemeNotifier.value = isDarkSaved ? ThemeMode.dark : ThemeMode.light;
 
       // Если сессия сохранена — сразу открываем Dashboard без блокировки запуска
-      // коротким 5-секундным таймаутом (холодное gRPC-соединение на Windows часто >5с).
-      // Проверка is_approved и актуальности аккаунта выполняется в фоне в DashboardScreen.
+      // (при задержке сети на старте ПК приложение спокойно дождётся подключения в фоне).
       final Widget startScreen =
           (savedPhone != null && savedPhone.isNotEmpty)
               ? const DashboardScreen()

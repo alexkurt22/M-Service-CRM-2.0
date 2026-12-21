@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 
 import '../main.dart' show logWindowsError;
+import '../services/windows_desktop_service.dart';
 import '../utils/debt_helper.dart';
 import 'users_screen.dart';
 import 'orders_screen.dart';
@@ -46,6 +47,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
   StreamSubscription<QuerySnapshot>? _chatsSub;
   StreamSubscription<String>? _tokenRefreshSub;
   StreamSubscription<RemoteMessage>? _fcmOnMessageSub;
+  Timer? _streamsRetryTimer;
+  Timer? _employeeRetryTimer;
 
   bool _pushInitialized = false;
   bool? _subscribedToAdminsTopic;
@@ -80,6 +83,21 @@ class _DashboardScreenState extends State<DashboardScreen> {
     _chatsSub?.cancel();
     _tokenRefreshSub?.cancel();
     _fcmOnMessageSub?.cancel();
+    _streamsRetryTimer?.cancel();
+    _employeeRetryTimer?.cancel();
+  }
+
+  void _scheduleStreamsReconnect() {
+    if (!mounted || _isLoggingOut) return;
+    if (_streamsRetryTimer?.isActive == true) return;
+    _streamsRetryTimer = Timer(const Duration(seconds: 10), () {
+      if (!mounted || _isLoggingOut) return;
+      _ordersSub?.cancel();
+      _clientsSub?.cancel();
+      _tasksSub?.cancel();
+      _chatsSub?.cancel();
+      _startFirestoreListeners();
+    });
   }
 
   void _startFirestoreListeners() {
@@ -96,6 +114,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       onError: (e, st) {
         debugPrint('Ошибка подписки orders: $e');
         logWindowsError('DASHBOARD_ORDERS_STREAM', e, st);
+        _scheduleStreamsReconnect();
       },
     );
 
@@ -110,6 +129,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       onError: (e, st) {
         debugPrint('Ошибка подписки clients: $e');
         logWindowsError('DASHBOARD_CLIENTS_STREAM', e, st);
+        _scheduleStreamsReconnect();
       },
     );
 
@@ -125,6 +145,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       onError: (e, st) {
         debugPrint('Ошибка подписки tasks: $e');
         logWindowsError('DASHBOARD_TASKS_STREAM', e, st);
+        _scheduleStreamsReconnect();
       },
     );
 
@@ -136,6 +157,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       onError: (e, st) {
         debugPrint('Ошибка подписки chat_rooms: $e');
         logWindowsError('DASHBOARD_CHATS_STREAM', e, st);
+        _scheduleStreamsReconnect();
       },
     );
   }
@@ -149,6 +171,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
       }
 
       if (phone == 'admin') {
+        if (!kIsWeb && Platform.isWindows) {
+          windowsDesktopService.updateEmployeeContext(
+            phone: 'admin',
+            role: 'Владелец',
+            permissions: const [],
+          );
+        }
         if (!kIsWeb && !Platform.isWindows) {
           await _initPushNotificationsOnce();
           await _syncAdminTopicSubscription();
@@ -168,6 +197,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
             if (_isLoggingOut) return;
             _isLoggingOut = true;
             _cancelAllSubscriptions();
+            if (!kIsWeb && Platform.isWindows) {
+              windowsDesktopService.stopEventListeners();
+            }
             await prefs.remove('employee_phone');
             if (mounted) {
               ScaffoldMessenger.of(context).showSnackBar(
@@ -195,6 +227,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 _myPermissions = permissions;
               });
             }
+            if (!kIsWeb && Platform.isWindows) {
+              windowsDesktopService.updateEmployeeContext(
+                phone: phone,
+                role: role,
+                permissions: permissions,
+              );
+            }
           }
 
           // Firebase Messaging поддерживается только на Android/iOS (на Windows вызывает краш!)
@@ -206,6 +245,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
         onError: (e, st) {
           debugPrint('Ошибка живой подписки сотрудника: $e');
           logWindowsError('DASHBOARD_EMPLOYEE_STREAM', e, st);
+          // При задержке интернета на старте ПК не сбрасываем сессию — тихо переподключаемся
+          if (mounted && !_isLoggingOut) {
+            _employeeRetryTimer?.cancel();
+            _employeeRetryTimer = Timer(const Duration(seconds: 10), () {
+              if (mounted && !_isLoggingOut) _loadUserData();
+            });
+          }
         },
       );
     } catch (e, st) {
@@ -303,6 +349,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
     if (confirm == true) {
       _isLoggingOut = true;
       _cancelAllSubscriptions();
+      if (!kIsWeb && Platform.isWindows) {
+        windowsDesktopService.stopEventListeners();
+      }
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove('employee_phone');
 

@@ -1,7 +1,10 @@
+import 'dart:io' show Platform;
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../main.dart' show crmThemeNotifier;
+import '../services/windows_desktop_service.dart';
 import 'categories_management_screen.dart'; 
 import 'catalog_editor_screen.dart'; 
 import 'employees_management_screen.dart'; 
@@ -216,6 +219,177 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     },
                   ),
                 ),
+
+                // --- БЛОК 1.5: WINDOWS DESKTOP (ВИДЕН ТОЛЬКО НА WINDOWS) ---
+                if (!kIsWeb && Platform.isWindows) ...[
+                  const SizedBox(height: 8),
+                  _buildSectionHeader('WINDOWS DESKTOP', isDark),
+                  Card(
+                    color: Theme.of(context).cardColor,
+                    elevation: 1,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                      side: BorderSide(
+                        color: isDark ? Colors.grey[800]! : Colors.transparent,
+                      ),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 6.0),
+                      child: Column(
+                        children: [
+                          ValueListenableBuilder<bool>(
+                            valueListenable:
+                                windowsDesktopService.autostartEnabled,
+                            builder: (_, enabled, __) => SwitchListTile(
+                              secondary: const Icon(Icons.power_settings_new,
+                                  color: Colors.blue),
+                              title: Text(
+                                'Запускать вместе с Windows',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  color: isDark ? Colors.white : Colors.black87,
+                                ),
+                              ),
+                              subtitle: Text(
+                                'Автозапуск при входе в систему (без прав администратора)',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: isDark
+                                      ? Colors.white54
+                                      : Colors.grey[600],
+                                ),
+                              ),
+                              activeColor: Colors.blue,
+                              value: enabled,
+                              onChanged: (val) async {
+                                final ok = await windowsDesktopService
+                                    .setAutostartEnabled(val);
+                                if (!ok && mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                      content: Text(
+                                          'Не удалось обновить автозапуск в реестре Windows'),
+                                      backgroundColor: Colors.red,
+                                    ),
+                                  );
+                                }
+                              },
+                            ),
+                          ),
+                          Divider(
+                            indent: 16,
+                            endIndent: 16,
+                            color: isDark ? Colors.grey[800] : Colors.grey[300],
+                          ),
+                          ValueListenableBuilder<bool>(
+                            valueListenable:
+                                windowsDesktopService.startMinimized,
+                            builder: (_, minimized, __) => SwitchListTile(
+                              secondary: const Icon(Icons.minimize_rounded,
+                                  color: Colors.teal),
+                              title: Text(
+                                'Запускать свёрнутым в трей',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  color: isDark ? Colors.white : Colors.black87,
+                                ),
+                              ),
+                              subtitle: Text(
+                                'При автозапуске CRM стартует тихо в системном трее (--minimized)',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: isDark
+                                      ? Colors.white54
+                                      : Colors.grey[600],
+                                ),
+                              ),
+                              activeColor: Colors.teal,
+                              value: minimized,
+                              onChanged: (val) =>
+                                  windowsDesktopService.setStartMinimized(val),
+                            ),
+                          ),
+                          Divider(
+                            indent: 16,
+                            endIndent: 16,
+                            color: isDark ? Colors.grey[800] : Colors.grey[300],
+                          ),
+                          ValueListenableBuilder<bool>(
+                            valueListenable:
+                                windowsDesktopService.notificationsEnabled,
+                            builder: (_, notifOn, __) => SwitchListTile(
+                              secondary: const Icon(
+                                Icons.notifications_active_outlined,
+                                color: Colors.orange,
+                              ),
+                              title: Text(
+                                'Показывать Windows-уведомления',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  color: isDark ? Colors.white : Colors.black87,
+                                ),
+                              ),
+                              subtitle: Text(
+                                'Новые заказы, магазин, чаты и напоминания (в т.ч. из трея)',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: isDark
+                                      ? Colors.white54
+                                      : Colors.grey[600],
+                                ),
+                              ),
+                              activeColor: Colors.orange,
+                              value: notifOn,
+                              onChanged: (val) => windowsDesktopService
+                                  .setNotificationsEnabled(val),
+                            ),
+                          ),
+                          Divider(
+                            indent: 16,
+                            endIndent: 16,
+                            color: isDark ? Colors.grey[800] : Colors.grey[300],
+                          ),
+                          ValueListenableBuilder<bool>(
+                            valueListenable:
+                                windowsDesktopService.notificationsSound,
+                            builder: (_, soundOn, __) => SwitchListTile(
+                              secondary: Icon(
+                                soundOn ? Icons.volume_up : Icons.volume_off,
+                                color: Colors.blueGrey,
+                              ),
+                              title: Text(
+                                'Звук уведомлений',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  color: isDark ? Colors.white : Colors.black87,
+                                ),
+                              ),
+                              activeColor: Colors.orange,
+                              value: soundOn,
+                              onChanged: (val) => windowsDesktopService
+                                  .setNotificationsSound(val),
+                            ),
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+                            child: SizedBox(
+                              width: double.infinity,
+                              child: OutlinedButton.icon(
+                                onPressed: () =>
+                                    windowsDesktopService.showTestNotification(),
+                                icon: const Icon(Icons.notifications_none),
+                                label: const Text(
+                                  'Проверить уведомление',
+                                  style: TextStyle(fontWeight: FontWeight.bold),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
 
                 // --- ВСЁ ЧТО НИЖЕ — ВИДНО ТОЛЬКО АДМИНУ / ВЛАДЕЛЬЦУ ---
                 if (isAdmin) ...[
