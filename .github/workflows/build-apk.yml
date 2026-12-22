@@ -34,13 +34,16 @@ jobs:
           void main() {
             var f = File('android/app/src/main/AndroidManifest.xml');
             var text = f.readAsStringSync();
+            var notifPerm = text.contains('android.permission.POST_NOTIFICATIONS')
+                ? ''
+                : '<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n';
             var additions = '''
             <queries><intent><action android:name="android.intent.action.VIEW"/><data android:scheme="sms"/></intent></queries>
             <uses-permission android:name="android.permission.CAMERA" />
             <uses-feature android:name="android.hardware.camera" android:required="false" />
             <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
             <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
-            <application
+            $notifPerm            <application
             ''';
             text = text.replaceFirst('<application', additions);
             text = text.replaceFirst(
@@ -53,10 +56,133 @@ jobs:
                 'android:icon="@mipmap/ic_launcher"\n        android:roundIcon="@mipmap/ic_launcher_round"',
               );
             }
+            text = text.replaceAll(
+              RegExp(r'android:name="[A-Za-z0-9_.]+\.MainActivity"'),
+              'android:name=".MainActivity"',
+            );
             f.writeAsStringSync(text);
           }
           EOF
           dart fix_manifest.dart
+          rm -f fix_manifest.dart
+
+      - name: Set Android Package ID (com.mservice.admin)
+        run: |
+          cat << 'EOF' > set_package_id.dart
+          import 'dart:io';
+
+          void main() {
+            const targetId = 'com.mservice.admin';
+            final targetSubPath = targetId.replaceAll('.', '/');
+
+            // 1. Жёстко задаём namespace и applicationId в build.gradle.kts / build.gradle
+            final kts = File('android/app/build.gradle.kts');
+            final gradle = File('android/app/build.gradle');
+            if (kts.existsSync()) {
+              var text = kts.readAsStringSync();
+              text = text.replaceAll(
+                RegExp(r'namespace\s*=\s*"[^"]*"'),
+                'namespace = "$targetId"',
+              );
+              text = text.replaceAll(
+                RegExp(r'applicationId\s*=\s*"[^"]*"'),
+                'applicationId = "$targetId"',
+              );
+              if (!text.contains('namespace = "$targetId"') ||
+                  !text.contains('applicationId = "$targetId"')) {
+                stderr.writeln('ERROR: Failed to set namespace/applicationId in build.gradle.kts');
+                exit(1);
+              }
+              kts.writeAsStringSync(text);
+            } else if (gradle.existsSync()) {
+              var text = gradle.readAsStringSync();
+              text = text.replaceAll(
+                RegExp(r'''namespace\s+["'][^"']*["']'''),
+                'namespace "$targetId"',
+              );
+              text = text.replaceAll(
+                RegExp(r'''applicationId\s+["'][^"']*["']'''),
+                'applicationId "$targetId"',
+              );
+              if (!text.contains('namespace "$targetId"') ||
+                  !text.contains('applicationId "$targetId"')) {
+                stderr.writeln('ERROR: Failed to set namespace/applicationId in build.gradle');
+                exit(1);
+              }
+              gradle.writeAsStringSync(text);
+            } else {
+              stderr.writeln('ERROR: Neither build.gradle.kts nor build.gradle found');
+              exit(1);
+            }
+
+            // 2. Обновляем package и переносим MainActivity.kt / MainActivity.java в .../com/mservice/admin/
+            int movedCount = 0;
+            for (final lang in ['kotlin', 'java']) {
+              final rootDir = Directory('android/app/src/main/$lang');
+              if (!rootDir.existsSync()) continue;
+              final files = rootDir
+                  .listSync(recursive: true)
+                  .whereType<File>()
+                  .where((f) {
+                final name = f.uri.pathSegments.last;
+                return name == 'MainActivity.kt' || name == 'MainActivity.java';
+              }).toList();
+
+              for (final srcFile in files) {
+                final fileName = srcFile.uri.pathSegments.last;
+                final isJava = fileName.endsWith('.java');
+                var content = srcFile.readAsStringSync();
+                final pkgLine = isJava ? 'package $targetId;' : 'package $targetId';
+                if (RegExp(r'^package\s+[^\r\n]+', multiLine: true).hasMatch(content)) {
+                  content = content.replaceFirst(
+                    RegExp(r'^package\s+[^\r\n]+', multiLine: true),
+                    pkgLine,
+                  );
+                } else {
+                  content = '$pkgLine\n\n$content';
+                }
+
+                final destDir = Directory('android/app/src/main/$lang/$targetSubPath');
+                destDir.createSync(recursive: true);
+                final destFile = File('${destDir.path}/$fileName');
+                destFile.writeAsStringSync(content);
+
+                if (srcFile.absolute.path != destFile.absolute.path) {
+                  srcFile.deleteSync();
+                  var parent = srcFile.parent;
+                  while (parent.absolute.path != rootDir.absolute.path) {
+                    if (parent.existsSync() && parent.listSync().isEmpty) {
+                      parent.deleteSync();
+                      parent = parent.parent;
+                    } else {
+                      break;
+                    }
+                  }
+                }
+                movedCount++;
+              }
+            }
+            if (movedCount == 0) {
+              stderr.writeln('ERROR: MainActivity.kt / MainActivity.java not found!');
+              exit(1);
+            }
+
+            // 3. Проверка AndroidManifest.xml (POST_NOTIFICATIONS и .MainActivity)
+            final manifest = File('android/app/src/main/AndroidManifest.xml').readAsStringSync();
+            if (!manifest.contains('android.permission.POST_NOTIFICATIONS') ||
+                !manifest.contains('android:name=".MainActivity"')) {
+              stderr.writeln('ERROR: AndroidManifest.xml missing POST_NOTIFICATIONS or .MainActivity!');
+              exit(1);
+            }
+          }
+          EOF
+          dart set_package_id.dart
+          rm -f set_package_id.dart
+
+          echo "=== Verified Android Package ID (M-Service-CRM-2.0) ==="
+          grep -E 'namespace|applicationId' android/app/build.gradle* || true
+          find android/app/src/main -name 'MainActivity.*' -exec sh -c 'echo "File: $1"; grep "^package " "$1"' _ {} \;
+          grep -E 'android:label|POST_NOTIFICATIONS|\.MainActivity' android/app/src/main/AndroidManifest.xml || true
 
       - name: Apply Brand Android Icons (MService CRM)
         run: |
@@ -144,6 +270,11 @@ jobs:
               echo "$GOOGLE_SERVICES" | tr -d '\n\r ' | base64 -d > android/app/google-services.json
             else
               echo "$GOOGLE_SERVICES" > android/app/google-services.json
+            fi
+            echo "=== google-services.json package_name check ==="
+            grep -o '"package_name"[[:space:]]*:[[:space:]]*"[^"]*"' android/app/google-services.json || true
+            if ! grep -q '"com.mservice.admin"' android/app/google-services.json; then
+              echo "::warning::GOOGLE_SERVICES_JSON не содержит package_name com.mservice.admin (используется Pure Dart firebase_options.dart)"
             fi
           fi
 
