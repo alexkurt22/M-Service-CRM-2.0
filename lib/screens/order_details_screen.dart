@@ -3440,7 +3440,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                           style: TextStyle(
                                             fontSize: 12,
                                             fontWeight: FontWeight.w800,
-                                            color: context.appColors.success[900],
+                                            color: context.appColors.success,
                                           ),
                                         ),
                                       );
@@ -4141,7 +4141,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                                         fontSize: 12,
                                                         fontWeight:
                                                             FontWeight.w900,
-                                                        color: context.appColors.success[900],
+                                                        color: context.appColors.success,
                                                       ),
                                                     ),
                                                   ),
