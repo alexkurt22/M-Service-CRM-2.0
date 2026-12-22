@@ -115,7 +115,7 @@ class _ImportClientsScreenState extends State<ImportClientsScreen> {
           );
         } else {
            ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Не удалось найти контакты в файле'), backgroundColor: Colors.orange)
+            SnackBar(content: Text('Не удалось найти контакты в файле'), backgroundColor: context.appColors.warning)
           );
         }
       }
@@ -259,10 +259,10 @@ class _ImportClientsScreenState extends State<ImportClientsScreen> {
                   Navigator.pop(context); 
                   Navigator.pop(context); 
                 },
-                child: const Text('Просто выйти', style: TextStyle(color: Colors.grey)),
+                child: Text('Просто выйти', style: TextStyle(color: context.appColors.textSecondary)),
               ),
               ElevatedButton.icon(
-                style: ElevatedButton.styleFrom(backgroundColor: Colors.blue[600]),
+                style: ElevatedButton.styleFrom(backgroundColor: context.appColors.accent),
                 icon: const Icon(Icons.share, color: Colors.white, size: 18),
                 label: const Text('Поделиться', style: TextStyle(color: Colors.white)),
                 onPressed: () async {

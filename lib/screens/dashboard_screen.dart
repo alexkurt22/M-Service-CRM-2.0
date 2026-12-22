@@ -336,13 +336,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
           actions: [
             TextButton(
               onPressed: () => Navigator.of(context).pop(false),
-              child: const Text('Отмена', style: TextStyle(color: Colors.grey)),
+              child: Text('Отмена', style: TextStyle(color: context.appColors.textSecondary)),
             ),
             TextButton(
               onPressed: () => Navigator.of(context).pop(true),
-              child: const Text('Выйти',
+              child: Text('Выйти',
                   style: TextStyle(
-                      color: Colors.red, fontWeight: FontWeight.bold)),
+                      color: context.appColors.danger, fontWeight: FontWeight.bold)),
             ),
           ],
         );
@@ -1126,13 +1126,17 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 context,
                 MaterialPageRoute(builder: (_) => const TeamChatsListScreen()),
               ),
-              backgroundColor: isDark ? c.surfaceSubtle : const Color(0xFF1E2229),
-              foregroundColor: Colors.white,
+              backgroundColor: c.surface,
+              foregroundColor: c.textPrimary,
               elevation: 2,
-              icon: const Icon(Icons.groups_outlined),
-              label: const Text(
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+                side: BorderSide(color: c.border, width: 1.2),
+              ),
+              icon: Icon(Icons.groups_outlined, color: c.accentText),
+              label: Text(
                 'Чат команды',
-                style: TextStyle(fontWeight: FontWeight.w600),
+                style: TextStyle(fontWeight: FontWeight.w600, color: c.textPrimary),
               ),
             ),
           ),

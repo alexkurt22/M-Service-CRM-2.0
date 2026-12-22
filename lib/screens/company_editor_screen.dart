@@ -103,27 +103,26 @@ class _CompanyEditorScreenState extends State<CompanyEditorScreen> {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: Theme.of(context).cardColor,
-        title: Text(index == null ? 'Новый вопрос' : 'Редактировать', style: TextStyle(color: isDark ? Colors.white : Colors.black87)),
+        title: Text(index == null ? 'Новый вопрос' : 'Редактировать', style: TextStyle(color: context.appColors.textPrimary)),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             TextField(
               controller: qController,
-              style: TextStyle(color: isDark ? Colors.white : Colors.black87),
-              decoration: const InputDecoration(labelText: 'Вопрос', border: OutlineInputBorder()),
+              style: TextStyle(color: context.appColors.textPrimary),
+              decoration: const InputDecoration(labelText: 'Вопрос'),
             ),
             const SizedBox(height: 12),
             TextField(
               controller: aController,
               maxLines: 3,
-              style: TextStyle(color: isDark ? Colors.white : Colors.black87),
-              decoration: const InputDecoration(labelText: 'Ответ', border: OutlineInputBorder()),
+              style: TextStyle(color: context.appColors.textPrimary),
+              decoration: const InputDecoration(labelText: 'Ответ'),
             ),
           ],
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Отмена', style: TextStyle(color: Colors.grey))),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text('Отмена', style: TextStyle(color: context.appColors.textSecondary))),
           ElevatedButton(
             onPressed: () {
               if (qController.text.trim().isEmpty || aController.text.trim().isEmpty) return;

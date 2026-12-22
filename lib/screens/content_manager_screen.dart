@@ -73,7 +73,6 @@ class _ContentManagerScreenState extends State<ContentManagerScreen> {
       context: context,
       isScrollControlled: true,
       useSafeArea: true, 
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
       builder: (ctx) => StatefulBuilder(
         builder: (context, setSheetState) {
@@ -91,10 +90,10 @@ class _ContentManagerScreenState extends State<ContentManagerScreen> {
                     Container(
                       margin: const EdgeInsets.symmetric(horizontal: 140),
                       height: 4,
-                      decoration: BoxDecoration(color: Colors.grey[400], borderRadius: BorderRadius.circular(2)),
+                      decoration: BoxDecoration(color: context.appColors.textSecondary, borderRadius: BorderRadius.circular(2)),
                     ),
                     const SizedBox(height: 16),
-                    Text('Создание публикации', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black87), textAlign: TextAlign.center),
+                    Text('Создание публикации', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: context.appColors.textPrimary), textAlign: TextAlign.center),
                     const SizedBox(height: 16),
 
                     SingleChildScrollView(
@@ -102,22 +101,22 @@ class _ContentManagerScreenState extends State<ContentManagerScreen> {
                       child: Row(
                         children: [
                           Radio<String>(
-                            value: 'Акция', groupValue: selectedType, activeColor: Colors.orange,
+                            value: 'Акция', groupValue: selectedType, activeColor: context.appColors.warning,
                             onChanged: (val) => setSheetState(() => selectedType = val!),
                           ),
-                          Text('Акция', style: TextStyle(color: isDark ? Colors.white : Colors.black87)),
+                          Text('Акция', style: TextStyle(color: context.appColors.textPrimary)),
                           const SizedBox(width: 8),
                           Radio<String>(
-                            value: 'Новость', groupValue: selectedType, activeColor: Colors.blue,
+                            value: 'Новость', groupValue: selectedType, activeColor: context.appColors.accentText,
                             onChanged: (val) => setSheetState(() => selectedType = val!),
                           ),
-                          Text('Новость', style: TextStyle(color: isDark ? Colors.white : Colors.black87)),
+                          Text('Новость', style: TextStyle(color: context.appColors.textPrimary)),
                           const SizedBox(width: 8),
                           Radio<String>(
-                            value: 'Конкурс', groupValue: selectedType, activeColor: Colors.pink,
+                            value: 'Конкурс', groupValue: selectedType, activeColor: context.appColors.accentText,
                             onChanged: (val) => setSheetState(() => selectedType = val!),
                           ),
-                          Text('Конкурс', style: TextStyle(color: isDark ? Colors.white : Colors.black87)),
+                          Text('Конкурс', style: TextStyle(color: context.appColors.textPrimary)),
                         ],
                       ),
                     ),
@@ -125,17 +124,15 @@ class _ContentManagerScreenState extends State<ContentManagerScreen> {
                     const SizedBox(height: 12),
                     TextField(
                       controller: titleController,
-                      style: TextStyle(color: isDark ? Colors.white : Colors.black87, fontWeight: FontWeight.bold),
+                      style: TextStyle(color: context.appColors.textPrimary, fontWeight: FontWeight.bold),
                       decoration: InputDecoration(
                         labelText: 'Броский заголовок',
-                        labelStyle: TextStyle(color: isDark ? Colors.white54 : Colors.grey[700]),
-                        border: const OutlineInputBorder(),
                       ),
                     ),
                     const SizedBox(height: 12),
 
                     Container(
-                      decoration: BoxDecoration(color: isDark ? Colors.grey[800] : Colors.blueGrey[50], borderRadius: BorderRadius.circular(8)),
+                      decoration: BoxDecoration(color: context.appColors.surfaceSubtle, borderRadius: BorderRadius.circular(8)),
                       padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
                       child: Row(
                         children: [
@@ -150,12 +147,10 @@ class _ContentManagerScreenState extends State<ContentManagerScreen> {
 
                     TextField(
                       controller: contentController,
-                      style: TextStyle(color: isDark ? Colors.white : Colors.black87),
+                      style: TextStyle(color: context.appColors.textPrimary),
                       decoration: InputDecoration(
                         labelText: 'Основной текст статьи',
                         alignLabelWithHint: true,
-                        labelStyle: TextStyle(color: isDark ? Colors.white54 : Colors.grey[700]),
-                        border: const OutlineInputBorder(),
                         helperText: 'Используйте панель выше для форматирования',
                       ),
                       maxLines: 6,
@@ -186,30 +181,30 @@ class _ContentManagerScreenState extends State<ContentManagerScreen> {
                     ],
 
                     const SizedBox(height: 24),
-                    Text('НАСТРОЙКИ ИНТЕРАКТИВА', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: isDark ? Colors.white70 : Colors.blueGrey, letterSpacing: 1.2)),
+                    Text('НАСТРОЙКИ ИНТЕРАКТИВА', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: context.appColors.textSecondary, letterSpacing: 1.2)),
                     const SizedBox(height: 8),
                     SwitchListTile(
-                      title: Text('Разрешить лайки', style: TextStyle(color: isDark ? Colors.white : Colors.black87)),
+                      title: Text('Разрешить лайки', style: TextStyle(color: context.appColors.textPrimary)),
                       value: allowLikes,
                       onChanged: (val) => setSheetState(() => allowLikes = val),
                     ),
                     SwitchListTile(
-                      title: Text('Разрешить комментарии', style: TextStyle(color: isDark ? Colors.white : Colors.black87)),
+                      title: Text('Разрешить комментарии', style: TextStyle(color: context.appColors.textPrimary)),
                       value: allowComments,
                       onChanged: (val) => setSheetState(() => allowComments = val),
                     ),
                     SwitchListTile(
-                      title: Text('Разрешить делиться ссылкой', style: TextStyle(color: isDark ? Colors.white : Colors.black87)),
+                      title: Text('Разрешить делиться ссылкой', style: TextStyle(color: context.appColors.textPrimary)),
                       subtitle: const Text('Важно для конкурсов!', style: TextStyle(fontSize: 12)),
                       value: allowSharing,
                       onChanged: (val) => setSheetState(() => allowSharing = val),
                     ),
 
                     const SizedBox(height: 16),
-                    Text('ГОЛОСОВАНИЕ / ОПРОС', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: isDark ? Colors.white70 : Colors.blueGrey, letterSpacing: 1.2)),
+                    Text('ГОЛОСОВАНИЕ / ОПРОС', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: context.appColors.textSecondary, letterSpacing: 1.2)),
                     const SizedBox(height: 8),
                     SwitchListTile(
-                      title: Text('Прикрепить опрос', style: TextStyle(fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black87)),
+                      title: Text('Прикрепить опрос', style: TextStyle(fontWeight: FontWeight.bold, color: context.appColors.textPrimary)),
                       value: hasPoll,
                       onChanged: (val) => setSheetState(() => hasPoll = val),
                     ),
@@ -218,20 +213,18 @@ class _ContentManagerScreenState extends State<ContentManagerScreen> {
                       Container(
                         padding: const EdgeInsets.all(12),
                         decoration: BoxDecoration(
-                          color: isDark ? Colors.deepPurple[900]!.withOpacity(0.2) : Colors.deepPurple[50],
+                          color: context.appColors.accent.withOpacity(0.12),
                           borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: isDark ? Colors.deepPurple[700]! : Colors.deepPurple[200]!)
+                          border: Border.all(color: context.appColors.accent.withOpacity(0.35))
                         ),
                         child: Column(
                           children: [
                             TextField(
                               controller: pollQuestionController,
-                              style: TextStyle(color: isDark ? Colors.white : Colors.black87, fontWeight: FontWeight.bold),
+                              style: TextStyle(color: context.appColors.textPrimary, fontWeight: FontWeight.bold),
                               decoration: InputDecoration(
                                 labelText: 'Текст вопроса (напр., Кто победит?)',
-                                labelStyle: TextStyle(color: isDark ? Colors.white54 : Colors.grey[700]),
                                 filled: true,
-                                fillColor: isDark ? Colors.grey[800] : Colors.white,
                                 border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide.none),
                               ),
                             ),
@@ -245,12 +238,10 @@ class _ContentManagerScreenState extends State<ContentManagerScreen> {
                                     Expanded(
                                       child: TextField(
                                         controller: entry.value,
-                                        style: TextStyle(color: isDark ? Colors.white : Colors.black87),
+                                        style: TextStyle(color: context.appColors.textPrimary),
                                         decoration: InputDecoration(
                                           labelText: 'Вариант ответа ${index + 1}',
-                                          labelStyle: TextStyle(color: isDark ? Colors.white54 : Colors.grey[700]),
                                           filled: true,
-                                          fillColor: isDark ? Colors.grey[800] : Colors.white,
                                           border: OutlineInputBorder(borderRadius: BorderRadius.circular(8), borderSide: BorderSide.none),
                                         ),
                                       ),
@@ -275,8 +266,8 @@ class _ContentManagerScreenState extends State<ContentManagerScreen> {
                                   pollOptionsControllers.add(TextEditingController());
                                 });
                               }, 
-                              icon: const Icon(Icons.add, color: Colors.deepPurple), 
-                              label: const Text('Добавить вариант', style: TextStyle(color: Colors.deepPurple, fontWeight: FontWeight.bold))
+                              icon: Icon(Icons.add, color: context.appColors.accentText), 
+                              label: Text('Добавить вариант', style: TextStyle(color: context.appColors.accentText, fontWeight: FontWeight.bold))
                             )
                           ],
                         ),
@@ -287,7 +278,7 @@ class _ContentManagerScreenState extends State<ContentManagerScreen> {
                     ElevatedButton(
                       style: ElevatedButton.styleFrom(
                         padding: const EdgeInsets.symmetric(vertical: 16),
-                        backgroundColor: selectedType == 'Акция' ? Colors.orange[600] : (selectedType == 'Конкурс' ? Colors.pink[600] : Colors.blue[600]),
+                        backgroundColor: selectedType == 'Акция' ? context.appColors.warning : (selectedType == 'Конкурс' ? context.appColors.accent : context.appColors.accent),
                         foregroundColor: Colors.white,
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                       ),
@@ -388,7 +379,7 @@ class _ContentManagerScreenState extends State<ContentManagerScreen> {
       });
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text(!currentStatus ? 'Пост снова виден клиентам' : 'Пост скрыт от клиентов'),
-        backgroundColor: !currentStatus ? Colors.green : Colors.orange,
+        backgroundColor: !currentStatus ? Colors.green : context.appColors.warning,
         duration: const Duration(seconds: 2),
       ));
     } catch (e) {
@@ -425,11 +416,11 @@ class _ContentManagerScreenState extends State<ContentManagerScreen> {
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(Icons.newspaper, size: 64, color: isDark ? Colors.grey[700] : Colors.blueGrey[200]),
+                  Icon(Icons.newspaper, size: 64, color: context.appColors.textSecondary.withOpacity(0.55)),
                   const SizedBox(height: 16),
-                  Text('Лента пуста', style: TextStyle(color: isDark ? Colors.grey[400] : Colors.blueGrey[400], fontSize: 18, fontWeight: FontWeight.bold)),
+                  Text('Лента пуста', style: TextStyle(color: context.appColors.textSecondary, fontSize: 18, fontWeight: FontWeight.bold)),
                   const SizedBox(height: 8),
-                  Text('Создайте первый пост, акцию или опрос!', style: TextStyle(color: isDark ? Colors.grey[600] : Colors.blueGrey[300], fontSize: 14)),
+                  Text('Создайте первый пост, акцию или опрос!', style: TextStyle(color: isDark ? context.appColors.textSecondary : context.appColors.border, fontSize: 14)),
                 ],
               ),
             );
@@ -468,10 +459,10 @@ class _ContentManagerScreenState extends State<ContentManagerScreen> {
 
               return Card(
                 elevation: 2,
-                color: Theme.of(context).cardColor,
+                color: context.appColors.surface,
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(16),
-                  side: BorderSide(color: isDark ? Colors.grey[800]! : Colors.transparent)
+                  side: BorderSide(color: context.appColors.border)
                 ),
                 margin: const EdgeInsets.only(bottom: 16),
                 clipBehavior: Clip.antiAlias,
@@ -482,10 +473,10 @@ class _ContentManagerScreenState extends State<ContentManagerScreen> {
                       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                       decoration: BoxDecoration(
                         color: type == 'Акция' 
-                            ? (isDark ? Colors.orange[900]!.withOpacity(0.4) : Colors.orange[50]) 
+                            ? (isDark ? context.appColors.warning.withOpacity(0.4) : context.appColors.warning.withOpacity(0.12)) 
                             : (type == 'Конкурс' 
-                                ? (isDark ? Colors.pink[900]!.withOpacity(0.4) : Colors.pink[50]) 
-                                : (isDark ? Colors.blue[900]!.withOpacity(0.4) : Colors.blue[50])),
+                                ? (context.appColors.accent.withOpacity(0.12)) 
+                                : (isDark ? context.appColors.accent.withOpacity(0.4) : context.appColors.accent.withOpacity(0.12))),
                       ),
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -493,12 +484,12 @@ class _ContentManagerScreenState extends State<ContentManagerScreen> {
                           Row(
                             children: [
                               Icon(type == 'Акция' ? Icons.local_fire_department : (type == 'Конкурс' ? Icons.emoji_events : Icons.info), 
-                                color: type == 'Акция' ? Colors.deepOrange : (type == 'Конкурс' ? Colors.pink : Colors.blue), size: 20),
+                                color: type == 'Акция' ? context.appColors.warning : (type == 'Конкурс' ? context.appColors.accentText : context.appColors.accentText), size: 20),
                               const SizedBox(width: 8),
-                              Text(type.toUpperCase(), style: TextStyle(fontWeight: FontWeight.bold, color: type == 'Акция' ? Colors.deepOrange : (type == 'Конкурс' ? Colors.pink : Colors.blue), fontSize: 12, letterSpacing: 1.2)),
+                              Text(type.toUpperCase(), style: TextStyle(fontWeight: FontWeight.bold, color: type == 'Акция' ? context.appColors.warning : (type == 'Конкурс' ? context.appColors.accentText : context.appColors.accentText), fontSize: 12, letterSpacing: 1.2)),
                             ],
                           ),
-                          Text(dateStr, style: TextStyle(color: isDark ? Colors.white54 : Colors.blueGrey, fontSize: 12)),
+                          Text(dateStr, style: TextStyle(color: context.appColors.textSecondary, fontSize: 12)),
                         ],
                       ),
                     ),
@@ -529,13 +520,13 @@ class _ContentManagerScreenState extends State<ContentManagerScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(title, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18, color: isDark ? Colors.white : Colors.black87)),
+                          Text(title, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18, color: context.appColors.textPrimary)),
                           const SizedBox(height: 8),
                           Text(
                             content, 
                             maxLines: 3, 
                             overflow: TextOverflow.ellipsis,
-                            style: TextStyle(color: isDark ? Colors.white70 : Colors.grey[800], fontSize: 14, height: 1.4)
+                            style: TextStyle(color: context.appColors.textSecondary, fontSize: 14, height: 1.4)
                           ),
                         ],
                       ),
@@ -543,15 +534,15 @@ class _ContentManagerScreenState extends State<ContentManagerScreen> {
 
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                      color: isDark ? Colors.grey[850] : Colors.grey[100],
+                      color: context.appColors.surfaceSubtle,
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.spaceAround,
                         children: [
                           Row(children: [const Icon(Icons.favorite, color: Colors.red, size: 16), const SizedBox(width: 4), Text('$likes', style: const TextStyle(fontWeight: FontWeight.bold))]),
-                          Row(children: [const Icon(Icons.chat_bubble_outline, color: Colors.blue, size: 16), const SizedBox(width: 4), Text('$commentsCount', style: const TextStyle(fontWeight: FontWeight.bold))]),
+                          Row(children: [Icon(Icons.chat_bubble_outline, color: context.appColors.accentText, size: 16), const SizedBox(width: 4), Text('$commentsCount', style: const TextStyle(fontWeight: FontWeight.bold))]),
                           Row(children: [const Icon(Icons.share, color: Colors.green, size: 16), const SizedBox(width: 4), Text('$shares', style: const TextStyle(fontWeight: FontWeight.bold))]),
                           if (hasPoll)
-                            Row(children: [const Icon(Icons.poll, color: Colors.deepPurple, size: 16), const SizedBox(width: 4), Text('$pollVotes голосов', style: const TextStyle(fontWeight: FontWeight.bold))]),
+                            Row(children: [Icon(Icons.poll, color: context.appColors.accentText, size: 16), const SizedBox(width: 4), Text('$pollVotes голосов', style: const TextStyle(fontWeight: FontWeight.bold))]),
                         ],
                       ),
                     ),

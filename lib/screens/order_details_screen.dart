@@ -1041,11 +1041,10 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: Theme.of(context).cardColor,
         title: Text(
           _effectiveAddress.isEmpty ? 'Добавить адрес' : 'Изменить адрес',
           style: TextStyle(
-            color: isDark ? Colors.white : Colors.black87,
+            color: context.appColors.textPrimary,
             fontWeight: FontWeight.bold,
           ),
         ),
@@ -1053,17 +1052,16 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
           controller: addrCtrl,
           maxLines: 3,
           autofocus: true,
-          style: TextStyle(color: isDark ? Colors.white : Colors.black87),
+          style: TextStyle(color: context.appColors.textPrimary),
           decoration: const InputDecoration(
             labelText: 'Адрес клиента',
             hintText: 'Например: 11 мкр, дом 15, кв 42',
-            border: OutlineInputBorder(),
           ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: const Text('Отмена', style: TextStyle(color: Colors.grey)),
+            child: Text('Отмена', style: TextStyle(color: context.appColors.textSecondary)),
           ),
           ElevatedButton(
             onPressed: () async {
@@ -1126,11 +1124,10 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: Theme.of(context).cardColor,
         title: Text(
           'Редактировать заказ',
           style: TextStyle(
-            color: isDark ? Colors.white : Colors.black87,
+            color: context.appColors.textPrimary,
             fontWeight: FontWeight.bold,
           ),
         ),
@@ -1141,7 +1138,6 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
               controller: deviceCtrl,
               decoration: const InputDecoration(
                 labelText: 'Устройство / Категория',
-                border: OutlineInputBorder(),
               ),
             ),
             const SizedBox(height: 12),
@@ -1149,7 +1145,6 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
               controller: problemCtrl,
               decoration: const InputDecoration(
                 labelText: 'Суть работы / Проблема',
-                border: OutlineInputBorder(),
               ),
               maxLines: 3,
             ),
@@ -1158,7 +1153,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: const Text('Отмена', style: TextStyle(color: Colors.grey)),
+            child: Text('Отмена', style: TextStyle(color: context.appColors.textSecondary)),
           ),
           ElevatedButton(
             onPressed: () async {
@@ -1220,7 +1215,6 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
 
     showModalBottomSheet(
       context: context,
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
@@ -1238,7 +1232,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
               width: 40,
               height: 4,
               decoration: BoxDecoration(
-                color: Colors.grey[400],
+                color: context.appColors.textSecondary,
                 borderRadius: BorderRadius.circular(2),
               ),
             ),
@@ -1247,19 +1241,19 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
               style: TextStyle(
                 fontSize: 18,
                 fontWeight: FontWeight.bold,
-                color: isDark ? Colors.white : Colors.black87,
+                color: context.appColors.textPrimary,
               ),
             ),
             const SizedBox(height: 16),
             ListTile(
               leading: CircleAvatar(
-                backgroundColor: Colors.orange[600],
+                backgroundColor: context.appColors.warning,
                 child: const Icon(Icons.engineering, color: Colors.white),
               ),
               title: Text(
                 'Выбрать мастера из базы',
                 style: TextStyle(
-                  color: isDark ? Colors.white : Colors.black87,
+                  color: context.appColors.textPrimary,
                   fontWeight: FontWeight.bold,
                 ),
               ),
@@ -1271,7 +1265,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                 _showMasterListDialog();
               },
             ),
-            Divider(color: isDark ? Colors.grey[800] : Colors.grey[300]),
+            Divider(color: context.appColors.border),
             ListTile(
               leading: const CircleAvatar(
                 backgroundColor: Colors.green,
@@ -1280,7 +1274,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
               title: Text(
                 'Отправить во внешний мессенджер',
                 style: TextStyle(
-                  color: isDark ? Colors.white : Colors.black87,
+                  color: context.appColors.textPrimary,
                   fontWeight: FontWeight.bold,
                 ),
               ),
@@ -1291,13 +1285,13 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
             ),
             ListTile(
               leading: CircleAvatar(
-                backgroundColor: Colors.blue[600],
+                backgroundColor: context.appColors.accent,
                 child: const Icon(Icons.copy, color: Colors.white),
               ),
               title: Text(
                 'Скопировать текст заказа',
                 style: TextStyle(
-                  color: isDark ? Colors.white : Colors.black87,
+                  color: context.appColors.textPrimary,
                   fontWeight: FontWeight.bold,
                 ),
               ),
@@ -1305,9 +1299,9 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                 Navigator.pop(ctx);
                 Clipboard.setData(ClipboardData(text: orderText));
                 ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
+                  SnackBar(
                     content: Text('Текст скопирован!'),
-                    backgroundColor: Colors.blue,
+                    backgroundColor: context.appColors.accentText,
                   ),
                 );
               },
@@ -1451,7 +1445,6 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
               autofocus: true,
               decoration: const InputDecoration(
                 labelText: 'Причина отмены *',
-                border: OutlineInputBorder(),
               ),
             ),
             if (!isStore) ...[
@@ -1462,7 +1455,6 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                     const TextInputType.numberWithOptions(decimal: true),
                 decoration: const InputDecoration(
                   labelText: 'Сумма за вызов (необязательно)',
-                  border: OutlineInputBorder(),
                 ),
               ),
             ],
@@ -1473,7 +1465,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
-                  color: Colors.orange[800],
+                  color: context.appColors.warning,
                 ),
               ),
             ],
@@ -1482,7 +1474,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: const Text('Назад', style: TextStyle(color: Colors.grey)),
+            child: Text('Назад', style: TextStyle(color: context.appColors.textSecondary)),
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(
@@ -1921,9 +1913,9 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
           context: context,
           barrierDismissible: false,
           builder: (ctx) => AlertDialog(
-            title: const Row(
+            title: Row(
               children: [
-                Icon(Icons.notifications_active, color: Colors.orange),
+                Icon(Icons.notifications_active, color: context.appColors.warning),
                 SizedBox(width: 8),
                 Text('Напоминание'),
               ],
@@ -1934,7 +1926,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(ctx, false),
-                child: const Text('Не надо', style: TextStyle(color: Colors.grey)),
+                child: Text('Не надо', style: TextStyle(color: context.appColors.textSecondary)),
               ),
               ElevatedButton(
                 onPressed: () => Navigator.pop(ctx, true),
@@ -2022,7 +2014,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                     const SizedBox(height: 16),
                     ...List.generate(_options.length, (index) {
                       return Card(
-                        color: Colors.blueGrey.withOpacity(0.1),
+                        color: context.appColors.textSecondary.withOpacity(0.1),
                         margin: const EdgeInsets.only(bottom: 12),
                         child: Padding(
                           padding: const EdgeInsets.all(12),
@@ -2054,7 +2046,6 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                 controller: _options[index]['description'],
                                 decoration: const InputDecoration(
                                   labelText: 'Что делаем',
-                                  border: OutlineInputBorder(),
                                 ),
                                 maxLines: 2,
                               ),
@@ -2064,7 +2055,6 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                 keyboardType: TextInputType.number,
                                 decoration: const InputDecoration(
                                   labelText: 'Цена (TMT)',
-                                  border: OutlineInputBorder(),
                                 ),
                               ),
                             ],
@@ -2084,7 +2074,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                     ElevatedButton(
                       style: ElevatedButton.styleFrom(
                         padding: const EdgeInsets.symmetric(vertical: 16),
-                        backgroundColor: Colors.orange,
+                        backgroundColor: context.appColors.warning,
                         foregroundColor: Colors.white,
                       ),
                       onPressed: () async {
@@ -2180,7 +2170,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
             style: TextStyle(
               fontSize: 16,
               fontWeight: FontWeight.bold,
-              color: isDark ? Colors.white70 : Colors.blueGrey,
+              color: context.appColors.textSecondary,
             ),
           ),
           const SizedBox(height: 12),
@@ -2234,18 +2224,17 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
         ((_orderData['bonuses_used'] ?? 0) as num?)?.toInt() ?? 0;
     final double totalPrice = parseStorePrice(_orderData['price']);
 
+    final c = context.appColors;
     return Padding(
       padding: const EdgeInsets.only(top: 12),
       child: Container(
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
-          color: isDark
-              ? Colors.brown[900]?.withOpacity(0.28)
-              : Colors.brown[50],
-          borderRadius: BorderRadius.circular(12),
+          color: c.surfaceSubtle,
+          borderRadius: BorderRadius.circular(AppTheme.radiusCard),
           border: Border.all(
-            color: Colors.brown.withOpacity(0.45),
-            width: 1.2,
+            color: c.border,
+            width: 1,
           ),
         ),
         child: Column(
@@ -2254,18 +2243,18 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
             Row(
               children: [
                 Icon(
-                  Icons.local_mall,
+                  Icons.local_mall_outlined,
                   size: 19,
-                  color: isDark ? Colors.amber[300] : Colors.brown[700],
+                  color: c.accentText,
                 ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
                     'Состав заказа из магазина (${items.length})',
-                    style: TextStyle(
-                      fontWeight: FontWeight.bold,
-                      fontSize: 14,
-                      color: isDark ? Colors.amber[200] : Colors.brown[900],
+                    style: AppTheme.displayStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 14.5,
+                      color: c.textPrimary,
                     ),
                   ),
                 ),
@@ -2273,15 +2262,15 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                   padding:
                       const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                   decoration: BoxDecoration(
-                    color: Colors.blue.withOpacity(0.18),
+                    color: c.accent.withOpacity(0.14),
                     borderRadius: BorderRadius.circular(6),
                   ),
                   child: Text(
                     deliveryLabel,
                     style: TextStyle(
                       fontSize: 11,
-                      fontWeight: FontWeight.bold,
-                      color: Colors.blue[700],
+                      fontWeight: FontWeight.w700,
+                      color: c.accentText,
                     ),
                   ),
                 ),
@@ -2303,10 +2292,10 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                 return Container(
                   margin: const EdgeInsets.only(bottom: 8),
                   decoration: BoxDecoration(
-                    color: Theme.of(context).cardColor,
+                    color: context.appColors.surface,
                     borderRadius: BorderRadius.circular(10),
                     border: Border.all(
-                      color: isDark ? Colors.grey[800]! : Colors.grey.shade200,
+                      color: context.appColors.border,
                     ),
                   ),
                   child: InkWell(
@@ -2339,26 +2328,24 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                     fontWeight: FontWeight.bold,
                                     fontSize: 14,
                                     color:
-                                        isDark ? Colors.white : Colors.black87,
+                                        context.appColors.textPrimary,
                                   ),
                                 ),
                               ),
                               const SizedBox(width: 6),
                               Text(
                                 '${formatStorePrice(lineSum)} TMT',
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w900,
+                                style: AppTheme.displayStyle(
+                                  fontWeight: FontWeight.w800,
                                   fontSize: 14,
-                                  color: Colors.green,
+                                  color: c.success,
                                 ),
                               ),
                               const SizedBox(width: 4),
                               Icon(
                                 Icons.open_in_new,
                                 size: 15,
-                                color: isDark
-                                    ? Colors.blue[300]
-                                    : Colors.blue[700],
+                                color: context.appColors.accentText,
                               ),
                             ],
                           ),
@@ -2371,9 +2358,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                 '$qty шт. × ${formatStorePrice(unitPrice)} TMT',
                                 style: TextStyle(
                                   fontSize: 12,
-                                  color: isDark
-                                      ? Colors.white70
-                                      : Colors.blueGrey[700],
+                                  color: context.appColors.textSecondary,
                                 ),
                               ),
                               if (cond == 'Б/У')
@@ -2381,7 +2366,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                   padding: const EdgeInsets.symmetric(
                                       horizontal: 5, vertical: 1),
                                   decoration: BoxDecoration(
-                                    color: Colors.orange[800],
+                                    color: context.appColors.warning,
                                     borderRadius: BorderRadius.circular(4),
                                   ),
                                   child: const Text(
@@ -2396,8 +2381,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                               if (barcode.isNotEmpty)
                                 Text(
                                   'Арт: $barcode',
-                                  style: const TextStyle(
-                                      fontSize: 11, color: Colors.grey),
+                                  style: TextStyle(
+                                      fontSize: 11, color: context.appColors.textSecondary),
                                 ),
                             ],
                           ),
@@ -2408,13 +2393,13 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                             padding: const EdgeInsets.symmetric(
                                 horizontal: 8, vertical: 5),
                             decoration: BoxDecoration(
-                              color: Colors.deepOrange.withOpacity(0.10),
+                              color: context.appColors.warning.withOpacity(0.10),
                               borderRadius: BorderRadius.circular(6),
                             ),
                             child: Row(
                               children: [
-                                const Icon(Icons.lock_outline,
-                                    size: 13, color: Colors.deepOrange),
+                                Icon(Icons.lock_outline,
+                                    size: 13, color: context.appColors.warning),
                                 const SizedBox(width: 6),
                                 Expanded(
                                   child: Text(
@@ -2422,9 +2407,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                     style: TextStyle(
                                       fontSize: 11,
                                       fontWeight: FontWeight.w600,
-                                      color: isDark
-                                          ? Colors.orange[200]
-                                          : Colors.deepOrange[900],
+                                      color: context.appColors.warning,
                                     ),
                                   ),
                                 ),
@@ -2445,7 +2428,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                 style: TextStyle(
                   fontSize: 12,
                   fontStyle: FontStyle.italic,
-                  color: isDark ? Colors.white70 : Colors.black87,
+                  color: context.appColors.textSecondary,
                 ),
               ),
             ],
@@ -2454,11 +2437,11 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
               Container(
                 padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
-                  color: Theme.of(context).cardColor,
+                  color: context.appColors.surface,
                   borderRadius: BorderRadius.circular(10),
                   border: Border.all(
                     color: bonusesUsed > 0
-                        ? Colors.orange.withOpacity(0.5)
+                        ? context.appColors.warning.withOpacity(0.5)
                         : Colors.green.withOpacity(0.35),
                   ),
                 ),
@@ -2471,9 +2454,10 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                             style: TextStyle(fontSize: 13)),
                         Text(
                           '${formatStorePrice(_orderTotalPrice > 0 ? _orderTotalPrice : subtotal)} TMT',
-                          style: const TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.bold,
+                          style: AppTheme.displayStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                            color: c.textPrimary,
                           ),
                         ),
                       ],
@@ -2490,8 +2474,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                             style: TextStyle(
                               fontSize: 13,
                               color: _orderData['bonuses_refunded'] == true
-                                  ? Colors.grey
-                                  : Colors.orange[700],
+                                  ? context.appColors.textSecondary
+                                  : context.appColors.warning,
                             ),
                           ),
                           Text(
@@ -2502,8 +2486,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                               fontSize: 14,
                               fontWeight: FontWeight.bold,
                               color: _orderData['bonuses_refunded'] == true
-                                  ? Colors.grey
-                                  : Colors.orange[700],
+                                  ? context.appColors.textSecondary
+                                  : context.appColors.warning,
                             ),
                           ),
                         ],
@@ -2526,10 +2510,10 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                           _orderCashDue < 0.009
                               ? '0 TMT (бонусами)'
                               : '${formatStorePrice(_orderCashDue)} TMT',
-                          style: const TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w900,
-                            color: Colors.green,
+                          style: AppTheme.displayStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w800,
+                            color: c.success,
                           ),
                         ),
                       ],
@@ -2564,7 +2548,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
             style: TextStyle(
               fontSize: 13,
               fontWeight: FontWeight.bold,
-              color: isDark ? Colors.white70 : Colors.blueGrey,
+              color: context.appColors.textSecondary,
             ),
           ),
           const SizedBox(height: 8),
@@ -2605,7 +2589,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
         margin: const EdgeInsets.only(top: 16),
         padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
-          color: isDark ? Colors.red[900]?.withOpacity(0.35) : Colors.red[50],
+          color: context.appColors.danger.withOpacity(0.12),
           borderRadius: BorderRadius.circular(12),
           border: Border.all(color: Colors.red, width: 1.5),
         ),
@@ -2625,7 +2609,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                         style: TextStyle(
                           fontWeight: FontWeight.w900,
                           fontSize: 15,
-                          color: isDark ? Colors.red[200] : Colors.red[800],
+                          color: context.appColors.danger,
                         ),
                       ),
                       const SizedBox(height: 2),
@@ -2633,7 +2617,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                         'Оплачено деньгами ${formatOrderAmount(paid)} из ${formatOrderAmount(cashDue)} TMT${bonusesUsed > 0 ? ' • Бонусами: $bonusesUsed' : ''}',
                         style: TextStyle(
                           fontSize: 12,
-                          color: isDark ? Colors.white70 : Colors.red[700],
+                          color: isDark ? context.appColors.textSecondary : Colors.red[700],
                         ),
                       ),
                     ],
@@ -2676,7 +2660,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         decoration: BoxDecoration(
           color:
-              isDark ? Colors.green[900]?.withOpacity(0.25) : Colors.green[50],
+              context.appColors.success.withOpacity(0.12),
           borderRadius: BorderRadius.circular(10),
           border: Border.all(color: Colors.green.withOpacity(0.4)),
         ),
@@ -2690,7 +2674,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
-                  color: isDark ? Colors.green[300] : Colors.green[800],
+                  color: context.appColors.success,
                 ),
               ),
             ),
@@ -2763,9 +2747,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                     children: [
                                       Icon(
                                         Icons.person,
-                                        color: isDark
-                                            ? Colors.grey[400]
-                                            : Colors.blueGrey[400],
+                                        color: context.appColors.textSecondary,
                                       ),
                                       const SizedBox(width: 8),
                                       Expanded(
@@ -2774,9 +2756,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                           style: TextStyle(
                                             fontSize: 18,
                                             fontWeight: FontWeight.w900,
-                                            color: isDark
-                                                ? Colors.white
-                                                : Colors.black87,
+                                            color: context.appColors.textPrimary,
                                           ),
                                         ),
                                       ),
@@ -2784,22 +2764,22 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                   ),
                                 ),
                                 if (!widget.fromProfile)
-                                  const Icon(Icons.chevron_right,
-                                      color: Colors.grey),
+                                  Icon(Icons.chevron_right,
+                                      color: context.appColors.textSecondary),
                               ],
                             ),
                           ),
                           Divider(
                             height: 22,
                             color:
-                                isDark ? Colors.grey[800] : Colors.grey[200],
+                                context.appColors.border,
                           ),
 
                           // 2. Телефон + Позвонить / SMS / Чат
                           Row(
                             children: [
-                              const Icon(Icons.phone,
-                                  size: 18, color: Colors.grey),
+                              Icon(Icons.phone,
+                                  size: 18, color: context.appColors.textSecondary),
                               const SizedBox(width: 8),
                               Expanded(
                                 child: Text(
@@ -2807,9 +2787,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                   style: TextStyle(
                                     fontSize: 16,
                                     fontWeight: FontWeight.w600,
-                                    color: isDark
-                                        ? Colors.white70
-                                        : Colors.black87,
+                                    color: context.appColors.textSecondary,
                                   ),
                                 ),
                               ),
@@ -2823,15 +2801,15 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                 ),
                                 IconButton(
                                   tooltip: 'Отправить SMS',
-                                  icon: const Icon(Icons.sms_outlined,
-                                      color: Colors.orange),
+                                  icon: Icon(Icons.sms_outlined,
+                                      color: context.appColors.warning),
                                   onPressed: () =>
                                       launchUrl(Uri.parse('sms:$phone')),
                                 ),
                                 IconButton(
                                   tooltip: 'Чат в приложении',
-                                  icon: const Icon(Icons.chat,
-                                      color: Colors.blue),
+                                  icon: Icon(Icons.chat,
+                                      color: context.appColors.accentText),
                                   onPressed: () async {
                                     final roomId =
                                         await getOrCreateClientChatRoom(phone);
@@ -2858,14 +2836,14 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                           // 3. Дата и время поступления
                           Row(
                             children: [
-                              const Icon(Icons.access_time,
-                                  size: 18, color: Colors.grey),
+                              Icon(Icons.access_time,
+                                  size: 18, color: context.appColors.textSecondary),
                               const SizedBox(width: 8),
                               Text(
                                 'Поступил: $formattedDate',
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontSize: 13,
-                                  color: Colors.grey,
+                                  color: context.appColors.textSecondary,
                                 ),
                               ),
                             ],
@@ -2879,9 +2857,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                               vertical: 10,
                             ),
                             decoration: BoxDecoration(
-                              color: isDark
-                                  ? Colors.grey[850]
-                                  : Colors.blueGrey[50],
+                              color: context.appColors.surfaceSubtle,
                               borderRadius: BorderRadius.circular(10),
                             ),
                             child: Row(
@@ -2892,7 +2868,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                   size: 20,
                                   color: _effectiveAddress.isNotEmpty
                                       ? Colors.redAccent
-                                      : Colors.grey,
+                                      : context.appColors.textSecondary,
                                 ),
                                 const SizedBox(width: 8),
                                 Expanded(
@@ -2906,18 +2882,16 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                           ? FontWeight.w600
                                           : FontWeight.normal,
                                       color: _effectiveAddress.isNotEmpty
-                                          ? (isDark
-                                              ? Colors.white
-                                              : Colors.black87)
-                                          : Colors.grey,
+                                          ? (context.appColors.textPrimary)
+                                          : context.appColors.textSecondary,
                                     ),
                                   ),
                                 ),
                                 if (_effectiveAddress.isNotEmpty)
                                   IconButton(
                                     tooltip: 'Копировать адрес',
-                                    icon: const Icon(Icons.copy,
-                                        size: 18, color: Colors.blue),
+                                    icon: Icon(Icons.copy,
+                                        size: 18, color: context.appColors.accentText),
                                     padding: EdgeInsets.zero,
                                     constraints: const BoxConstraints(
                                       minWidth: 34,
@@ -2945,7 +2919,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                         ? Icons.add_location_alt_outlined
                                         : Icons.edit_location_alt_outlined,
                                     size: 20,
-                                    color: Colors.orange[700],
+                                    color: context.appColors.warning,
                                   ),
                                   padding: EdgeInsets.zero,
                                   constraints: const BoxConstraints(
@@ -2967,12 +2941,10 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                 vertical: 10,
                               ),
                               decoration: BoxDecoration(
-                                color: isDark
-                                    ? Colors.amber[900]?.withOpacity(0.28)
-                                    : Colors.amber[50],
+                                color: context.appColors.warning.withOpacity(0.12),
                                 borderRadius: BorderRadius.circular(10),
                                 border: Border.all(
-                                  color: Colors.amber[700]!.withOpacity(0.55),
+                                  color: context.appColors.warning.withOpacity(0.55),
                                 ),
                               ),
                               child: Row(
@@ -2986,9 +2958,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                       style: TextStyle(
                                         fontSize: 16,
                                         fontWeight: FontWeight.w900,
-                                        color: isDark
-                                            ? Colors.amber[200]
-                                            : Colors.brown[900],
+                                        color: context.appColors.warning,
                                       ),
                                     ),
                                   ),
@@ -2999,9 +2969,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                             Container(
                               padding: const EdgeInsets.all(12),
                               decoration: BoxDecoration(
-                                color: isDark
-                                    ? Colors.orange[900]?.withOpacity(0.2)
-                                    : Colors.orange[50],
+                                color: context.appColors.warning.withOpacity(0.12),
                                 borderRadius: BorderRadius.circular(8),
                               ),
                               child: Column(
@@ -3017,15 +2985,13 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                           style: TextStyle(
                                             fontSize: 14,
                                             fontWeight: FontWeight.w600,
-                                            color: isDark
-                                                ? Colors.white70
-                                                : Colors.blueGrey[800],
+                                            color: context.appColors.textSecondary,
                                           ),
                                         ),
                                       ),
                                       IconButton(
-                                        icon: const Icon(Icons.edit,
-                                            size: 20, color: Colors.blueGrey),
+                                        icon: Icon(Icons.edit,
+                                            size: 20, color: context.appColors.textSecondary),
                                         onPressed: _showEditOrderDialog,
                                         padding: EdgeInsets.zero,
                                         constraints: const BoxConstraints(),
@@ -3037,9 +3003,9 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                     crossAxisAlignment:
                                         CrossAxisAlignment.start,
                                     children: [
-                                      const Icon(
+                                      Icon(
                                         Icons.warning_amber_rounded,
-                                        color: Colors.deepOrange,
+                                        color: context.appColors.warning,
                                         size: 20,
                                       ),
                                       const SizedBox(width: 8),
@@ -3049,9 +3015,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                           style: TextStyle(
                                             fontSize: 16,
                                             fontWeight: FontWeight.bold,
-                                            color: isDark
-                                                ? Colors.white
-                                                : Colors.black87,
+                                            color: context.appColors.textPrimary,
                                           ),
                                         ),
                                       ),
@@ -3072,11 +3036,11 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                               padding: const EdgeInsets.all(12),
                               decoration: BoxDecoration(
                                 color: isDark
-                                    ? Colors.orange[900]?.withOpacity(0.32)
-                                    : Colors.orange[100],
+                                    ? context.appColors.warning.withOpacity(0.32)
+                                    : context.appColors.warning.withOpacity(0.12),
                                 borderRadius: BorderRadius.circular(10),
                                 border: Border.all(
-                                  color: Colors.orange[700]!,
+                                  color: context.appColors.warning,
                                   width: 1.2,
                                 ),
                               ),
@@ -3085,9 +3049,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                 children: [
                                   Icon(
                                     Icons.keyboard_return,
-                                    color: isDark
-                                        ? Colors.orange[300]
-                                        : Colors.orange[900],
+                                    color: context.appColors.warning,
                                     size: 20,
                                   ),
                                   const SizedBox(width: 8),
@@ -3101,9 +3063,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                           style: TextStyle(
                                             fontSize: 12,
                                             fontWeight: FontWeight.bold,
-                                            color: isDark
-                                                ? Colors.orange[200]
-                                                : Colors.orange[900],
+                                            color: context.appColors.warning,
                                           ),
                                         ),
                                         const SizedBox(height: 2),
@@ -3114,9 +3074,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                           style: TextStyle(
                                             fontSize: 14,
                                             fontWeight: FontWeight.w600,
-                                            color: isDark
-                                                ? Colors.white
-                                                : Colors.black87,
+                                            color: context.appColors.textPrimary,
                                           ),
                                         ),
                                       ],
@@ -3143,18 +3101,14 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                 vertical: 10,
                               ),
                               decoration: BoxDecoration(
-                                color: isDark
-                                    ? Colors.blueGrey[800]
-                                    : Colors.blueGrey[50],
+                                color: context.appColors.surfaceSubtle,
                                 borderRadius: BorderRadius.circular(8),
                               ),
                               child: Row(
                                 children: [
                                   Icon(
                                     Icons.engineering,
-                                    color: isDark
-                                        ? Colors.blueGrey[300]
-                                        : Colors.blueGrey,
+                                    color: context.appColors.textSecondary,
                                   ),
                                   const SizedBox(width: 8),
                                   Expanded(
@@ -3162,9 +3116,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                       'Мастер: ${_orderData['assigned_name']}',
                                       style: TextStyle(
                                         fontWeight: FontWeight.bold,
-                                        color: isDark
-                                            ? Colors.white
-                                            : Colors.black87,
+                                        color: context.appColors.textPrimary,
                                       ),
                                     ),
                                   ),
@@ -3194,7 +3146,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                       ElevatedButton.icon(
                         style: ElevatedButton.styleFrom(
                           padding: const EdgeInsets.symmetric(vertical: 16),
-                          backgroundColor: Colors.blue[700],
+                          backgroundColor: context.appColors.accent,
                           foregroundColor: Colors.white,
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(12),
@@ -3218,9 +3170,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                         style: OutlinedButton.styleFrom(
                           padding: const EdgeInsets.symmetric(vertical: 14),
                           side: BorderSide(
-                            color: isDark
-                                ? Colors.blueGrey[600]!
-                                : Colors.blueGrey[300]!,
+                            color: context.appColors.border,
                           ),
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(12),
@@ -3230,17 +3180,13 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                             _showAssignMasterSheet(isReassign: false),
                         icon: Icon(
                           Icons.person_add_alt_1,
-                          color: isDark
-                              ? Colors.blueGrey[300]
-                              : Colors.blueGrey[700],
+                          color: context.appColors.textSecondary,
                         ),
                         label: Text(
                           'НАЗНАЧИТЬ МАСТЕРА',
                           style: TextStyle(
                             fontWeight: FontWeight.bold,
-                            color: isDark
-                                ? Colors.blueGrey[300]
-                                : Colors.blueGrey[800],
+                            color: context.appColors.textSecondary,
                           ),
                         ),
                       ),
@@ -3252,7 +3198,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                       ElevatedButton.icon(
                         style: ElevatedButton.styleFrom(
                           padding: const EdgeInsets.symmetric(vertical: 16),
-                          backgroundColor: Colors.orange[600],
+                          backgroundColor: context.appColors.warning,
                           foregroundColor: Colors.white,
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(12),
@@ -3273,20 +3219,20 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                     Container(
                       padding: const EdgeInsets.all(16),
                       decoration: BoxDecoration(
-                        color: Colors.orange[100],
+                        color: context.appColors.warning.withOpacity(0.12),
                         borderRadius: BorderRadius.circular(12),
                       ),
-                      child: const Row(
+                      child: Row(
                         children: [
                           Icon(Icons.hourglass_bottom,
-                              color: Colors.deepOrange, size: 28),
+                              color: context.appColors.warning, size: 28),
                           SizedBox(width: 12),
                           Expanded(
                             child: Text(
                               'Ожидаем решения клиента по предложенным вариантам',
                               style: TextStyle(
                                 fontWeight: FontWeight.bold,
-                                color: Colors.deepOrange,
+                                color: context.appColors.warning,
                                 fontSize: 16,
                               ),
                             ),
@@ -3298,18 +3244,18 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                     OutlinedButton.icon(
                       style: OutlinedButton.styleFrom(
                         padding: const EdgeInsets.symmetric(vertical: 14),
-                        side: const BorderSide(color: Colors.orange),
+                        side: BorderSide(color: context.appColors.warning),
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(12),
                         ),
                       ),
                       onPressed: _showTorgBottomSheet,
-                      icon: const Icon(Icons.local_offer, color: Colors.orange),
-                      label: const Text(
+                      icon: Icon(Icons.local_offer, color: context.appColors.warning),
+                      label: Text(
                         'ПРЕДЛОЖИТЬ ДРУГИЕ ВАРИАНТЫ (НОВЫЙ РАУНД)',
                         style: TextStyle(
                           fontWeight: FontWeight.bold,
-                          color: Colors.orange,
+                          color: context.appColors.warning,
                         ),
                       ),
                     ),
@@ -3344,9 +3290,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                     Container(
                       padding: const EdgeInsets.all(16),
                       decoration: BoxDecoration(
-                        color: isDark
-                            ? Colors.blue[900]?.withOpacity(0.3)
-                            : Colors.blue[50],
+                        color: context.appColors.accent.withOpacity(0.12),
                         borderRadius: BorderRadius.circular(12),
                       ),
                       child: Row(
@@ -3355,7 +3299,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                             _isStoreOrder
                                 ? Icons.local_shipping_outlined
                                 : Icons.handyman,
-                            color: isDark ? Colors.blue[300] : Colors.blue,
+                            color: context.appColors.accentText,
                             size: 28,
                           ),
                           const SizedBox(width: 12),
@@ -3366,7 +3310,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                   : 'Заказ в процессе выполнения.',
                               style: TextStyle(
                                 fontWeight: FontWeight.bold,
-                                color: isDark ? Colors.blue[200] : Colors.blue,
+                                color: context.appColors.accentText,
                                 fontSize: 16,
                               ),
                             ),
@@ -3383,12 +3327,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                       padding: const EdgeInsets.all(16),
                       decoration: BoxDecoration(
                         color: isJustDelayed
-                            ? (isDark
-                                ? Colors.orange[900]?.withOpacity(0.3)
-                                : Colors.orange[50])
-                            : (isDark
-                                ? Colors.green[900]?.withOpacity(0.3)
-                                : Colors.green[50]),
+                            ? (context.appColors.warning.withOpacity(0.12))
+                            : (context.appColors.success.withOpacity(0.12)),
                         borderRadius: BorderRadius.circular(12),
                       ),
                       child: Row(
@@ -3397,7 +3337,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                             isJustDelayed
                                 ? Icons.redo_rounded
                                 : Icons.celebration,
-                            color: isJustDelayed ? Colors.orange : Colors.green,
+                            color: isJustDelayed ? context.appColors.warning : Colors.green,
                             size: 28,
                           ),
                           const SizedBox(width: 12),
@@ -3416,7 +3356,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                   style: TextStyle(
                                     fontWeight: FontWeight.bold,
                                     color: isJustDelayed
-                                        ? Colors.orange[800]
+                                        ? context.appColors.warning
                                         : Colors.green[700],
                                     fontSize: 16,
                                   ),
@@ -3436,9 +3376,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                       style: TextStyle(
                                         fontSize: 13,
                                         fontWeight: FontWeight.w600,
-                                        color: isDark
-                                            ? Colors.white
-                                            : Colors.black87,
+                                        color: context.appColors.textPrimary,
                                       ),
                                     ),
                                   ),
@@ -3454,10 +3392,10 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                       vertical: 6,
                                     ),
                                     decoration: BoxDecoration(
-                                      color: Colors.orange.withOpacity(0.16),
+                                      color: context.appColors.warning.withOpacity(0.16),
                                       borderRadius: BorderRadius.circular(8),
                                       border: Border.all(
-                                        color: Colors.orange.withOpacity(0.5),
+                                        color: context.appColors.warning.withOpacity(0.5),
                                       ),
                                     ),
                                     child: Text(
@@ -3465,9 +3403,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                       style: TextStyle(
                                         fontSize: 13,
                                         fontWeight: FontWeight.bold,
-                                        color: isDark
-                                            ? Colors.orange[200]
-                                            : Colors.orange[900],
+                                        color: context.appColors.warning,
                                       ),
                                     ),
                                   ),
@@ -3504,9 +3440,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                           style: TextStyle(
                                             fontSize: 12,
                                             fontWeight: FontWeight.w800,
-                                            color: isDark
-                                                ? Colors.green[300]
-                                                : Colors.green[900],
+                                            color: context.appColors.success[900],
                                           ),
                                         ),
                                       );
@@ -3523,9 +3457,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                       'Причина переноса: ${_orderData['delay_reason'].toString().trim()}',
                                       style: TextStyle(
                                         fontSize: 13,
-                                        color: isDark
-                                            ? Colors.orange[300]
-                                            : Colors.orange[800],
+                                        color: context.appColors.warning,
                                       ),
                                     ),
                                   ),
@@ -3545,9 +3477,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                     Container(
                       padding: const EdgeInsets.all(16),
                       decoration: BoxDecoration(
-                        color: isDark
-                            ? Colors.red[900]?.withOpacity(0.3)
-                            : Colors.red[50],
+                        color: context.appColors.danger.withOpacity(0.12),
                         borderRadius: BorderRadius.circular(12),
                       ),
                       child: Row(
@@ -3571,9 +3501,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                   Text(
                                     'Причина: ${_orderData['cancel_reason']}',
                                     style: TextStyle(
-                                      color: isDark
-                                          ? Colors.red[200]
-                                          : Colors.red[800],
+                                      color: context.appColors.danger,
                                       fontSize: 14,
                                     ),
                                   ),
@@ -3593,23 +3521,18 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                     'Внутренние пометки (не видны клиенту):',
                     style: TextStyle(
                       fontSize: 14,
-                      fontWeight: FontWeight.bold,
-                      color: isDark ? Colors.white70 : Colors.blueGrey,
+                      fontWeight: FontWeight.w700,
+                      color: context.appColors.textSecondary,
                     ),
                   ),
                   const SizedBox(height: 8),
                   TextField(
                     controller: _internalNotesCtrl,
                     maxLines: 3,
-                    decoration: InputDecoration(
+                    style: TextStyle(color: context.appColors.textPrimary),
+                    decoration: const InputDecoration(
                       hintText:
                           'Напишите важную информацию для других мастеров...',
-                      filled: true,
-                      fillColor: isDark ? Colors.grey[800] : Colors.amber[50],
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        borderSide: BorderSide.none,
-                      ),
                     ),
                   ),
                   const SizedBox(height: 8),
@@ -3617,12 +3540,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                     alignment: Alignment.centerRight,
                     child: ElevatedButton.icon(
                       onPressed: _saveInternalNotes,
-                      icon: const Icon(Icons.save, size: 18),
+                      icon: const Icon(Icons.save_outlined, size: 18),
                       label: const Text('Сохранить пометку'),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.blueGrey,
-                        foregroundColor: Colors.white,
-                      ),
                     ),
                   ),
 
@@ -3634,13 +3553,11 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                     Container(
                       padding: const EdgeInsets.all(16),
                       decoration: BoxDecoration(
-                        color: isDark ? Colors.grey[900] : Colors.white,
-                        borderRadius: BorderRadius.circular(16),
+                        color: context.appColors.surface,
+                        borderRadius: BorderRadius.circular(AppTheme.radiusCard),
                         border: Border.all(
-                          color: isDark
-                              ? Colors.grey[700]!
-                              : Colors.blueGrey[200]!,
-                          width: 2,
+                          color: context.appColors.border,
+                          width: 1.4,
                         ),
                       ),
                       child: Column(
@@ -3649,21 +3566,20 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                           Row(
                             children: [
                               Icon(
-                                Icons.task_alt,
-                                color:
-                                    isDark ? Colors.white70 : Colors.blueGrey,
+                                Icons.task_alt_rounded,
+                                color: context.appColors.accentText,
                               ),
                               const SizedBox(width: 8),
-                              Text(
-                                _isStoreOrder
-                                    ? 'ЗАКРЫТИЕ ЗАКАЗА МАГАЗИНА'
-                                    : 'ЗАКРЫТИЕ ЗАКАЗА',
-                                style: TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w900,
-                                  color: isDark
-                                      ? Colors.white
-                                      : Colors.blueGrey[900],
+                              Expanded(
+                                child: Text(
+                                  _isStoreOrder
+                                      ? 'ЗАКРЫТИЕ ЗАКАЗА МАГАЗИНА'
+                                      : 'ЗАКРЫТИЕ ЗАКАЗА',
+                                  style: AppTheme.displayStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w800,
+                                    color: context.appColors.textPrimary,
+                                  ),
                                 ),
                               ),
                             ],
@@ -3745,15 +3661,15 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                                         ?.withOpacity(0.28)
                                                     : Colors.green[50])
                                                 : (isDark
-                                                    ? Colors.grey[850]
-                                                    : Colors.orange[50]),
+                                                    ? context.appColors.surfaceSubtle
+                                                    : context.appColors.warning.withOpacity(0.12)),
                                             borderRadius:
                                                 BorderRadius.circular(12),
                                             border: Border.all(
                                               color: freeCount > 0 ||
                                                       isNextFreeNow
                                                   ? Colors.green
-                                                  : Colors.orange
+                                                  : context.appColors.warning
                                                       .withOpacity(0.5),
                                             ),
                                           ),
@@ -3774,10 +3690,10 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                                       children: [
                                                         Row(
                                                           children: [
-                                                            const Icon(
+                                                            Icon(
                                                               Icons.print,
                                                               color:
-                                                                  Colors.orange,
+                                                                  context.appColors.warning,
                                                               size: 18,
                                                             ),
                                                             const SizedBox(
@@ -3807,7 +3723,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                                             fontWeight:
                                                                 FontWeight.w600,
                                                             color: isDark
-                                                                ? Colors.white70
+                                                                ? context.appColors.textSecondary
                                                                 : Colors
                                                                     .blueGrey[
                                                                     700],
@@ -3818,14 +3734,12 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                                   ),
                                                   Container(
                                                     decoration: BoxDecoration(
-                                                      color: isDark
-                                                          ? Colors.grey[800]
-                                                          : Colors.white,
+                                                      color: context.appColors.surfaceSubtle,
                                                       borderRadius:
                                                           BorderRadius.circular(
                                                               20),
                                                       border: Border.all(
-                                                        color: Colors.orange
+                                                        color: context.appColors.warning
                                                             .withOpacity(0.5),
                                                       ),
                                                     ),
@@ -3903,9 +3817,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                                   style: TextStyle(
                                                     fontSize: 11,
                                                     fontStyle: FontStyle.italic,
-                                                    color: isDark
-                                                        ? Colors.white54
-                                                        : Colors.grey[700],
+                                                    color: context.appColors.textSecondary,
                                                   ),
                                                 ),
                                               ],
@@ -3939,9 +3851,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                                 Text(
                                                   '🎁 У клиента следующая заправка — БЕСПЛАТНО!',
                                                   style: TextStyle(
-                                                    color: isDark
-                                                        ? Colors.green[300]
-                                                        : Colors.green[800],
+                                                    color: context.appColors.success,
                                                     fontWeight: FontWeight.bold,
                                                     fontSize: 12,
                                                   ),
@@ -3955,19 +3865,14 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                     TextField(
                                       controller: _jobDetailsCtrl,
                                       style: TextStyle(
-                                        color: isDark
-                                            ? Colors.white
-                                            : Colors.black87,
+                                        color: context.appColors.textPrimary,
                                       ),
                                       decoration: InputDecoration(
                                         labelText:
                                             'Выполненные работы (детали)',
                                         labelStyle: TextStyle(
-                                          color: isDark
-                                              ? Colors.white54
-                                              : Colors.grey[700],
+                                          color: context.appColors.textSecondary,
                                         ),
-                                        border: const OutlineInputBorder(),
                                       ),
                                       maxLines: 3,
                                     ),
@@ -3978,20 +3883,18 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                       margin: const EdgeInsets.only(bottom: 10),
                                       padding: const EdgeInsets.all(10),
                                       decoration: BoxDecoration(
-                                        color: Colors.orange.withOpacity(0.14),
+                                        color: context.appColors.warning.withOpacity(0.14),
                                         borderRadius: BorderRadius.circular(10),
                                         border: Border.all(
                                             color:
-                                                Colors.orange.withOpacity(0.5)),
+                                                context.appColors.warning.withOpacity(0.5)),
                                       ),
                                       child: Text(
                                         'Бонусы уже списаны в корзине ($_orderPrepaidBonuses). Сумма заказа: ${formatOrderAmount(_orderTotalPrice)} TMT. В поле ниже указан остаток к получению в кассу деньгами (${formatOrderAmount(_orderCashDue)} TMT) — повторного списания бонусов не будет.',
                                         style: TextStyle(
                                           fontSize: 12,
                                           fontWeight: FontWeight.w600,
-                                          color: isDark
-                                              ? Colors.orange[200]
-                                              : Colors.orange[900],
+                                          color: context.appColors.warning,
                                         ),
                                       ),
                                     ),
@@ -4011,9 +3914,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                       setState(() {});
                                     },
                                     style: TextStyle(
-                                      color: isDark
-                                          ? Colors.white
-                                          : Colors.black87,
+                                      color: context.appColors.textPrimary,
                                     ),
                                     keyboardType:
                                         const TextInputType.numberWithOptions(
@@ -4036,13 +3937,10 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                               ? 'Для бесплатной заправки можно оставить 0 TMT'
                                               : null),
                                       labelStyle: TextStyle(
-                                        color: isDark
-                                            ? Colors.white54
-                                            : Colors.grey[700],
+                                        color: context.appColors.textSecondary,
                                       ),
                                       prefixIcon: const Icon(Icons.money,
                                           color: Colors.green),
-                                      border: const OutlineInputBorder(),
                                     ),
                                   ),
 
@@ -4074,12 +3972,12 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                           padding: const EdgeInsets.all(10),
                                           decoration: BoxDecoration(
                                             color: isDark
-                                                ? Colors.grey[850]
-                                                : Colors.amber[50],
+                                                ? context.appColors.surfaceSubtle
+                                                : context.appColors.warning.withOpacity(0.12),
                                             borderRadius:
                                                 BorderRadius.circular(12),
                                             border: Border.all(
-                                              color: Colors.orange
+                                              color: context.appColors.warning
                                                   .withOpacity(0.45),
                                             ),
                                           ),
@@ -4090,18 +3988,16 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                               SwitchListTile(
                                                 dense: true,
                                                 contentPadding: EdgeInsets.zero,
-                                                secondary: const Icon(
+                                                secondary: Icon(
                                                   Icons.stars_rounded,
-                                                  color: Colors.orange,
+                                                  color: context.appColors.warning,
                                                 ),
                                                 title: Text(
                                                   'Списать бонусы клиента',
                                                   style: TextStyle(
                                                     fontWeight: FontWeight.bold,
                                                     fontSize: 13,
-                                                    color: isDark
-                                                        ? Colors.white
-                                                        : Colors.black87,
+                                                    color: context.appColors.textPrimary,
                                                   ),
                                                 ),
                                                 subtitle: Text(
@@ -4109,7 +4005,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                                   style: const TextStyle(
                                                       fontSize: 11),
                                                 ),
-                                                activeColor: Colors.orange,
+                                                activeColor: context.appColors.warning,
                                                 value: _useClientBonuses,
                                                 onChanged: (val) {
                                                   setState(() {
@@ -4138,11 +4034,11 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                               ),
                                               if (_useClientBonuses) ...[
                                                 if (enteredTotal <= 0)
-                                                  const Text(
+                                                  Text(
                                                     'Введите общую цену выше, чтобы рассчитать доступную сумму бонусов.',
                                                     style: TextStyle(
                                                       fontSize: 11,
-                                                      color: Colors.grey,
+                                                      color: context.appColors.textSecondary,
                                                     ),
                                                   )
                                                 else ...[
@@ -4191,8 +4087,6 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                                             isDense: true,
                                                             suffixText:
                                                                 'макс $maxAllowed',
-                                                            border:
-                                                                const OutlineInputBorder(),
                                                           ),
                                                         ),
                                                       ),
@@ -4247,9 +4141,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                                         fontSize: 12,
                                                         fontWeight:
                                                             FontWeight.w900,
-                                                        color: isDark
-                                                            ? Colors.green[300]
-                                                            : Colors.green[900],
+                                                        color: context.appColors.success[900],
                                                       ),
                                                     ),
                                                   ),
@@ -4264,9 +4156,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                   TextField(
                                     controller: _paidCtrl,
                                     style: TextStyle(
-                                      color: isDark
-                                          ? Colors.white
-                                          : Colors.black87,
+                                      color: context.appColors.textPrimary,
                                     ),
                                     keyboardType:
                                         const TextInputType.numberWithOptions(
@@ -4276,22 +4166,19 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                       labelText:
                                           'Получено деньгами в кассу (TMT)',
                                       labelStyle: TextStyle(
-                                        color: isDark
-                                            ? Colors.white54
-                                            : Colors.grey[700],
+                                        color: context.appColors.textSecondary,
                                       ),
-                                      prefixIcon: const Icon(
+                                      prefixIcon: Icon(
                                         Icons.account_balance_wallet,
-                                        color: Colors.blue,
+                                        color: context.appColors.accentText,
                                       ),
-                                      border: const OutlineInputBorder(),
                                       helperText:
                                           'Если пусто — считается оплачено деньгами полностью; меньше денежного остатка — разница уйдёт в долг',
                                       helperMaxLines: 2,
                                       helperStyle: TextStyle(
                                         color: isDark
                                             ? Colors.white38
-                                            : Colors.grey,
+                                            : context.appColors.textSecondary,
                                       ),
                                     ),
                                   ),
@@ -4365,15 +4252,15 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                             ),
                           CheckboxListTile(
                             contentPadding: EdgeInsets.zero,
-                            title: const Text(
+                            title: Text(
                               'Отложенное выполнение / Перенос',
                               style: TextStyle(
                                 fontWeight: FontWeight.bold,
-                                color: Colors.orange,
+                                color: context.appColors.warning,
                               ),
                             ),
                             value: _isDelayed,
-                            activeColor: Colors.orange,
+                            activeColor: context.appColors.warning,
                             onChanged: _isCanceled
                                 ? null
                                 : (val) => setState(() => _isDelayed = val!),
@@ -4391,17 +4278,13 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                     TextField(
                                       controller: _delayNextTaskCtrl,
                                       style: TextStyle(
-                                        color: isDark
-                                            ? Colors.white
-                                            : Colors.black87,
+                                        color: context.appColors.textPrimary,
                                       ),
                                       decoration: InputDecoration(
                                         labelText:
                                             'Что нужно сделать (новый заголовок)${_isTimely ? ' *' : ''}',
                                         labelStyle: TextStyle(
-                                          color: isDark
-                                              ? Colors.white54
-                                              : Colors.grey[700],
+                                          color: context.appColors.textSecondary,
                                         ),
                                         helperText: _isTimely
                                             ? 'Обязательно: новая задача для перенесённого заказа'
@@ -4410,9 +4293,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                         helperStyle: TextStyle(
                                           color: isDark
                                               ? Colors.white38
-                                              : Colors.grey,
+                                              : context.appColors.textSecondary,
                                         ),
-                                        border: const OutlineInputBorder(),
                                       ),
                                       maxLines: 2,
                                     ),
@@ -4421,18 +4303,14 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                   TextField(
                                     controller: _delayReasonCtrl,
                                     style: TextStyle(
-                                      color: isDark
-                                          ? Colors.white
-                                          : Colors.black87,
+                                      color: context.appColors.textPrimary,
                                     ),
                                     decoration: InputDecoration(
                                       labelText: _isStoreOrder
                                           ? 'Причина переноса *'
                                           : 'Причина переноса',
                                       labelStyle: TextStyle(
-                                        color: isDark
-                                            ? Colors.white54
-                                            : Colors.grey[700],
+                                        color: context.appColors.textSecondary,
                                       ),
                                       helperText: _isStoreOrder
                                           ? 'Например: нет на складе, склад закрыт, клиент попросил на другой день'
@@ -4441,9 +4319,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                       helperStyle: TextStyle(
                                         color: isDark
                                             ? Colors.white38
-                                            : Colors.grey,
+                                            : context.appColors.textSecondary,
                                       ),
-                                      border: const OutlineInputBorder(),
                                     ),
                                     maxLines: 2,
                                   ),
@@ -4484,18 +4361,13 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                   TextField(
                                     controller: _cancelReasonCtrl,
                                     style: TextStyle(
-                                      color: isDark
-                                          ? Colors.white
-                                          : Colors.black87,
+                                      color: context.appColors.textPrimary,
                                     ),
                                     decoration: InputDecoration(
                                       labelText: 'Причина отмены',
                                       labelStyle: TextStyle(
-                                        color: isDark
-                                            ? Colors.white54
-                                            : Colors.grey[700],
+                                        color: context.appColors.textSecondary,
                                       ),
-                                      border: const OutlineInputBorder(),
                                     ),
                                     maxLines: 2,
                                   ),
@@ -4504,9 +4376,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                     TextField(
                                       controller: _cancelSumCtrl,
                                       style: TextStyle(
-                                        color: isDark
-                                            ? Colors.white
-                                            : Colors.black87,
+                                        color: context.appColors.textPrimary,
                                       ),
                                       keyboardType:
                                           const TextInputType.numberWithOptions(
@@ -4516,11 +4386,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                         labelText:
                                             'Сумма за вызов (Необязательно)',
                                         labelStyle: TextStyle(
-                                          color: isDark
-                                              ? Colors.white54
-                                              : Colors.grey[700],
+                                          color: context.appColors.textSecondary,
                                         ),
-                                        border: const OutlineInputBorder(),
                                       ),
                                     ),
                                   ],
@@ -4533,7 +4400,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                         style: TextStyle(
                                           fontSize: 12,
                                           fontWeight: FontWeight.w600,
-                                          color: Colors.orange[800],
+                                          color: context.appColors.warning,
                                         ),
                                       ),
                                     ),

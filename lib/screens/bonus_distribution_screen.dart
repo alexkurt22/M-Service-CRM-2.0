@@ -109,22 +109,22 @@ class _BonusDistributionScreenState extends State<BonusDistributionScreen> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Выбрано клиентов: ${_selectedPhones.length}', style: const TextStyle(color: Colors.blueGrey, fontWeight: FontWeight.bold)),
+                Text('Выбрано клиентов: ${_selectedPhones.length}', style: TextStyle(color: context.appColors.textSecondary, fontWeight: FontWeight.bold)),
                 const SizedBox(height: 16),
                 TextField(
                   controller: pointsController,
                   keyboardType: const TextInputType.numberWithOptions(signed: true),
-                  decoration: const InputDecoration(labelText: 'Количество бонусов (1 бонус = 1 TMT)', border: OutlineInputBorder(), prefixIcon: Icon(Icons.stars, color: Colors.orange)),
+                  decoration: InputDecoration(labelText: 'Количество бонусов (1 бонус = 1 TMT)', prefixIcon: Icon(Icons.stars, color: context.appColors.warning)),
                 ),
                 const SizedBox(height: 12),
                 TextField(
                   controller: reasonController,
-                  decoration: const InputDecoration(labelText: 'Причина (для истории)', hintText: 'Например: Подарок на Новый Год', border: OutlineInputBorder(), prefixIcon: Icon(Icons.edit)),
+                  decoration: const InputDecoration(labelText: 'Причина (для истории)', hintText: 'Например: Подарок на Новый Год', prefixIcon: Icon(Icons.edit)),
                 ),
               ],
             ),
             actions: [
-              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Отмена', style: TextStyle(color: Colors.grey))),
+              TextButton(onPressed: () => Navigator.pop(ctx), child: Text('Отмена', style: TextStyle(color: context.appColors.textSecondary))),
               isProcessing
                   ? const CircularProgressIndicator()
                   : ElevatedButton(

@@ -14,36 +14,35 @@ class CatalogEditorScreen extends StatelessWidget {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: Theme.of(context).cardColor,
-        title: Text(docId == null ? 'Новая услуга' : 'Редактировать', style: TextStyle(color: isDark ? Colors.white : Colors.black87, fontWeight: FontWeight.bold)),
+        title: Text(docId == null ? 'Новая услуга' : 'Редактировать', style: TextStyle(color: context.appColors.textPrimary, fontWeight: FontWeight.bold)),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             TextField(
               controller: nameController,
-              style: TextStyle(color: isDark ? Colors.white : Colors.black87),
+              style: TextStyle(color: context.appColors.textPrimary),
               decoration: InputDecoration(
                 labelText: 'Название (напр. Установка Windows)', 
-                labelStyle: TextStyle(color: isDark ? Colors.white54 : Colors.grey)
+                labelStyle: TextStyle(color: context.appColors.textSecondary)
               ),
               textCapitalization: TextCapitalization.sentences,
             ),
             const SizedBox(height: 12),
             TextField(
               controller: priceController,
-              style: TextStyle(color: isDark ? Colors.white : Colors.black87),
+              style: TextStyle(color: context.appColors.textPrimary),
               decoration: InputDecoration(
                 labelText: 'Цена (TMT)', 
-                labelStyle: TextStyle(color: isDark ? Colors.white54 : Colors.grey)
+                labelStyle: TextStyle(color: context.appColors.textSecondary)
               ),
               keyboardType: TextInputType.number,
             ),
           ],
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Отмена', style: TextStyle(color: Colors.grey))),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text('Отмена', style: TextStyle(color: context.appColors.textSecondary))),
           ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: Colors.blue[700]),
+            style: ElevatedButton.styleFrom(backgroundColor: context.appColors.accent),
             onPressed: () async {
               final name = nameController.text.trim();
               final price = priceController.text.trim();
@@ -98,7 +97,7 @@ class CatalogEditorScreen extends StatelessWidget {
         builder: (context, snapshot) {
           if (snapshot.connectionState == ConnectionState.waiting) return const Center(child: CircularProgressIndicator());
           if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
-            return Center(child: Text('Прайс-лист пуст', style: TextStyle(color: isDark ? Colors.white54 : Colors.grey)));
+            return Center(child: Text('Прайс-лист пуст', style: TextStyle(color: context.appColors.textSecondary)));
           }
 
           final docs = snapshot.data!.docs;
@@ -111,20 +110,20 @@ class CatalogEditorScreen extends StatelessWidget {
               final data = doc.data() as Map<String, dynamic>;
 
               return Card(
-                color: Theme.of(context).cardColor,
+                color: context.appColors.surface,
                 margin: const EdgeInsets.only(bottom: 8),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(12),
-                  side: BorderSide(color: isDark ? Colors.grey[800]! : Colors.transparent)
+                  side: BorderSide(color: context.appColors.border)
                 ),
                 child: ListTile(
-                  title: Text(data['name'] ?? '', style: TextStyle(fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black87)),
-                  subtitle: Text('${data['price']} TMT', style: const TextStyle(color: Colors.green, fontWeight: FontWeight.bold)),
+                  title: Text(data['name'] ?? '', style: TextStyle(fontWeight: FontWeight.bold, color: context.appColors.textPrimary)),
+                  subtitle: Text('${data['price']} TMT', style: AppTheme.displayStyle(fontSize: 14, color: context.appColors.success, fontWeight: FontWeight.w700)),
                   trailing: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       IconButton(
-                        icon: const Icon(Icons.edit, color: Colors.blue),
+                        icon: Icon(Icons.edit, color: context.appColors.accentText),
                         onPressed: () => _showServiceDialog(context, docId: doc.id, currentName: data['name'], currentPrice: data['price']),
                       ),
                       IconButton(

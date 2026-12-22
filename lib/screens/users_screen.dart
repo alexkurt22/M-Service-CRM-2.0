@@ -78,14 +78,13 @@ class _UsersScreenState extends State<UsersScreen> {
         return StatefulBuilder(
           builder: (context, setState) {
             return AlertDialog(
-              backgroundColor: Theme.of(context).cardColor,
-              title: Text('Причина отклонения', style: TextStyle(fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black87)),
+              title: Text('Причина отклонения', style: TextStyle(fontWeight: FontWeight.bold, color: context.appColors.textPrimary)),
               content: DropdownButtonHideUnderline(
                 child: DropdownButton<String>(
                   value: selectedReason,
-                  dropdownColor: Theme.of(context).cardColor,
+                  dropdownColor: context.appColors.surface,
                   isExpanded: true,
-                  style: TextStyle(color: isDark ? Colors.white : Colors.black87, fontSize: 16),
+                  style: TextStyle(color: context.appColors.textPrimary, fontSize: 16),
                   items: reasons.map((r) => DropdownMenuItem(value: r, child: Text(r))).toList(),
                   onChanged: (val) {
                     if (val != null) setState(() => selectedReason = val);
@@ -95,7 +94,7 @@ class _UsersScreenState extends State<UsersScreen> {
               actions: [
                 TextButton(
                   onPressed: () => Navigator.pop(context), 
-                  child: const Text('Отмена', style: TextStyle(color: Colors.blueGrey))
+                  child: Text('Отмена', style: TextStyle(color: context.appColors.textSecondary))
                 ),
                 ElevatedButton(
                   style: ElevatedButton.styleFrom(backgroundColor: Colors.red[700]),
@@ -122,14 +121,13 @@ class _UsersScreenState extends State<UsersScreen> {
     final confirm = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: Theme.of(context).cardColor,
         title: const Text('Удаление клиента', style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold)),
         content: Text(
           'Вы уверены, что хотите безвозвратно удалить клиента "$name"?\n\nВся его история бонусов, комментариев и профиль будут удалены навсегда.',
-          style: TextStyle(color: isDark ? Colors.white70 : Colors.black87),
+          style: TextStyle(color: context.appColors.textSecondary),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отмена', style: TextStyle(color: Colors.grey))),
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text('Отмена', style: TextStyle(color: context.appColors.textSecondary))),
           ElevatedButton.icon(
             style: ElevatedButton.styleFrom(backgroundColor: Colors.red[700]),
             onPressed: () => Navigator.pop(ctx, true),
@@ -226,21 +224,18 @@ class _UsersScreenState extends State<UsersScreen> {
             }
 
             return AlertDialog(
-              backgroundColor: Theme.of(context).cardColor,
-              title: Text('Новый клиент (Оффлайн)', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black87)),
+              title: Text('Новый клиент (Оффлайн)', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: context.appColors.textPrimary)),
               content: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   TextField(
                     controller: phoneController,
-                    style: TextStyle(color: isDark ? Colors.white : Colors.black87),
+                    style: TextStyle(color: context.appColors.textPrimary),
                     decoration: InputDecoration(
                       labelText: 'Номер телефона',
-                      labelStyle: TextStyle(color: isDark ? Colors.white54 : Colors.grey[700]),
-                      prefixIcon: Icon(Icons.phone, color: isDark ? Colors.white54 : Colors.blueGrey),
+                      prefixIcon: Icon(Icons.phone, color: context.appColors.textSecondary),
                       suffixIcon: isChecking ? const Padding(padding: EdgeInsets.all(12), child: CircularProgressIndicator(strokeWidth: 2)) : null,
-                      enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: isDark ? Colors.grey[700]! : Colors.grey)),
-                      focusedBorder: OutlineInputBorder(borderSide: BorderSide(color: isDark ? Colors.blue[300]! : Colors.blue)),
+                      focusedBorder: OutlineInputBorder(borderSide: BorderSide(color: isDark ? context.appColors.accentText : context.appColors.accentText)),
                     ),
                     keyboardType: TextInputType.phone,
                     onChanged: checkPhone, 
@@ -256,13 +251,11 @@ class _UsersScreenState extends State<UsersScreen> {
                   
                   TextField(
                     controller: nameController,
-                    style: TextStyle(color: isDark ? Colors.white : Colors.black87),
+                    style: TextStyle(color: context.appColors.textPrimary),
                     decoration: InputDecoration(
                       labelText: 'Имя клиента',
-                      labelStyle: TextStyle(color: isDark ? Colors.white54 : Colors.grey[700]),
-                      prefixIcon: Icon(Icons.person, color: isDark ? Colors.white54 : Colors.blueGrey),
-                      enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: isDark ? Colors.grey[700]! : Colors.grey)),
-                      focusedBorder: OutlineInputBorder(borderSide: BorderSide(color: isDark ? Colors.blue[300]! : Colors.blue)),
+                      prefixIcon: Icon(Icons.person, color: context.appColors.textSecondary),
+                      focusedBorder: OutlineInputBorder(borderSide: BorderSide(color: isDark ? context.appColors.accentText : context.appColors.accentText)),
                     ),
                     textCapitalization: TextCapitalization.words,
                   ),
@@ -272,10 +265,10 @@ class _UsersScreenState extends State<UsersScreen> {
                 if (!isSaving)
                   TextButton(
                     onPressed: () => Navigator.pop(context),
-                    child: const Text('Отмена', style: TextStyle(color: Colors.blueGrey)),
+                    child: Text('Отмена', style: TextStyle(color: context.appColors.textSecondary)),
                   ),
                 ElevatedButton(
-                  style: ElevatedButton.styleFrom(backgroundColor: warningMessage.isNotEmpty ? Colors.grey : Colors.blueGrey[900]),
+                  style: ElevatedButton.styleFrom(backgroundColor: warningMessage.isNotEmpty ? context.appColors.textSecondary : context.appColors.textSecondary),
                   onPressed: (isSaving || warningMessage.isNotEmpty) ? null : () async {
                     final name = nameController.text.trim();
                     final normalizedPhone = normalizeTmPhone(phoneController.text.trim());
@@ -334,7 +327,7 @@ class _UsersScreenState extends State<UsersScreen> {
           return const Center(child: CircularProgressIndicator());
         }
         if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
-          return Center(child: Text('Пусто', style: TextStyle(color: isDark ? Colors.white54 : Colors.blueGrey[400], fontSize: 16)));
+          return Center(child: Text('Пусто', style: TextStyle(color: context.appColors.textSecondary, fontSize: 16)));
         }
 
         var docs = snapshot.data!.docs.where((doc) {
@@ -378,9 +371,9 @@ class _UsersScreenState extends State<UsersScreen> {
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(Icons.search_off_rounded, size: 64, color: isDark ? Colors.grey[700] : Colors.blueGrey[200]),
+                Icon(Icons.search_off_rounded, size: 64, color: context.appColors.textSecondary.withOpacity(0.55)),
                 const SizedBox(height: 16),
-                Text(_searchQuery.isNotEmpty ? 'Ничего не найдено' : 'В этой категории пока пусто', style: TextStyle(color: isDark ? Colors.grey[400] : Colors.blueGrey[400], fontSize: 16)),
+                Text(_searchQuery.isNotEmpty ? 'Ничего не найдено' : 'В этой категории пока пусто', style: TextStyle(color: context.appColors.textSecondary, fontSize: 16)),
               ],
             ),
           );
@@ -411,7 +404,7 @@ class _UsersScreenState extends State<UsersScreen> {
             if (phone.isNotEmpty) {
               trailingActions.add(
                 IconButton(
-                  icon: Icon(Icons.phone_in_talk, color: isDark ? Colors.teal[300] : Colors.teal),
+                  icon: Icon(Icons.phone_in_talk, color: context.appColors.success),
                   onPressed: () => _makePhoneCall(phone),
                   tooltip: 'Позвонить',
                 )
@@ -421,14 +414,14 @@ class _UsersScreenState extends State<UsersScreen> {
             if (isPending) {
               trailingActions.add(
                 IconButton(
-                  icon: Icon(Icons.check_circle, color: isDark ? Colors.green[300] : Colors.green),
+                  icon: Icon(Icons.check_circle, color: context.appColors.success),
                   onPressed: () => _approveUser(doc.id),
                   tooltip: 'Одобрить',
                 )
               );
               trailingActions.add(
                 IconButton(
-                  icon: Icon(Icons.cancel, color: isDark ? Colors.red[300] : Colors.red),
+                  icon: Icon(Icons.cancel, color: context.appColors.danger),
                   onPressed: () => _rejectUser(context, doc.id),
                   tooltip: 'Отклонить',
                 )
@@ -436,7 +429,7 @@ class _UsersScreenState extends State<UsersScreen> {
             } else if (isActive && phone.isNotEmpty) {
               trailingActions.add(
                 IconButton(
-                  icon: Icon(Icons.chat, color: isDark ? Colors.blue[300] : Colors.blue),
+                  icon: Icon(Icons.chat, color: context.appColors.accentText),
                   onPressed: () => _openPrivateChat(context, phone, name),
                   tooltip: 'Написать сообщение',
                 )
@@ -445,7 +438,7 @@ class _UsersScreenState extends State<UsersScreen> {
 
             trailingActions.add(
               IconButton(
-                icon: Icon(Icons.delete_forever, color: isDark ? Colors.red[400] : Colors.red[700]),
+                icon: Icon(Icons.delete_forever, color: context.appColors.danger),
                 onPressed: () => _deepDeleteClient(doc.id, name),
                 tooltip: 'Удалить клиента и историю',
               )
@@ -453,11 +446,11 @@ class _UsersScreenState extends State<UsersScreen> {
 
             return Card(
               elevation: 1,
-              color: Theme.of(context).cardColor,
+              color: context.appColors.surface,
               margin: const EdgeInsets.only(bottom: 12),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(12),
-                side: BorderSide(color: hasDeletedApp ? Colors.red.withOpacity(0.5) : (isDark ? Colors.grey[800]! : Colors.transparent))
+                side: BorderSide(color: hasDeletedApp ? Colors.red.withOpacity(0.5) : (context.appColors.border))
               ),
               child: InkWell(
                 onTap: () {
@@ -479,17 +472,17 @@ class _UsersScreenState extends State<UsersScreen> {
                       backgroundColor: isActive 
                           ? (isDark ? Colors.green[900]?.withOpacity(0.4) : Colors.green[100]) 
                           : (isRejected ? (isDark ? Colors.red[900]?.withOpacity(0.4) : Colors.red[100]) 
-                          : (isOfflineTab ? (isDark ? Colors.grey[800] : Colors.grey[200]) 
-                          : (isDark ? Colors.orange[900]?.withOpacity(0.4) : Colors.orange[100]))),
+                          : (isOfflineTab ? (context.appColors.border) 
+                          : (isDark ? context.appColors.warning.withOpacity(0.4) : context.appColors.warning.withOpacity(0.12)))),
                       child: Icon(
                         isActive ? Icons.verified_user : (isRejected ? Icons.person_off : (isOfflineTab ? Icons.person_outline : Icons.person_add)),
-                        color: isActive ? Colors.green : (isRejected ? Colors.red : (isOfflineTab ? Colors.grey : Colors.orange)),
+                        color: isActive ? Colors.green : (isRejected ? Colors.red : (isOfflineTab ? context.appColors.textSecondary : context.appColors.warning)),
                       ),
                     ),
                     title: RichText(
                       text: TextSpan(
                         text: name,
-                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: isDark ? Colors.white : Colors.black87),
+                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: context.appColors.textPrimary),
                         children: [
                           if (hasDeletedApp)
                             const TextSpan(
@@ -506,9 +499,9 @@ class _UsersScreenState extends State<UsersScreen> {
                         children: [
                           Row(
                             children: [
-                              Icon(Icons.phone, size: 16, color: isDark ? Colors.grey[400] : Colors.blueGrey),
+                              Icon(Icons.phone, size: 16, color: context.appColors.textSecondary),
                               const SizedBox(width: 6),
-                              Text(phone, style: TextStyle(color: isDark ? Colors.white70 : Colors.black87, fontSize: 14)),
+                              Text(phone, style: TextStyle(color: context.appColors.textSecondary, fontSize: 14)),
                             ],
                           ),
                           
@@ -517,9 +510,9 @@ class _UsersScreenState extends State<UsersScreen> {
                             const SizedBox(height: 6),
                             Row(
                               children: [
-                                Icon(Icons.access_time, size: 16, color: isDark ? Colors.grey[400] : Colors.blueGrey),
+                                Icon(Icons.access_time, size: 16, color: context.appColors.textSecondary),
                                 const SizedBox(width: 6),
-                                Text('Был(а): ${_formatDate(lastSeen)}', style: TextStyle(color: isDark ? Colors.grey[400] : Colors.grey[600], fontSize: 12)),
+                                Text('Был(а): ${_formatDate(lastSeen)}', style: TextStyle(color: context.appColors.textSecondary, fontSize: 12)),
                               ],
                             ),
                           ],
@@ -528,25 +521,25 @@ class _UsersScreenState extends State<UsersScreen> {
                           if (isPending)
                             Row(
                               children: [
-                                Icon(Icons.sms, size: 16, color: isDark ? Colors.orange[300] : Colors.deepOrange),
+                                Icon(Icons.sms, size: 16, color: isDark ? context.appColors.warning.withOpacity(0.45) : context.appColors.warning),
                                 const SizedBox(width: 6),
-                                Text('Код из SMS: ${data['sms_code'] ?? '-'}', style: TextStyle(color: isDark ? Colors.orange[300] : Colors.deepOrange, fontWeight: FontWeight.bold)),
+                                Text('Код из SMS: ${data['sms_code'] ?? '-'}', style: TextStyle(color: isDark ? context.appColors.warning.withOpacity(0.45) : context.appColors.warning, fontWeight: FontWeight.bold)),
                               ],
                             ),
                           if (isRejected)
                             Row(
                               children: [
-                                Icon(Icons.error_outline, size: 16, color: isDark ? Colors.red[300] : Colors.red),
+                                Icon(Icons.error_outline, size: 16, color: context.appColors.danger),
                                 const SizedBox(width: 6),
-                                Expanded(child: Text('Причина: ${data['rejection_reason'] ?? '-'}', style: TextStyle(color: isDark ? Colors.red[300] : Colors.red))),
+                                Expanded(child: Text('Причина: ${data['rejection_reason'] ?? '-'}', style: TextStyle(color: context.appColors.danger))),
                               ],
                             ),
                           if (isOfflineTab)
                             Row(
                               children: [
-                                Icon(Icons.app_blocking, size: 16, color: isDark ? Colors.grey[500] : Colors.grey),
+                                Icon(Icons.app_blocking, size: 16, color: context.appColors.textSecondary),
                                 const SizedBox(width: 6),
-                                Text('Добавлен вручную', style: TextStyle(color: isDark ? Colors.grey[500] : Colors.grey)),
+                                Text('Добавлен вручную', style: TextStyle(color: context.appColors.textSecondary)),
                               ],
                             ),
                         ],
@@ -605,12 +598,12 @@ class _UsersScreenState extends State<UsersScreen> {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
             decoration: BoxDecoration(
-              color: Theme.of(context).cardColor,
+              color: context.appColors.surface,
               boxShadow: [BoxShadow(color: Colors.black.withOpacity(isDark ? 0.3 : 0.05), blurRadius: 5, offset: const Offset(0, 2))],
             ),
             child: TextField(
               controller: _searchController,
-              style: TextStyle(color: isDark ? Colors.white : Colors.black87),
+              style: TextStyle(color: context.appColors.textPrimary),
               onChanged: (val) {
                 setState(() {
                   _searchQuery = val.trim();
@@ -618,8 +611,7 @@ class _UsersScreenState extends State<UsersScreen> {
               },
               decoration: InputDecoration(
                 hintText: 'Поиск по имени или телефону...',
-                hintStyle: TextStyle(color: isDark ? Colors.white54 : Colors.grey),
-                prefixIcon: Icon(Icons.search, color: isDark ? Colors.white54 : Colors.grey),
+                prefixIcon: Icon(Icons.search, color: context.appColors.textSecondary),
                 suffixIcon: _searchQuery.isNotEmpty 
                     ? IconButton(
                         icon: const Icon(Icons.clear, color: Colors.red),
@@ -630,7 +622,6 @@ class _UsersScreenState extends State<UsersScreen> {
                       )
                     : null,
                 filled: true,
-                fillColor: isDark ? Colors.grey[800] : Colors.grey[100],
                 contentPadding: const EdgeInsets.symmetric(vertical: 0),
                 border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
               ),

@@ -45,7 +45,6 @@ class _AdminNotesScreenState extends State<AdminNotesScreen> {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
       builder: (ctx) => DraggableScrollableSheet(
         initialChildSize: 0.9,
@@ -54,7 +53,7 @@ class _AdminNotesScreenState extends State<AdminNotesScreen> {
         expand: false,
         builder: (_, scrollController) => Column(
           children: [
-            Container(margin: const EdgeInsets.symmetric(vertical: 12), height: 4, width: 40, decoration: BoxDecoration(color: Colors.grey[400], borderRadius: BorderRadius.circular(2))),
+            Container(margin: const EdgeInsets.symmetric(vertical: 12), height: 4, width: 40, decoration: BoxDecoration(color: context.appColors.textSecondary, borderRadius: BorderRadius.circular(2))),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16.0),
               child: Row(
@@ -62,12 +61,12 @@ class _AdminNotesScreenState extends State<AdminNotesScreen> {
                 children: [
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    decoration: BoxDecoration(color: Colors.blue[100], borderRadius: BorderRadius.circular(8)),
-                    child: Text(category, style: TextStyle(color: Colors.blue[800], fontWeight: FontWeight.bold, fontSize: 12)),
+                    decoration: BoxDecoration(color: context.appColors.accent.withOpacity(0.12), borderRadius: BorderRadius.circular(8)),
+                    child: Text(category, style: TextStyle(color: context.appColors.accent, fontWeight: FontWeight.bold, fontSize: 12)),
                   ),
                   Row(
                     children: [
-                      IconButton(icon: const Icon(Icons.edit, color: Colors.blueGrey), onPressed: () { Navigator.pop(ctx); _showNoteEditor(docId: docId, initialData: data); }),
+                      IconButton(icon: Icon(Icons.edit, color: context.appColors.textSecondary), onPressed: () { Navigator.pop(ctx); _showNoteEditor(docId: docId, initialData: data); }),
                       IconButton(icon: const Icon(Icons.delete, color: Colors.red), onPressed: () { Navigator.pop(ctx); _deleteNote(docId, title); }),
                     ],
                   )
@@ -79,31 +78,31 @@ class _AdminNotesScreenState extends State<AdminNotesScreen> {
                 controller: scrollController,
                 padding: const EdgeInsets.all(16.0),
                 children: [
-                  Text(title, style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: isDark ? Colors.white : Colors.black87)),
+                  Text(title, style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: context.appColors.textPrimary)),
                   const SizedBox(height: 12),
                   if (tags.isNotEmpty)
                     Wrap(
                       spacing: 8, runSpacing: 8,
-                      children: tags.map((t) => Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4), decoration: BoxDecoration(color: isDark ? Colors.grey[800] : Colors.grey[200], borderRadius: BorderRadius.circular(12), border: Border.all(color: isDark ? Colors.grey[700]! : Colors.grey[300]!)), child: Text('#$t', style: TextStyle(fontSize: 12, color: isDark ? Colors.white70 : Colors.blueGrey)))).toList(),
+                      children: tags.map((t) => Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4), decoration: BoxDecoration(color: context.appColors.border, borderRadius: BorderRadius.circular(12), border: Border.all(color: context.appColors.border)), child: Text('#$t', style: TextStyle(fontSize: 12, color: context.appColors.textSecondary)))).toList(),
                     ),
                   const SizedBox(height: 24),
                   if (imageBase64 != null && imageBase64.toString().isNotEmpty) ...[
                     ClipRRect(borderRadius: BorderRadius.circular(12), child: Image.memory(base64Decode(imageBase64), fit: BoxFit.cover)),
                     const SizedBox(height: 24),
                   ],
-                  Text(content, style: TextStyle(fontSize: 16, height: 1.5, color: isDark ? Colors.white70 : Colors.black87)),
+                  Text(content, style: TextStyle(fontSize: 16, height: 1.5, color: context.appColors.textSecondary)),
                   const SizedBox(height: 32),
                   if (checklist.isNotEmpty) ...[
-                    Text('Пошаговый Чек-лист:', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.blueGrey[800])),
+                    Text('Пошаговый Чек-лист:', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: context.appColors.textPrimary)),
                     const SizedBox(height: 12),
                     ...checklist.map((step) => Padding(
                       padding: const EdgeInsets.only(bottom: 8.0),
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Icon(Icons.check_box_outline_blank, color: isDark ? Colors.white54 : Colors.grey, size: 20),
+                          Icon(Icons.check_box_outline_blank, color: context.appColors.textSecondary, size: 20),
                           const SizedBox(width: 8),
-                          Expanded(child: Text(step, style: TextStyle(fontSize: 15, color: isDark ? Colors.white : Colors.black87))),
+                          Expanded(child: Text(step, style: TextStyle(fontSize: 15, color: context.appColors.textPrimary))),
                         ],
                       ),
                     )),
@@ -154,7 +153,6 @@ class _AdminNotesScreenState extends State<AdminNotesScreen> {
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
       builder: (ctx) => StatefulBuilder(
         builder: (context, setSheetState) {
@@ -164,9 +162,9 @@ class _AdminNotesScreenState extends State<AdminNotesScreen> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Container(margin: const EdgeInsets.symmetric(horizontal: 140), height: 4, decoration: BoxDecoration(color: Colors.grey[400], borderRadius: BorderRadius.circular(2))),
+                Container(margin: const EdgeInsets.symmetric(horizontal: 140), height: 4, decoration: BoxDecoration(color: context.appColors.textSecondary, borderRadius: BorderRadius.circular(2))),
                 const SizedBox(height: 16),
-                Text(docId == null ? 'Создание статьи' : 'Редактирование', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black87), textAlign: TextAlign.center),
+                Text(docId == null ? 'Создание статьи' : 'Редактирование', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: context.appColors.textPrimary), textAlign: TextAlign.center),
                 const SizedBox(height: 16),
                 
                 Expanded(
@@ -174,32 +172,32 @@ class _AdminNotesScreenState extends State<AdminNotesScreen> {
                     children: [
                       DropdownButtonFormField<String>(
                         value: category == 'Все' ? 'Другое' : category,
-                        dropdownColor: Theme.of(context).cardColor,
-                        style: TextStyle(color: isDark ? Colors.white : Colors.black87),
-                        decoration: InputDecoration(labelText: 'Категория', labelStyle: TextStyle(color: isDark ? Colors.white54 : Colors.grey), border: const OutlineInputBorder()),
+                        dropdownColor: context.appColors.surface,
+                        style: TextStyle(color: context.appColors.textPrimary),
+                        decoration: InputDecoration(labelText: 'Категория', labelStyle: TextStyle(color: context.appColors.textSecondary)),
                         items: _categories.where((c) => c != 'Все').map((c) => DropdownMenuItem(value: c, child: Text(c))).toList(),
                         onChanged: (val) { if (val != null) setSheetState(() => category = val); },
                       ),
                       const SizedBox(height: 12),
-                      TextField(controller: titleController, style: TextStyle(color: isDark ? Colors.white : Colors.black87, fontWeight: FontWeight.bold), decoration: InputDecoration(labelText: 'Заголовок (Проблема / Решение)', labelStyle: TextStyle(color: isDark ? Colors.white54 : Colors.grey), border: const OutlineInputBorder())),
+                      TextField(controller: titleController, style: TextStyle(color: context.appColors.textPrimary, fontWeight: FontWeight.bold), decoration: InputDecoration(labelText: 'Заголовок (Проблема / Решение)', labelStyle: TextStyle(color: context.appColors.textSecondary))),
                       const SizedBox(height: 12),
-                      TextField(controller: tagsController, style: TextStyle(color: isDark ? Colors.white : Colors.black87), decoration: InputDecoration(labelText: 'Теги (через запятую: hp, ошибка 5b00)', labelStyle: TextStyle(color: isDark ? Colors.white54 : Colors.grey), border: const OutlineInputBorder(), prefixIcon: const Icon(Icons.tag))),
+                      TextField(controller: tagsController, style: TextStyle(color: context.appColors.textPrimary), decoration: InputDecoration(labelText: 'Теги (через запятую: hp, ошибка 5b00)', labelStyle: TextStyle(color: context.appColors.textSecondary), prefixIcon: const Icon(Icons.tag))),
                       const SizedBox(height: 12),
                       
                       GestureDetector(
                         onTap: () => pickImage(setSheetState),
                         child: Container(
                           height: 150,
-                          decoration: BoxDecoration(color: isDark ? Colors.grey[800] : Colors.grey[200], borderRadius: BorderRadius.circular(12), border: Border.all(color: isDark ? Colors.grey[700]! : Colors.grey[300]!), image: currentImageBase64 != null ? DecorationImage(image: MemoryImage(base64Decode(currentImageBase64!)), fit: BoxFit.cover) : null),
-                          child: currentImageBase64 == null ? Column(mainAxisAlignment: MainAxisAlignment.center, children: [Icon(Icons.add_photo_alternate, size: 40, color: Colors.blueGrey[400]), const SizedBox(height: 8), Text('Прикрепить фото / схему', style: TextStyle(color: Colors.blueGrey[400]))]) : const Align(alignment: Alignment.topRight, child: Padding(padding: EdgeInsets.all(8.0), child: CircleAvatar(backgroundColor: Colors.black54, child: Icon(Icons.edit, color: Colors.white, size: 20)))),
+                          decoration: BoxDecoration(color: context.appColors.border, borderRadius: BorderRadius.circular(12), border: Border.all(color: context.appColors.border), image: currentImageBase64 != null ? DecorationImage(image: MemoryImage(base64Decode(currentImageBase64!)), fit: BoxFit.cover) : null),
+                          child: currentImageBase64 == null ? Column(mainAxisAlignment: MainAxisAlignment.center, children: [Icon(Icons.add_photo_alternate, size: 40, color: context.appColors.textSecondary), const SizedBox(height: 8), Text('Прикрепить фото / схему', style: TextStyle(color: context.appColors.textSecondary))]) : Align(alignment: Alignment.topRight, child: Padding(padding: EdgeInsets.all(8.0), child: CircleAvatar(backgroundColor: context.appColors.textSecondary, child: Icon(Icons.edit, color: Colors.white, size: 20)))),
                         ),
                       ),
                       const SizedBox(height: 16),
                       
-                      TextField(controller: contentController, maxLines: 6, style: TextStyle(color: isDark ? Colors.white : Colors.black87), decoration: InputDecoration(labelText: 'Текст инструкции', alignLabelWithHint: true, labelStyle: TextStyle(color: isDark ? Colors.white54 : Colors.grey), border: const OutlineInputBorder())),
+                      TextField(controller: contentController, maxLines: 6, style: TextStyle(color: context.appColors.textPrimary), decoration: InputDecoration(labelText: 'Текст инструкции', alignLabelWithHint: true, labelStyle: TextStyle(color: context.appColors.textSecondary))),
                       const SizedBox(height: 16),
                       
-                      Text('Чек-лист (Пошаговые действия):', style: TextStyle(fontWeight: FontWeight.bold, color: isDark ? Colors.white70 : Colors.blueGrey)),
+                      Text('Чек-лист (Пошаговые действия):', style: TextStyle(fontWeight: FontWeight.bold, color: context.appColors.textSecondary)),
                       const SizedBox(height: 8),
                       ...checklistControllers.asMap().entries.map((entry) {
                         int idx = entry.key;
@@ -207,7 +205,7 @@ class _AdminNotesScreenState extends State<AdminNotesScreen> {
                           padding: const EdgeInsets.only(bottom: 8.0),
                           child: Row(
                             children: [
-                              Expanded(child: TextField(controller: entry.value, style: TextStyle(color: isDark ? Colors.white : Colors.black87, fontSize: 14), decoration: InputDecoration(hintText: 'Шаг ${idx + 1}', isDense: true, border: const OutlineInputBorder()))),
+                              Expanded(child: TextField(controller: entry.value, style: TextStyle(color: context.appColors.textPrimary, fontSize: 14), decoration: InputDecoration(hintText: 'Шаг ${idx + 1}', isDense: true))),
                               IconButton(icon: const Icon(Icons.remove_circle, color: Colors.red), onPressed: () => setSheetState(() => checklistControllers.removeAt(idx))),
                             ],
                           ),
@@ -220,7 +218,7 @@ class _AdminNotesScreenState extends State<AdminNotesScreen> {
                 ),
                 
                 ElevatedButton(
-                  style: ElevatedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 16), backgroundColor: Colors.blue[700], foregroundColor: Colors.white, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
+                  style: ElevatedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 16), backgroundColor: context.appColors.accent, foregroundColor: Colors.white, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
                   onPressed: isSaving ? null : () async {
                     if (titleController.text.trim().isEmpty || contentController.text.trim().isEmpty) {
                       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Заголовок и текст обязательны')));
@@ -274,9 +272,8 @@ class _AdminNotesScreenState extends State<AdminNotesScreen> {
     final confirm = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: Theme.of(context).cardColor,
         title: const Text('Удаление', style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold)),
-        content: Text('Удалить статью "$title"?', style: TextStyle(color: isDark ? Colors.white70 : Colors.black87)),
+        content: Text('Удалить статью "$title"?', style: TextStyle(color: context.appColors.textSecondary)),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отмена')),
           ElevatedButton(style: ElevatedButton.styleFrom(backgroundColor: Colors.red[700]), onPressed: () => Navigator.pop(ctx, true), child: const Text('Удалить', style: TextStyle(color: Colors.white))),
@@ -336,7 +333,7 @@ class _AdminNotesScreenState extends State<AdminNotesScreen> {
         children: [
           Container(
             height: 50,
-            decoration: BoxDecoration(color: Theme.of(context).cardColor, boxShadow: [BoxShadow(color: Colors.black.withOpacity(isDark ? 0.3 : 0.05), blurRadius: 4, offset: const Offset(0, 2))]),
+            decoration: BoxDecoration(color: context.appColors.surface, boxShadow: [BoxShadow(color: Colors.black.withOpacity(isDark ? 0.3 : 0.05), blurRadius: 4, offset: const Offset(0, 2))]),
             child: ListView.builder(
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -347,10 +344,10 @@ class _AdminNotesScreenState extends State<AdminNotesScreen> {
                 return Padding(
                   padding: const EdgeInsets.only(right: 8.0),
                   child: ChoiceChip(
-                    label: Text(cat, style: TextStyle(fontWeight: FontWeight.bold, color: isSelected ? Colors.white : (isDark ? Colors.white70 : Colors.blueGrey))),
+                    label: Text(cat, style: TextStyle(fontWeight: FontWeight.bold, color: isSelected ? Colors.white : (context.appColors.textSecondary))),
                     selected: isSelected,
-                    selectedColor: Colors.blue[700],
-                    backgroundColor: isDark ? Colors.grey[800] : Colors.grey[200],
+                    selectedColor: context.appColors.accent,
+                    backgroundColor: context.appColors.border,
                     onSelected: (selected) { if (selected) setState(() => _selectedCategory = cat); },
                   ),
                 );
@@ -362,7 +359,7 @@ class _AdminNotesScreenState extends State<AdminNotesScreen> {
               stream: FirebaseFirestore.instance.collection('admin_notes').orderBy('updated_at', descending: true).snapshots(),
               builder: (context, snapshot) {
                 if (snapshot.connectionState == ConnectionState.waiting) return const Center(child: CircularProgressIndicator());
-                if (!snapshot.hasData || snapshot.data!.docs.isEmpty) return Center(child: Text('База пуста', style: TextStyle(color: Colors.grey[500])));
+                if (!snapshot.hasData || snapshot.data!.docs.isEmpty) return Center(child: Text('База пуста', style: TextStyle(color: context.appColors.textSecondary)));
 
                 var docs = snapshot.data!.docs.where((doc) {
                   final data = doc.data() as Map<String, dynamic>;
@@ -399,7 +396,7 @@ class _AdminNotesScreenState extends State<AdminNotesScreen> {
                   return true;
                 }).toList();
 
-                if (docs.isEmpty) return Center(child: Text('Ничего не найдено', style: TextStyle(color: Colors.grey[500])));
+                if (docs.isEmpty) return Center(child: Text('Ничего не найдено', style: TextStyle(color: context.appColors.textSecondary)));
 
                 return ListView.builder(
                   padding: EdgeInsets.only(top: 12, left: 12, right: 12, bottom: MediaQuery.of(context).padding.bottom + 140),
@@ -414,8 +411,8 @@ class _AdminNotesScreenState extends State<AdminNotesScreen> {
 
                     return Card(
                       elevation: 1,
-                      color: Theme.of(context).cardColor,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: isDark ? Colors.grey[800]! : Colors.transparent)),
+                      color: context.appColors.surface,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: context.appColors.border)),
                       margin: const EdgeInsets.only(bottom: 12),
                       child: InkWell(
                         borderRadius: BorderRadius.circular(16),
@@ -427,16 +424,16 @@ class _AdminNotesScreenState extends State<AdminNotesScreen> {
                             children: [
                               Row(
                                 children: [
-                                  Expanded(child: Text(title, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: isDark ? Colors.blue[300] : Colors.blue[800]))),
-                                  if (hasImage) const Icon(Icons.image, size: 16, color: Colors.grey),
-                                  if (hasChecklist) ...[const SizedBox(width: 4), const Icon(Icons.checklist, size: 16, color: Colors.grey)],
+                                  Expanded(child: Text(title, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: context.appColors.accentText))),
+                                  if (hasImage) Icon(Icons.image, size: 16, color: context.appColors.textSecondary),
+                                  if (hasChecklist) ...[const SizedBox(width: 4), Icon(Icons.checklist, size: 16, color: context.appColors.textSecondary)],
                                 ],
                               ),
                               const SizedBox(height: 8),
                               Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                decoration: BoxDecoration(color: isDark ? Colors.blueGrey[800] : Colors.blueGrey[50], borderRadius: BorderRadius.circular(4)),
-                                child: Text(category, style: TextStyle(fontSize: 10, color: isDark ? Colors.blueGrey[200] : Colors.blueGrey[700], fontWeight: FontWeight.bold)),
+                                decoration: BoxDecoration(color: context.appColors.surfaceSubtle, borderRadius: BorderRadius.circular(4)),
+                                child: Text(category, style: TextStyle(fontSize: 10, color: context.appColors.textSecondary, fontWeight: FontWeight.bold)),
                               ),
                             ],
                           ),

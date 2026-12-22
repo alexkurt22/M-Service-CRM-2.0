@@ -41,7 +41,7 @@ class _TasksScreenState extends State<TasksScreen> with SingleTickerProviderStat
   }
 
   Color _getDateColor(DateTime date, bool isCompleted, bool isDark) {
-    if (isCompleted) return isDark ? Colors.grey[600]! : Colors.grey;
+    if (isCompleted) return isDark ? context.appColors.textSecondary : context.appColors.textSecondary;
     
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
@@ -49,8 +49,8 @@ class _TasksScreenState extends State<TasksScreen> with SingleTickerProviderStat
     final diff = taskDate.difference(today).inDays;
 
     if (diff < 0) return Colors.red;
-    if (diff == 0) return Colors.orange;
-    return Colors.blue;
+    if (diff == 0) return context.appColors.warning;
+    return context.appColors.accentText;
   }
 
   void _showAddTaskSheet() {
@@ -62,7 +62,6 @@ class _TasksScreenState extends State<TasksScreen> with SingleTickerProviderStat
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
       builder: (ctx) => Padding(
         padding: EdgeInsets.only(
@@ -78,19 +77,17 @@ class _TasksScreenState extends State<TasksScreen> with SingleTickerProviderStat
                 Container(
                   margin: const EdgeInsets.symmetric(horizontal: 140),
                   height: 4,
-                  decoration: BoxDecoration(color: Colors.grey[400], borderRadius: BorderRadius.circular(2)),
+                  decoration: BoxDecoration(color: context.appColors.textSecondary, borderRadius: BorderRadius.circular(2)),
                 ),
                 const SizedBox(height: 16),
-                Text('Новое напоминание', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black87), textAlign: TextAlign.center),
+                Text('Новое напоминание', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: context.appColors.textPrimary), textAlign: TextAlign.center),
                 const SizedBox(height: 24),
                 
                 TextField(
                   controller: titleController,
-                  style: TextStyle(color: isDark ? Colors.white : Colors.black87),
+                  style: TextStyle(color: context.appColors.textPrimary),
                   decoration: InputDecoration(
                     labelText: 'Что нужно сделать? (Напр: Забрать долг)',
-                    labelStyle: TextStyle(color: isDark ? Colors.white54 : Colors.grey[700]),
-                    border: const OutlineInputBorder(),
                     prefixIcon: const Icon(Icons.task_alt),
                   ),
                 ),
@@ -98,11 +95,9 @@ class _TasksScreenState extends State<TasksScreen> with SingleTickerProviderStat
                 
                 TextField(
                   controller: descController,
-                  style: TextStyle(color: isDark ? Colors.white : Colors.black87),
+                  style: TextStyle(color: context.appColors.textPrimary),
                   decoration: InputDecoration(
                     labelText: 'Детали / Клиент (Необязательно)',
-                    labelStyle: TextStyle(color: isDark ? Colors.white54 : Colors.grey[700]),
-                    border: const OutlineInputBorder(),
                     prefixIcon: const Icon(Icons.notes),
                   ),
                   maxLines: 2,
@@ -111,8 +106,8 @@ class _TasksScreenState extends State<TasksScreen> with SingleTickerProviderStat
                 
                 ListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: Text('Дата выполнения', style: TextStyle(color: isDark ? Colors.white70 : Colors.blueGrey)),
-                  subtitle: Text(DateFormat('dd MMMM yyyy').format(selectedDate), style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black87)),
+                  title: Text('Дата выполнения', style: TextStyle(color: context.appColors.textSecondary)),
+                  subtitle: Text(DateFormat('dd MMMM yyyy').format(selectedDate), style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: context.appColors.textPrimary)),
                   trailing: ElevatedButton.icon(
                     onPressed: () async {
                       final picked = await showDatePicker(
@@ -134,7 +129,7 @@ class _TasksScreenState extends State<TasksScreen> with SingleTickerProviderStat
                 ElevatedButton(
                   style: ElevatedButton.styleFrom(
                     padding: const EdgeInsets.symmetric(vertical: 16),
-                    backgroundColor: Colors.blueGrey[900],
+                    backgroundColor: context.appColors.accent,
                     foregroundColor: Colors.white,
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                   ),
@@ -186,9 +181,9 @@ class _TasksScreenState extends State<TasksScreen> with SingleTickerProviderStat
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(showCompleted ? Icons.task_alt : Icons.next_plan_outlined, size: 64, color: isDark ? Colors.grey[700] : Colors.blueGrey[200]),
+                Icon(showCompleted ? Icons.task_alt : Icons.next_plan_outlined, size: 64, color: context.appColors.textSecondary.withOpacity(0.55)),
                 const SizedBox(height: 16),
-                Text(showCompleted ? 'Нет выполненных задач' : 'Все задачи выполнены! Вы супер!', style: TextStyle(color: isDark ? Colors.grey[400] : Colors.blueGrey[400], fontSize: 16)),
+                Text(showCompleted ? 'Нет выполненных задач' : 'Все задачи выполнены! Вы супер!', style: TextStyle(color: context.appColors.textSecondary, fontSize: 16)),
               ],
             ),
           );
@@ -219,10 +214,10 @@ class _TasksScreenState extends State<TasksScreen> with SingleTickerProviderStat
 
             return Card(
               elevation: isCompleted ? 0 : 2,
-              color: isCompleted ? (isDark ? Colors.grey[850] : Colors.grey[100]) : Theme.of(context).cardColor,
+              color: isCompleted ? (context.appColors.surfaceSubtle) : context.appColors.surface,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(12),
-                side: BorderSide(color: isCompleted ? Colors.transparent : (isDark ? Colors.grey[700]! : dateColor.withOpacity(0.5)), width: isCompleted ? 0 : 1.5)
+                side: BorderSide(color: isCompleted ? Colors.transparent : (isDark ? context.appColors.textSecondary : dateColor.withOpacity(0.5)), width: isCompleted ? 0 : 1.5)
               ),
               margin: const EdgeInsets.only(bottom: 12),
               child: ListTile(
@@ -238,7 +233,7 @@ class _TasksScreenState extends State<TasksScreen> with SingleTickerProviderStat
                   style: TextStyle(
                     fontWeight: FontWeight.bold, 
                     fontSize: 16,
-                    color: isCompleted ? (isDark ? Colors.grey[500] : Colors.grey) : (isDark ? Colors.white : Colors.black87),
+                    color: isCompleted ? (context.appColors.textSecondary) : (context.appColors.textPrimary),
                     decoration: isCompleted ? TextDecoration.lineThrough : null,
                   )
                 ),
@@ -247,7 +242,7 @@ class _TasksScreenState extends State<TasksScreen> with SingleTickerProviderStat
                   children: [
                     if (desc.isNotEmpty) ...[
                       const SizedBox(height: 4),
-                      Text(desc, style: TextStyle(color: isCompleted ? (isDark ? Colors.grey[600] : Colors.grey) : (isDark ? Colors.white70 : Colors.blueGrey[700]))),
+                      Text(desc, style: TextStyle(color: isCompleted ? (isDark ? context.appColors.textSecondary : context.appColors.textSecondary) : (context.appColors.textSecondary))),
                     ],
                     const SizedBox(height: 8),
                     Container(
@@ -261,7 +256,7 @@ class _TasksScreenState extends State<TasksScreen> with SingleTickerProviderStat
                   ],
                 ),
                 trailing: IconButton(
-                  icon: const Icon(Icons.delete_outline, color: Colors.grey),
+                  icon: Icon(Icons.delete_outline, color: context.appColors.textSecondary),
                   onPressed: () => _deleteTask(doc.id),
                   tooltip: 'Удалить задачу',
                 ),

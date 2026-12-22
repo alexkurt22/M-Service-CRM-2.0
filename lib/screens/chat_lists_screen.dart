@@ -160,9 +160,9 @@ class _ClientChatsListScreenState extends State<ClientChatsListScreen> {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(Icons.chat_bubble_outline, size: 64, color: Colors.blueGrey[200]),
+            Icon(Icons.chat_bubble_outline, size: 64, color: context.appColors.border),
             const SizedBox(height: 16),
-            Text('Нет активных чатов', style: TextStyle(color: Colors.blueGrey[600], fontSize: 16, fontWeight: FontWeight.bold)),
+            Text('Нет активных чатов', style: TextStyle(color: context.appColors.textSecondary, fontSize: 16, fontWeight: FontWeight.bold)),
           ],
         ),
       ),
@@ -237,8 +237,7 @@ class _TeamChatsListScreenState extends State<TeamChatsListScreen> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
     showModalBottomSheet(
-      context: context, isScrollControlled: true, useSafeArea: true, backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      context: context, isScrollControlled: true, useSafeArea: true, shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
       builder: (ctx) => StatefulBuilder(
         builder: (context, setModalState) {
           return Padding(
@@ -248,13 +247,13 @@ class _TeamChatsListScreenState extends State<TeamChatsListScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Container(margin: const EdgeInsets.symmetric(horizontal: 140), height: 4, decoration: BoxDecoration(color: Colors.grey[400], borderRadius: BorderRadius.circular(2))),
+                  Container(margin: const EdgeInsets.symmetric(horizontal: 140), height: 4, decoration: BoxDecoration(color: context.appColors.textSecondary, borderRadius: BorderRadius.circular(2))),
                   const SizedBox(height: 16),
-                  Text('Создание новой группы', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black87), textAlign: TextAlign.center),
+                  Text('Создание новой группы', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: context.appColors.textPrimary), textAlign: TextAlign.center),
                   const SizedBox(height: 16),
-                  TextField(controller: nameController, style: TextStyle(color: isDark ? Colors.white : Colors.black87), decoration: InputDecoration(labelText: 'Название группы', labelStyle: TextStyle(color: isDark ? Colors.white54 : Colors.grey[700]), border: const OutlineInputBorder())),
+                  TextField(controller: nameController, style: TextStyle(color: context.appColors.textPrimary), decoration: InputDecoration(labelText: 'Название группы', labelStyle: TextStyle(color: context.appColors.textSecondary))),
                   const SizedBox(height: 16),
-                  Text('Выберите участников:', style: TextStyle(fontWeight: FontWeight.bold, color: isDark ? Colors.white70 : Colors.black87)),
+                  Text('Выберите участников:', style: TextStyle(fontWeight: FontWeight.bold, color: context.appColors.textSecondary)),
                   const SizedBox(height: 8),
                   Expanded(
                     child: FutureBuilder<QuerySnapshot>(
@@ -271,7 +270,7 @@ class _TeamChatsListScreenState extends State<TeamChatsListScreen> {
                             final phone = empData['phone'];
                             final name = empData['name'] ?? 'Сотрудник';
                             return CheckboxListTile(
-                              activeColor: Colors.orange[600], checkColor: Colors.white, title: Text(name, style: TextStyle(color: isDark ? Colors.white : Colors.black87)), subtitle: Text(phone, style: TextStyle(color: isDark ? Colors.white54 : Colors.grey[600])), value: selectedPhones.contains(phone),
+                              activeColor: context.appColors.warning, checkColor: Colors.white, title: Text(name, style: TextStyle(color: context.appColors.textPrimary)), subtitle: Text(phone, style: TextStyle(color: context.appColors.textSecondary)), value: selectedPhones.contains(phone),
                               onChanged: (val) { setModalState(() { if (val == true) selectedPhones.add(phone); else selectedPhones.remove(phone); }); },
                             );
                           }
@@ -281,7 +280,7 @@ class _TeamChatsListScreenState extends State<TeamChatsListScreen> {
                   ),
                   const SizedBox(height: 16),
                   ElevatedButton(
-                    style: ElevatedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 16), backgroundColor: Colors.orange[600], foregroundColor: Colors.white, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
+                    style: ElevatedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 16), backgroundColor: context.appColors.warning, foregroundColor: Colors.white, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
                     onPressed: isSaving ? null : () async {
                       if (nameController.text.trim().isEmpty) { ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Введите название группы'))); return; }
                       if (selectedPhones.isEmpty) { ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Выберите хотя бы 1 сотрудника'))); return; }

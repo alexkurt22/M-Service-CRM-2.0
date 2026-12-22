@@ -97,13 +97,13 @@ class _DebtorsScreenState extends State<DebtorsScreen> {
         child: _loadingUser
           ? const Center(child: CircularProgressIndicator())
           : !hasAccess
-              ? const Center(
+              ? Center(
                   child: Padding(
                     padding: EdgeInsets.all(24.0),
                     child: Text(
                       'Доступ к списку должников есть только у Владельца, Администратора и Менеджера.',
                       textAlign: TextAlign.center,
-                      style: TextStyle(color: Colors.grey, fontSize: 16),
+                      style: TextStyle(color: context.appColors.textSecondary, fontSize: 16),
                     ),
                   ),
                 )
@@ -168,10 +168,8 @@ class _DebtorsScreenState extends State<DebtorsScreen> {
                           margin: const EdgeInsets.all(12),
                           padding: const EdgeInsets.all(16),
                           decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              colors: [Colors.red[800]!, Colors.red[600]!],
-                            ),
-                            borderRadius: BorderRadius.circular(14),
+                            color: c.danger,
+                            borderRadius: BorderRadius.circular(AppTheme.radiusCard),
                           ),
                           child: Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -182,19 +180,19 @@ class _DebtorsScreenState extends State<DebtorsScreen> {
                                   const Text(
                                     'ОБЩАЯ СУММА ДОЛГОВ',
                                     style: TextStyle(
-                                      color: Colors.white70,
+                                      color: Colors.white,
                                       fontSize: 11,
-                                      fontWeight: FontWeight.bold,
+                                      fontWeight: FontWeight.w700,
                                       letterSpacing: 1.0,
                                     ),
                                   ),
                                   const SizedBox(height: 4),
                                   Text(
                                     '${formatOrderAmount(totalDebt)} TMT',
-                                    style: const TextStyle(
+                                    style: AppTheme.displayStyle(
                                       color: Colors.white,
                                       fontSize: 26,
-                                      fontWeight: FontWeight.w900,
+                                      fontWeight: FontWeight.w800,
                                     ),
                                   ),
                                 ],
@@ -206,13 +204,13 @@ class _DebtorsScreenState extends State<DebtorsScreen> {
                                     'Заказов: ${debtDocs.length}',
                                     style: const TextStyle(
                                       color: Colors.white,
-                                      fontWeight: FontWeight.bold,
+                                      fontWeight: FontWeight.w700,
                                     ),
                                   ),
                                   Text(
                                     'Клиентов: ${uniqueDebtors.length}',
-                                    style: const TextStyle(
-                                      color: Colors.white70,
+                                    style: TextStyle(
+                                      color: Colors.white.withOpacity(0.85),
                                       fontSize: 12,
                                     ),
                                   ),
@@ -225,26 +223,20 @@ class _DebtorsScreenState extends State<DebtorsScreen> {
                           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
                           child: TextField(
                             controller: _searchController,
-                            style: TextStyle(color: isDark ? Colors.white : Colors.black87),
+                            style: TextStyle(color: c.textPrimary),
                             onChanged: (v) => setState(() => _searchQuery = v.trim()),
                             decoration: InputDecoration(
                               hintText: 'Поиск по номеру, имени или описанию...',
                               prefixIcon: const Icon(Icons.search),
                               suffixIcon: _searchQuery.isNotEmpty
                                   ? IconButton(
-                                      icon: const Icon(Icons.clear, color: Colors.red),
+                                      icon: Icon(Icons.clear, color: c.danger),
                                       onPressed: () {
                                         _searchController.clear();
                                         setState(() => _searchQuery = '');
                                       },
                                     )
                                   : null,
-                              filled: true,
-                              fillColor: isDark ? Colors.grey[850] : Colors.grey[100],
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(12),
-                                borderSide: BorderSide.none,
-                              ),
                             ),
                           ),
                         ),
@@ -261,12 +253,12 @@ class _DebtorsScreenState extends State<DebtorsScreen> {
                                         color: Colors.green[400],
                                       ),
                                       const SizedBox(height: 12),
-                                      const Text(
+                                      Text(
                                         'Незакрытых долгов нет!',
                                         style: TextStyle(
                                           fontSize: 16,
                                           fontWeight: FontWeight.bold,
-                                          color: Colors.grey,
+                                          color: context.appColors.textSecondary,
                                         ),
                                       ),
                                     ],
@@ -327,68 +319,62 @@ class _DebtorsScreenState extends State<DebtorsScreen> {
                                               Row(
                                                 crossAxisAlignment: CrossAxisAlignment.start,
                                                 children: [
-                                                  Expanded(
-                                                    child: Text(
-                                                      titleText,
-                                                      maxLines: 2,
-                                                      overflow: TextOverflow.ellipsis,
-                                                      style: TextStyle(
-                                                        fontWeight: FontWeight.bold,
-                                                        fontSize: 15,
-                                                        color: isDark
-                                                            ? Colors.white
-                                                            : Colors.black87,
+                                                    Expanded(
+                                                      child: Text(
+                                                        titleText,
+                                                        maxLines: 2,
+                                                        overflow: TextOverflow.ellipsis,
+                                                        style: AppTheme.displayStyle(
+                                                          fontWeight: FontWeight.w700,
+                                                          fontSize: 15,
+                                                          color: c.textPrimary,
+                                                        ),
                                                       ),
                                                     ),
-                                                  ),
-                                                  const SizedBox(width: 8),
-                                                  Container(
-                                                    padding: const EdgeInsets.symmetric(
-                                                      horizontal: 8,
-                                                      vertical: 4,
-                                                    ),
-                                                    decoration: BoxDecoration(
-                                                      color: Colors.red[700],
-                                                      borderRadius: BorderRadius.circular(8),
-                                                    ),
-                                                    child: Text(
-                                                      'Долг: ${formatOrderAmount(debt)} TMT',
-                                                      style: const TextStyle(
-                                                        color: Colors.white,
-                                                        fontWeight: FontWeight.bold,
-                                                        fontSize: 12,
+                                                    const SizedBox(width: 8),
+                                                    Container(
+                                                      padding: const EdgeInsets.symmetric(
+                                                        horizontal: 8,
+                                                        vertical: 4,
+                                                      ),
+                                                      decoration: BoxDecoration(
+                                                        color: c.danger,
+                                                        borderRadius: BorderRadius.circular(8),
+                                                      ),
+                                                      child: Text(
+                                                        'Долг: ${formatOrderAmount(debt)} TMT',
+                                                        style: AppTheme.displayStyle(
+                                                          color: Colors.white,
+                                                          fontWeight: FontWeight.w700,
+                                                          fontSize: 12,
+                                                        ),
                                                       ),
                                                     ),
-                                                  ),
-                                                ],
-                                              ),
-                                              const SizedBox(height: 6),
-                                              Text(
-                                                _formatClientLine(data),
-                                                style: TextStyle(
-                                                  fontSize: 14,
-                                                  fontWeight: FontWeight.w600,
-                                                  color: isDark
-                                                      ? Colors.blue[200]
-                                                      : Colors.blueGrey[800],
+                                                  ],
                                                 ),
-                                              ),
-                                              const SizedBox(height: 6),
-                                              Row(
-                                                mainAxisAlignment:
-                                                    MainAxisAlignment.spaceBetween,
-                                                children: [
-                                                  Text(
-                                                    'Оплачено ${formatOrderAmount(paid)} из ${formatOrderAmount(price)} TMT • $dateStr',
-                                                    style: TextStyle(
-                                                      fontSize: 11,
-                                                      color: isDark
-                                                          ? Colors.white54
-                                                          : Colors.grey[600],
-                                                    ),
+                                                const SizedBox(height: 6),
+                                                Text(
+                                                  _formatClientLine(data),
+                                                  style: TextStyle(
+                                                    fontSize: 14,
+                                                    fontWeight: FontWeight.w600,
+                                                    color: c.accentText,
                                                   ),
-                                                ],
-                                              ),
+                                                ),
+                                                const SizedBox(height: 6),
+                                                Row(
+                                                  mainAxisAlignment:
+                                                      MainAxisAlignment.spaceBetween,
+                                                  children: [
+                                                    Text(
+                                                      'Оплачено ${formatOrderAmount(paid)} из ${formatOrderAmount(price)} TMT • $dateStr',
+                                                      style: TextStyle(
+                                                        fontSize: 11.5,
+                                                        color: c.textSecondary,
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
                                               const SizedBox(height: 10),
                                               Align(
                                                 alignment: Alignment.centerRight,

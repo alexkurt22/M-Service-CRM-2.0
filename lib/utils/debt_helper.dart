@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import '../theme/app_theme.dart';
 
 class _DebtValidationException implements Exception {
   final String message;
@@ -93,17 +94,20 @@ Future<bool> showPayDebtDialog({
     barrierDismissible: false,
     builder: (ctx) => StatefulBuilder(
       builder: (dialogCtx, setDialogState) {
-        final isDark = Theme.of(dialogCtx).brightness == Brightness.dark;
+        final c = dialogCtx.appColors;
         return AlertDialog(
-          backgroundColor: Theme.of(dialogCtx).cardColor,
-          title: const Row(
+          title: Row(
             children: [
-              Icon(Icons.payments_outlined, color: Colors.green),
-              SizedBox(width: 8),
+              Icon(Icons.payments_outlined, color: c.success),
+              const SizedBox(width: 8),
               Expanded(
                 child: Text(
                   'Принять оплату долга',
-                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
+                  style: AppTheme.displayStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 18,
+                    color: c.textPrimary,
+                  ),
                 ),
               ),
             ],
@@ -114,9 +118,9 @@ Future<bool> showPayDebtDialog({
             children: [
               Text(
                 'Текущий остаток долга: ${formatOrderAmount(initialDebt)} TMT',
-                style: TextStyle(
-                  fontWeight: FontWeight.bold,
-                  color: Colors.red[600],
+                style: AppTheme.displayStyle(
+                  fontWeight: FontWeight.w700,
+                  color: c.danger,
                   fontSize: 15,
                 ),
               ),
@@ -126,7 +130,7 @@ Future<bool> showPayDebtDialog({
                 enabled: !isSaving,
                 keyboardType:
                     const TextInputType.numberWithOptions(decimal: true),
-                style: TextStyle(color: isDark ? Colors.white : Colors.black87),
+                style: TextStyle(color: c.textPrimary),
                 onChanged: (_) {
                   if (validationError != null) {
                     setDialogState(() => validationError = null);
@@ -139,10 +143,9 @@ Future<bool> showPayDebtDialog({
                   helperMaxLines: 2,
                   errorText: validationError,
                   errorMaxLines: 3,
-                  border: const OutlineInputBorder(),
-                  prefixIcon: const Icon(
-                    Icons.account_balance_wallet,
-                    color: Colors.green,
+                  prefixIcon: Icon(
+                    Icons.account_balance_wallet_outlined,
+                    color: c.success,
                   ),
                 ),
               ),
@@ -151,11 +154,11 @@ Future<bool> showPayDebtDialog({
           actions: [
             TextButton(
               onPressed: isSaving ? null : () => Navigator.pop(ctx),
-              child: const Text('Отмена', style: TextStyle(color: Colors.grey)),
+              child: Text('Отмена', style: TextStyle(color: c.textSecondary)),
             ),
             ElevatedButton.icon(
               style: ElevatedButton.styleFrom(
-                backgroundColor: Colors.green[600],
+                backgroundColor: c.success,
                 foregroundColor: Colors.white,
               ),
               onPressed: isSaving

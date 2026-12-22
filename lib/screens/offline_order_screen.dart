@@ -196,7 +196,7 @@ class _OfflineOrderScreenState extends State<OfflineOrderScreen> {
                       controller: _phoneController,
                       keyboardType: TextInputType.phone,
                       maxLength: 8,
-                      style: TextStyle(color: isDark ? Colors.white : Colors.black87),
+                      style: TextStyle(color: context.appColors.textPrimary),
                       inputFormatters: [
                         FilteringTextInputFormatter.digitsOnly, 
                         TextInputFormatter.withFunction((oldValue, newValue) {
@@ -217,10 +217,9 @@ class _OfflineOrderScreenState extends State<OfflineOrderScreen> {
                       ],
                       decoration: InputDecoration(
                         labelText: 'Номер телефона',
-                        labelStyle: TextStyle(color: isDark ? Colors.white54 : Colors.grey[700]),
                         prefixText: '+993 ', 
-                        prefixStyle: TextStyle(fontSize: 16, color: isDark ? Colors.white : Colors.black87, fontWeight: FontWeight.bold),
-                        prefixIcon: Icon(Icons.phone, color: isDark ? Colors.white54 : Colors.blueGrey),
+                        prefixStyle: TextStyle(fontSize: 16, color: context.appColors.textPrimary, fontWeight: FontWeight.bold),
+                        prefixIcon: Icon(Icons.phone, color: context.appColors.textSecondary),
                         suffixIcon: _isClientSelectedFromDb 
                             ? IconButton(
                                 icon: const Icon(Icons.clear, color: Colors.red),
@@ -235,9 +234,7 @@ class _OfflineOrderScreenState extends State<OfflineOrderScreen> {
                                 tooltip: 'Сбросить выбор клиента',
                               )
                             : (_isSearchingClient ? const Padding(padding: EdgeInsets.all(12), child: CircularProgressIndicator(strokeWidth: 2)) : null),
-                        border: const OutlineInputBorder(),
                         filled: true,
-                        fillColor: isDark ? Colors.grey[800] : Colors.white,
                         counterText: "", 
                       ),
                       onChanged: _onPhoneChanged,
@@ -256,8 +253,8 @@ class _OfflineOrderScreenState extends State<OfflineOrderScreen> {
                       Container(
                         margin: const EdgeInsets.only(top: 4),
                         decoration: BoxDecoration(
-                          color: Theme.of(context).cardColor,
-                          border: Border.all(color: isDark ? Colors.grey[700]! : Colors.blueGrey.shade200),
+                          color: context.appColors.surface,
+                          border: Border.all(color: context.appColors.border),
                           borderRadius: BorderRadius.circular(8),
                           boxShadow: [BoxShadow(color: Colors.black.withOpacity(isDark ? 0.3 : 0.05), blurRadius: 4, offset: const Offset(0, 2))],
                         ),
@@ -272,9 +269,9 @@ class _OfflineOrderScreenState extends State<OfflineOrderScreen> {
                             final phone = data['phone'] ?? '';
 
                             return ListTile(
-                              leading: const Icon(Icons.person_pin, color: Colors.blue),
-                              title: Text(name, style: TextStyle(fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black87)),
-                              subtitle: Text(phone, style: TextStyle(color: isDark ? Colors.white70 : Colors.black54)),
+                              leading: Icon(Icons.person_pin, color: context.appColors.accentText),
+                              title: Text(name, style: TextStyle(fontWeight: FontWeight.bold, color: context.appColors.textPrimary)),
+                              subtitle: Text(phone, style: TextStyle(color: context.appColors.textSecondary)),
                               trailing: const Text('Выбрать', style: TextStyle(color: Colors.green, fontWeight: FontWeight.bold)),
                               onTap: () => _selectClient(doc),
                             );
@@ -288,16 +285,14 @@ class _OfflineOrderScreenState extends State<OfflineOrderScreen> {
                     TextFormField(
                       controller: _nameController,
                       readOnly: _isClientSelectedFromDb, // Строгая блокировка
-                      style: TextStyle(color: isDark ? Colors.white : Colors.black87),
+                      style: TextStyle(color: context.appColors.textPrimary),
                       decoration: InputDecoration(
                         labelText: 'Имя клиента',
-                        labelStyle: TextStyle(color: isDark ? Colors.white54 : Colors.grey[700]),
-                        prefixIcon: Icon(Icons.person, color: isDark ? Colors.white54 : Colors.blueGrey),
-                        border: const OutlineInputBorder(),
+                        prefixIcon: Icon(Icons.person, color: context.appColors.textSecondary),
                         filled: true,
                         fillColor: _isClientSelectedFromDb 
-                            ? (isDark ? Colors.grey[900] : Colors.grey[200]) // Серый фон для заблокированного поля
-                            : (isDark ? Colors.grey[800] : Colors.white),
+                            ? (context.appColors.surfaceSubtle) // Серый фон для заблокированного поля
+                            : (context.appColors.surfaceSubtle),
                       ),
                       validator: (val) => val == null || val.isEmpty ? 'Введите имя' : null,
                     ),
@@ -307,14 +302,11 @@ class _OfflineOrderScreenState extends State<OfflineOrderScreen> {
                     // --- 2.5. АДРЕС (НЕОБЯЗАТЕЛЬНО) ---
                     TextFormField(
                       controller: _addressController,
-                      style: TextStyle(color: isDark ? Colors.white : Colors.black87),
+                      style: TextStyle(color: context.appColors.textPrimary),
                       decoration: InputDecoration(
                         labelText: 'Адрес (необязательно)',
-                        labelStyle: TextStyle(color: isDark ? Colors.white54 : Colors.grey[700]),
-                        prefixIcon: Icon(Icons.location_on_outlined, color: isDark ? Colors.white54 : Colors.blueGrey),
-                        border: const OutlineInputBorder(),
+                        prefixIcon: Icon(Icons.location_on_outlined, color: context.appColors.textSecondary),
                         filled: true,
-                        fillColor: isDark ? Colors.grey[800] : Colors.white,
                       ),
                     ),
 
@@ -324,14 +316,11 @@ class _OfflineOrderScreenState extends State<OfflineOrderScreen> {
                     TextFormField(
                       controller: _issueController,
                       maxLines: 5,
-                      style: TextStyle(color: isDark ? Colors.white : Colors.black87),
+                      style: TextStyle(color: context.appColors.textPrimary),
                       decoration: InputDecoration(
                         labelText: 'Описание',
-                        labelStyle: TextStyle(color: isDark ? Colors.white54 : Colors.grey[700]),
                         alignLabelWithHint: true,
-                        border: const OutlineInputBorder(),
                         filled: true,
-                        fillColor: isDark ? Colors.grey[800] : Colors.white,
                       ),
                       validator: (val) => val == null || val.isEmpty ? 'Введите описание' : null,
                     ),
@@ -340,7 +329,7 @@ class _OfflineOrderScreenState extends State<OfflineOrderScreen> {
                     
                     ElevatedButton.icon(
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: isDark ? Colors.orange[700] : Colors.orange[600],
+                        backgroundColor: context.appColors.accent,
                         foregroundColor: Colors.white,
                         padding: const EdgeInsets.symmetric(vertical: 16),
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),

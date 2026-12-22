@@ -166,7 +166,6 @@ class _StoreManagementScreenState extends State<StoreManagementScreen> {
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
@@ -197,7 +196,7 @@ class _StoreManagementScreenState extends State<StoreManagementScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Отмена', style: TextStyle(color: Colors.grey)),
+            child: Text('Отмена', style: TextStyle(color: context.appColors.textSecondary)),
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
@@ -218,7 +217,7 @@ class _StoreManagementScreenState extends State<StoreManagementScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('Товар «$name» удалён'),
-            backgroundColor: Colors.orange[800],
+            backgroundColor: context.appColors.warning,
           ),
         );
       }
@@ -410,7 +409,7 @@ class _StoreManagementScreenState extends State<StoreManagementScreen> {
                         TextField(
                           controller: _searchController,
                           style: TextStyle(
-                              color: isDark ? Colors.white : Colors.black87),
+                              color: context.appColors.textPrimary),
                           onChanged: (val) => setState(() {
                             _focusProductId = null;
                             _fallbackSearchQuery = '';
@@ -420,9 +419,9 @@ class _StoreManagementScreenState extends State<StoreManagementScreen> {
                             hintText:
                                 'Поиск по названию, артикулу, поставщику...',
                             hintStyle: TextStyle(
-                                color: isDark ? Colors.white54 : Colors.grey),
+                                color: context.appColors.textSecondary),
                             prefixIcon: Icon(Icons.search,
-                                color: isDark ? Colors.white54 : Colors.grey),
+                                color: context.appColors.textSecondary),
                             suffixIcon: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
@@ -435,15 +434,13 @@ class _StoreManagementScreenState extends State<StoreManagementScreen> {
                                     },
                                   ),
                                 IconButton(
-                                  icon: const Icon(Icons.qr_code_scanner,
-                                      color: Colors.blueAccent),
+                                  icon: Icon(Icons.qr_code_scanner,
+                                      color: context.appColors.accentText),
                                   onPressed: _scanBarcodeForSearch,
                                 ),
                               ],
                             ),
                             filled: true,
-                            fillColor:
-                                isDark ? Colors.grey[800] : Colors.grey[100],
                             contentPadding:
                                 const EdgeInsets.symmetric(vertical: 0),
                             border: OutlineInputBorder(
@@ -471,9 +468,7 @@ class _StoreManagementScreenState extends State<StoreManagementScreen> {
                                         fontSize: 12,
                                         color: selected
                                             ? Colors.white
-                                            : (isDark
-                                                ? Colors.white70
-                                                : Colors.black87),
+                                            : (context.appColors.textSecondary),
                                       ),
                                     ),
                                   ),
@@ -533,13 +528,13 @@ class _StoreManagementScreenState extends State<StoreManagementScreen> {
                   if (_focusProductId != null || _fallbackSearchQuery.isNotEmpty)
                     Container(
                       width: double.infinity,
-                      color: Colors.blue.withOpacity(0.12),
+                      color: context.appColors.accentText.withOpacity(0.12),
                       padding: const EdgeInsets.symmetric(
                           horizontal: 14, vertical: 6),
                       child: Row(
                         children: [
-                          const Icon(Icons.filter_alt_outlined,
-                              size: 16, color: Colors.blue),
+                          Icon(Icons.filter_alt_outlined,
+                              size: 16, color: context.appColors.accentText),
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
@@ -571,7 +566,7 @@ class _StoreManagementScreenState extends State<StoreManagementScreen> {
                   if (!_isLoadingRole && !_canManageStore)
                     Container(
                       width: double.infinity,
-                      color: Colors.amber.withOpacity(0.15),
+                      color: context.appColors.warning.withOpacity(0.15),
                       padding: const EdgeInsets.symmetric(
                           horizontal: 14, vertical: 6),
                       child: const Text(
@@ -590,18 +585,14 @@ class _StoreManagementScreenState extends State<StoreManagementScreen> {
                                   children: [
                                     Icon(Icons.inventory_2_outlined,
                                         size: 64,
-                                        color: isDark
-                                            ? Colors.grey[700]
-                                            : Colors.blueGrey[200]),
+                                        color: context.appColors.textSecondary.withOpacity(0.55)),
                                     const SizedBox(height: 14),
                                     Text(
                                       allProducts.isEmpty
                                           ? 'Витрина пуста'
                                           : 'Ничего не найдено по фильтру',
                                       style: TextStyle(
-                                        color: isDark
-                                            ? Colors.grey[400]
-                                            : Colors.blueGrey[400],
+                                        color: context.appColors.textSecondary,
                                         fontSize: 16,
                                         fontWeight: FontWeight.bold,
                                       ),
@@ -654,13 +645,11 @@ class _StoreManagementScreenState extends State<StoreManagementScreen> {
 
                                   return Card(
                                     elevation: 1,
-                                    color: Theme.of(context).cardColor,
+                                    color: context.appColors.surface,
                                     shape: RoundedRectangleBorder(
                                       borderRadius: BorderRadius.circular(12),
                                       side: BorderSide(
-                                        color: isDark
-                                            ? Colors.grey[800]!
-                                            : Colors.grey.shade200,
+                                        color: context.appColors.border,
                                       ),
                                     ),
                                     margin: const EdgeInsets.only(bottom: 10),
@@ -766,10 +755,10 @@ class _StoreManagementScreenState extends State<StoreManagementScreen> {
                                                     children: [
                                                       Text(
                                                         '${formatStorePrice(price)} TMT',
-                                                        style: const TextStyle(
+                                                        style: AppTheme.displayStyle(
                                                           fontWeight:
-                                                              FontWeight.w900,
-                                                          color: Colors.green,
+                                                              FontWeight.w800,
+                                                          color: c.success,
                                                           fontSize: 16,
                                                         ),
                                                       ),
@@ -777,9 +766,9 @@ class _StoreManagementScreenState extends State<StoreManagementScreen> {
                                                         Text(
                                                           '${formatStorePrice(oldPrice)} TMT',
                                                           style:
-                                                              const TextStyle(
+                                                              TextStyle(
                                                             fontSize: 12,
-                                                            color: Colors.grey,
+                                                            color: context.appColors.textSecondary,
                                                             decoration:
                                                                 TextDecoration
                                                                     .lineThrough,
@@ -857,10 +846,7 @@ class _StoreManagementScreenState extends State<StoreManagementScreen> {
                                                           ),
                                                           decoration:
                                                               BoxDecoration(
-                                                            color: Colors
-                                                                .teal
-                                                                .withOpacity(
-                                                                    0.16),
+                                                            color: c.success.withOpacity(0.14),
                                                             borderRadius:
                                                                 BorderRadius
                                                                     .circular(
@@ -869,11 +855,7 @@ class _StoreManagementScreenState extends State<StoreManagementScreen> {
                                                           child: Text(
                                                             'Гар. ${parseWarrantyDays(data['warranty_days'])} дн.',
                                                             style: TextStyle(
-                                                              color: isDark
-                                                                  ? Colors
-                                                                      .teal[200]
-                                                                  : Colors
-                                                                      .teal[800],
+                                                              color: c.success,
                                                               fontSize: 10,
                                                               fontWeight:
                                                                   FontWeight
@@ -899,10 +881,10 @@ class _StoreManagementScreenState extends State<StoreManagementScreen> {
                                                             BoxDecoration(
                                                           color: condition ==
                                                                   'Новый'
-                                                              ? Colors.blue
+                                                              ? context.appColors.accentText
                                                                   .withOpacity(
                                                                       0.15)
-                                                              : Colors.orange
+                                                              : context.appColors.warning
                                                                   .withOpacity(
                                                                       0.18),
                                                           borderRadius:
@@ -960,7 +942,7 @@ class _StoreManagementScreenState extends State<StoreManagementScreen> {
                                                           ),
                                                           decoration:
                                                               BoxDecoration(
-                                                            color: Colors.grey
+                                                            color: context.appColors.textSecondary
                                                                 .withOpacity(
                                                                     0.16),
                                                             borderRadius:
@@ -1002,7 +984,7 @@ class _StoreManagementScreenState extends State<StoreManagementScreen> {
                                                       style: TextStyle(
                                                         fontSize: 11,
                                                         color: isDark
-                                                            ? Colors.white60
+                                                            ? context.appColors.textSecondary
                                                             : Colors
                                                                 .blueGrey[600],
                                                       ),
@@ -1375,9 +1357,9 @@ class _ProductEditorSheetState extends State<_ProductEditorSheet> {
     }
     if (oldPrice > 0 && oldPrice <= price) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
+        SnackBar(
             content: Text('Старая цена должна быть выше текущей (или оставьте пустой)'),
-            backgroundColor: Colors.orange),
+            backgroundColor: context.appColors.warning),
       );
       return;
     }
@@ -1522,7 +1504,7 @@ class _ProductEditorSheetState extends State<_ProductEditorSheet> {
       margin: const EdgeInsets.only(bottom: 16),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: Theme.of(context).cardColor,
+        color: context.appColors.surface,
         borderRadius: BorderRadius.circular(14),
         border: Border.all(color: accentColor.withOpacity(0.35)),
       ),
@@ -1542,7 +1524,7 @@ class _ProductEditorSheetState extends State<_ProductEditorSheet> {
                       style: TextStyle(
                         fontWeight: FontWeight.bold,
                         fontSize: 15,
-                        color: isDark ? Colors.white : Colors.black87,
+                        color: context.appColors.textPrimary,
                       ),
                     ),
                     if (subtitle != null)
@@ -1550,7 +1532,7 @@ class _ProductEditorSheetState extends State<_ProductEditorSheet> {
                         subtitle,
                         style: TextStyle(
                           fontSize: 11,
-                          color: isDark ? Colors.white54 : Colors.grey[600],
+                          color: context.appColors.textSecondary,
                         ),
                       ),
                   ],
@@ -1588,7 +1570,7 @@ class _ProductEditorSheetState extends State<_ProductEditorSheet> {
               width: 44,
               height: 4,
               decoration: BoxDecoration(
-                color: Colors.grey[400],
+                color: context.appColors.textSecondary,
                 borderRadius: BorderRadius.circular(2),
               ),
             ),
@@ -1604,7 +1586,7 @@ class _ProductEditorSheetState extends State<_ProductEditorSheet> {
                       style: TextStyle(
                         fontSize: 18,
                         fontWeight: FontWeight.bold,
-                        color: isDark ? Colors.white : Colors.black87,
+                        color: context.appColors.textPrimary,
                       ),
                     ),
                   ),
@@ -1627,7 +1609,7 @@ class _ProductEditorSheetState extends State<_ProductEditorSheet> {
                       title: 'Главное (обязательно)',
                       subtitle: 'Фото (1–5 шт.), название, категория, цена, состояние и наличие',
                       icon: Icons.star_outline_rounded,
-                      accentColor: Colors.blue[700]!,
+                      accentColor: context.appColors.accent,
                       children: [
                         // Галерея фото 1–5 шт.
                         Row(
@@ -1638,7 +1620,7 @@ class _ProductEditorSheetState extends State<_ProductEditorSheet> {
                               style: TextStyle(
                                 fontWeight: FontWeight.w600,
                                 fontSize: 13,
-                                color: isDark ? Colors.white70 : Colors.black87,
+                                color: context.appColors.textSecondary,
                               ),
                             ),
                             Row(
@@ -1717,12 +1699,12 @@ class _ProductEditorSheetState extends State<_ProductEditorSheet> {
                                       width: 104,
                                       height: 104,
                                       decoration: BoxDecoration(
-                                        color: Colors.grey[100],
+                                        color: context.appColors.surfaceSubtle,
                                         borderRadius: BorderRadius.circular(12),
                                         border: Border.all(
                                           color: isMain
-                                              ? Colors.blue
-                                              : Colors.grey.shade300,
+                                              ? context.appColors.accentText
+                                              : context.appColors.border,
                                           width: isMain ? 2 : 1,
                                         ),
                                       ),
@@ -1755,8 +1737,8 @@ class _ProductEditorSheetState extends State<_ProductEditorSheet> {
                                                 () => _photos.removeAt(idx)),
                                         child: Container(
                                           padding: const EdgeInsets.all(3),
-                                          decoration: const BoxDecoration(
-                                            color: Colors.black54,
+                                          decoration: BoxDecoration(
+                                            color: context.appColors.textSecondary,
                                             shape: BoxShape.circle,
                                           ),
                                           child: const Icon(Icons.close,
@@ -1774,7 +1756,7 @@ class _ProductEditorSheetState extends State<_ProductEditorSheet> {
                                                   const EdgeInsets.symmetric(
                                                       vertical: 2),
                                               decoration: BoxDecoration(
-                                                color: Colors.blue[700]!
+                                                color: context.appColors.accent
                                                     .withOpacity(0.9),
                                                 borderRadius:
                                                     BorderRadius.circular(6),
@@ -1804,7 +1786,7 @@ class _ProductEditorSheetState extends State<_ProductEditorSheet> {
                                                     const EdgeInsets.symmetric(
                                                         vertical: 2),
                                                 decoration: BoxDecoration(
-                                                  color: Colors.black54,
+                                                  color: context.appColors.textSecondary,
                                                   borderRadius:
                                                       BorderRadius.circular(6),
                                                 ),
@@ -1829,12 +1811,11 @@ class _ProductEditorSheetState extends State<_ProductEditorSheet> {
                         TextField(
                           controller: _nameCtrl,
                           style: TextStyle(
-                            color: isDark ? Colors.white : Colors.black87,
+                            color: context.appColors.textPrimary,
                             fontWeight: FontWeight.bold,
                           ),
                           decoration: const InputDecoration(
                             labelText: 'Название товара *',
-                            border: OutlineInputBorder(),
                           ),
                         ),
                         const SizedBox(height: 12),
@@ -1843,7 +1824,7 @@ class _ProductEditorSheetState extends State<_ProductEditorSheet> {
                           Container(
                             padding: const EdgeInsets.all(10),
                             decoration: BoxDecoration(
-                              color: Colors.orange.withOpacity(0.12),
+                              color: context.appColors.warning.withOpacity(0.12),
                               borderRadius: BorderRadius.circular(8),
                             ),
                             child: const Text(
@@ -1855,12 +1836,11 @@ class _ProductEditorSheetState extends State<_ProductEditorSheet> {
                           DropdownButtonFormField<String?>(
                             value: _selectedCategoryId,
                             isExpanded: true,
-                            dropdownColor: Theme.of(context).cardColor,
+                            dropdownColor: context.appColors.surface,
                             style: TextStyle(
-                                color: isDark ? Colors.white : Colors.black87),
+                                color: context.appColors.textPrimary),
                             decoration: const InputDecoration(
                               labelText: 'Категория *',
-                              border: OutlineInputBorder(),
                               prefixIcon: Icon(Icons.category_outlined),
                             ),
                             items: _buildCategoryDropdownItems(),
@@ -1881,11 +1861,10 @@ class _ProductEditorSheetState extends State<_ProductEditorSheet> {
                                 onChanged: (_) => setState(() {}),
                                 style: TextStyle(
                                     color:
-                                        isDark ? Colors.white : Colors.black87,
+                                        context.appColors.textPrimary,
                                     fontWeight: FontWeight.bold),
                                 decoration: const InputDecoration(
                                   labelText: 'Цена (TMT) *',
-                                  border: OutlineInputBorder(),
                                   prefixIcon:
                                       Icon(Icons.sell, color: Colors.green),
                                 ),
@@ -1896,13 +1875,12 @@ class _ProductEditorSheetState extends State<_ProductEditorSheet> {
                               flex: 2,
                               child: DropdownButtonFormField<String>(
                                 value: _condition,
-                                dropdownColor: Theme.of(context).cardColor,
+                                dropdownColor: context.appColors.surface,
                                 style: TextStyle(
                                     color:
-                                        isDark ? Colors.white : Colors.black87),
+                                        context.appColors.textPrimary),
                                 decoration: const InputDecoration(
                                   labelText: 'Состояние *',
-                                  border: OutlineInputBorder(),
                                 ),
                                 items: const [
                                   DropdownMenuItem(
@@ -1923,12 +1901,11 @@ class _ProductEditorSheetState extends State<_ProductEditorSheet> {
 
                         DropdownButtonFormField<String>(
                           value: _availability,
-                          dropdownColor: Theme.of(context).cardColor,
+                          dropdownColor: context.appColors.surface,
                           style: TextStyle(
-                              color: isDark ? Colors.white : Colors.black87),
+                              color: context.appColors.textPrimary),
                           decoration: const InputDecoration(
                             labelText: 'Статус наличия *',
-                            border: OutlineInputBorder(),
                             prefixIcon: Icon(Icons.inventory_2_outlined),
                           ),
                           items: const [
@@ -1960,7 +1937,7 @@ class _ProductEditorSheetState extends State<_ProductEditorSheet> {
                       subtitle:
                           'Скидка, Хит, характеристики, описание и артикул',
                       icon: Icons.storefront_outlined,
-                      accentColor: Colors.teal,
+                      accentColor: context.appColors.accent,
                       children: [
                         Row(
                           children: [
@@ -1973,10 +1950,9 @@ class _ProductEditorSheetState extends State<_ProductEditorSheet> {
                                 onChanged: (_) => setState(() {}),
                                 style: TextStyle(
                                     color:
-                                        isDark ? Colors.white : Colors.black87),
+                                        context.appColors.textPrimary),
                                 decoration: const InputDecoration(
                                   labelText: 'Старая цена (для скидки)',
-                                  border: OutlineInputBorder(),
                                 ),
                               ),
                             ),
@@ -2009,14 +1985,14 @@ class _ProductEditorSheetState extends State<_ProductEditorSheet> {
                             'Хит / Акция',
                             style: TextStyle(
                               fontWeight: FontWeight.bold,
-                              color: isDark ? Colors.white : Colors.black87,
+                              color: context.appColors.textPrimary,
                             ),
                           ),
                           subtitle: const Text(
                             'Попадёт в горизонтальную полку «🔥 Хиты и скидки»',
                             style: TextStyle(fontSize: 12),
                           ),
-                          activeColor: Colors.deepOrange,
+                          activeColor: context.appColors.warning,
                           value: _isHit,
                           onChanged: (val) => setState(() => _isHit = val),
                         ),
@@ -2039,7 +2015,7 @@ class _ProductEditorSheetState extends State<_ProductEditorSheet> {
                               style: TextStyle(
                                 fontWeight: FontWeight.w600,
                                 fontSize: 13,
-                                color: isDark ? Colors.white70 : Colors.black87,
+                                color: context.appColors.textSecondary,
                               ),
                             ),
                             TextButton.icon(
@@ -2055,7 +2031,7 @@ class _ProductEditorSheetState extends State<_ProductEditorSheet> {
                             'Например: Цвет — Чёрный, Память — 256 ГБ, Гарантия — 6 мес.',
                             style: TextStyle(
                               fontSize: 12,
-                              color: isDark ? Colors.white54 : Colors.grey[600],
+                              color: context.appColors.textSecondary,
                             ),
                           ),
                         ..._specRows.asMap().entries.map((entry) {
@@ -2070,13 +2046,10 @@ class _ProductEditorSheetState extends State<_ProductEditorSheet> {
                                     controller: row.keyCtrl,
                                     style: TextStyle(
                                         fontSize: 13,
-                                        color: isDark
-                                            ? Colors.white
-                                            : Colors.black87),
+                                        color: context.appColors.textPrimary),
                                     decoration: const InputDecoration(
                                       labelText: 'Параметр',
                                       isDense: true,
-                                      border: OutlineInputBorder(),
                                     ),
                                   ),
                                 ),
@@ -2086,13 +2059,10 @@ class _ProductEditorSheetState extends State<_ProductEditorSheet> {
                                     controller: row.valueCtrl,
                                     style: TextStyle(
                                         fontSize: 13,
-                                        color: isDark
-                                            ? Colors.white
-                                            : Colors.black87),
+                                        color: context.appColors.textPrimary),
                                     decoration: const InputDecoration(
                                       labelText: 'Значение',
                                       isDense: true,
-                                      border: OutlineInputBorder(),
                                     ),
                                   ),
                                 ),
@@ -2116,11 +2086,10 @@ class _ProductEditorSheetState extends State<_ProductEditorSheet> {
                           controller: _descCtrl,
                           maxLines: 3,
                           style: TextStyle(
-                              color: isDark ? Colors.white : Colors.black87),
+                              color: context.appColors.textPrimary),
                           decoration: const InputDecoration(
                             labelText: 'Описание товара',
                             alignLabelWithHint: true,
-                            border: OutlineInputBorder(),
                           ),
                         ),
                         const SizedBox(height: 12),
@@ -2128,14 +2097,13 @@ class _ProductEditorSheetState extends State<_ProductEditorSheet> {
                         TextField(
                           controller: _barcodeCtrl,
                           style: TextStyle(
-                              color: isDark ? Colors.white : Colors.black87),
+                              color: context.appColors.textPrimary),
                           decoration: InputDecoration(
                             labelText: 'Артикул / Штрих-код',
-                            border: const OutlineInputBorder(),
                             suffixIcon: IconButton(
                               tooltip: 'Сканировать штрих-код',
-                              icon: const Icon(Icons.qr_code_scanner,
-                                  color: Colors.blue),
+                              icon: Icon(Icons.qr_code_scanner,
+                                  color: context.appColors.accentText),
                               onPressed: _openBarcodeScanner,
                             ),
                           ),
@@ -2149,15 +2117,14 @@ class _ProductEditorSheetState extends State<_ProductEditorSheet> {
                       subtitle:
                           'Строго скрыто от клиентов в приложении mservice-app',
                       icon: Icons.lock_outline,
-                      accentColor: Colors.deepOrange,
+                      accentColor: context.appColors.warning,
                       children: [
                         TextField(
                           controller: _supplierCtrl,
                           style: TextStyle(
-                              color: isDark ? Colors.white : Colors.black87),
+                              color: context.appColors.textPrimary),
                           decoration: const InputDecoration(
                             labelText: 'Поставщик',
-                            border: OutlineInputBorder(),
                             prefixIcon: Icon(Icons.local_shipping_outlined),
                           ),
                         ),
@@ -2183,12 +2150,11 @@ class _ProductEditorSheetState extends State<_ProductEditorSheet> {
                               decimal: true),
                           onChanged: (_) => setState(() {}),
                           style: TextStyle(
-                              color: isDark ? Colors.white : Colors.black87),
+                              color: context.appColors.textPrimary),
                           decoration: InputDecoration(
                             labelText: 'Закупочная цена (TMT)',
-                            border: const OutlineInputBorder(),
-                            prefixIcon: const Icon(Icons.account_balance_wallet,
-                                color: Colors.deepOrange),
+                            prefixIcon: Icon(Icons.account_balance_wallet,
+                                color: context.appColors.warning),
                             helperText: marginVal != null
                                 ? 'Ориентировочная маржа: ${marginVal >= 0 ? '+' : ''}${formatStorePrice(marginVal)} TMT'
                                 : null,
@@ -2216,7 +2182,7 @@ class _ProductEditorSheetState extends State<_ProductEditorSheet> {
                   height: 50,
                   child: ElevatedButton(
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: Colors.blueGrey[800],
+                      backgroundColor: context.appColors.accent,
                       foregroundColor: Colors.white,
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(12),
@@ -2351,7 +2317,7 @@ class _SimpleBarcodeScannerPageState extends State<SimpleBarcodeScannerPage> {
                   const SizedBox(height: 8),
                   Text(
                     'Код: $codeName\n$details',
-                    style: const TextStyle(color: Colors.white70, fontSize: 13),
+                    style: TextStyle(color: context.appColors.textSecondary, fontSize: 13),
                     textAlign: TextAlign.center,
                   ),
                   const SizedBox(height: 20),

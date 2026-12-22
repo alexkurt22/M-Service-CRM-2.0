@@ -102,13 +102,12 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
           autofocus: true,
           decoration: const InputDecoration(
             labelText: 'Адрес клиента',
-            border: OutlineInputBorder(),
           ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: const Text('Отмена', style: TextStyle(color: Colors.grey)),
+            child: Text('Отмена', style: TextStyle(color: context.appColors.textSecondary)),
           ),
           ElevatedButton(
             onPressed: () async {
@@ -192,19 +191,18 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
         return StatefulBuilder(
           builder: (context, setModalState) {
             return AlertDialog(
-              backgroundColor: Theme.of(context).cardColor,
-              title: Text('Оценить клиента', style: TextStyle(fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black87)),
+              title: Text('Оценить клиента', style: TextStyle(fontWeight: FontWeight.bold, color: context.appColors.textPrimary)),
               content: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text('Рейтинг:', style: TextStyle(color: isDark ? Colors.white70 : Colors.black87)),
+                  Text('Рейтинг:', style: TextStyle(color: context.appColors.textSecondary)),
                   Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: List.generate(5, (index) {
                       return IconButton(
                         icon: Icon(
                           index < selectedStars ? Icons.star : Icons.star_border,
-                          color: index < selectedStars ? Colors.amber : Colors.grey,
+                          color: index < selectedStars ? context.appColors.warning : context.appColors.textSecondary,
                           size: 36,
                         ),
                         onPressed: () => setModalState(() => selectedStars = index + 1),
@@ -215,19 +213,17 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
                   TextField(
                     controller: textController,
                     maxLines: 3,
-                    style: TextStyle(color: isDark ? Colors.white : Colors.black87),
+                    style: TextStyle(color: context.appColors.textPrimary),
                     decoration: InputDecoration(
                       hintText: 'Опишите поведение клиента...',
-                      hintStyle: TextStyle(color: isDark ? Colors.white54 : Colors.grey),
-                      border: const OutlineInputBorder(),
                     ),
                   ),
                 ],
               ),
               actions: [
-                TextButton(onPressed: () => Navigator.pop(context), child: const Text('Отмена', style: TextStyle(color: Colors.grey))),
+                TextButton(onPressed: () => Navigator.pop(context), child: Text('Отмена', style: TextStyle(color: context.appColors.textSecondary))),
                 ElevatedButton(
-                  style: ElevatedButton.styleFrom(backgroundColor: Colors.blueGrey[900]),
+                  style: ElevatedButton.styleFrom(backgroundColor: context.appColors.accent),
                   onPressed: () async {
                     if (textController.text.trim().isEmpty) return;
                     
@@ -258,7 +254,7 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
   }
 
   Color _getRatingColor(double rating) {
-    if (_commentsCount == 0) return const Color(0xFF1E2229);
+    if (_commentsCount == 0) return AppColors.dark.accent;
     if (rating >= 4.0) return AppColors.light.success;
     if (rating >= 2.5) return AppColors.light.warning;
     return AppColors.light.danger;
@@ -491,7 +487,7 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
                             margin: const EdgeInsets.only(bottom: 12),
                             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                             decoration: BoxDecoration(
-                              color: isDark ? Colors.grey[850] : Colors.blueGrey[50],
+                              color: context.appColors.surfaceSubtle,
                               borderRadius: BorderRadius.circular(10),
                             ),
                             child: Row(
@@ -499,7 +495,7 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
                                 Icon(
                                   Icons.location_on,
                                   size: 20,
-                                  color: clientAddress.isNotEmpty ? Colors.redAccent : Colors.grey,
+                                  color: clientAddress.isNotEmpty ? Colors.redAccent : context.appColors.textSecondary,
                                 ),
                                 const SizedBox(width: 8),
                                 Expanded(
@@ -509,14 +505,14 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
                                       fontSize: 14,
                                       fontWeight: clientAddress.isNotEmpty ? FontWeight.w600 : FontWeight.normal,
                                       color: clientAddress.isNotEmpty
-                                          ? (isDark ? Colors.white : Colors.black87)
-                                          : Colors.grey,
+                                          ? (context.appColors.textPrimary)
+                                          : context.appColors.textSecondary,
                                     ),
                                   ),
                                 ),
                                 if (clientAddress.isNotEmpty)
                                   IconButton(
-                                    icon: const Icon(Icons.copy, size: 18, color: Colors.blue),
+                                    icon: Icon(Icons.copy, size: 18, color: context.appColors.accentText),
                                     padding: EdgeInsets.zero,
                                     constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                                     onPressed: () {
@@ -527,7 +523,7 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
                                     },
                                   ),
                                 IconButton(
-                                  icon: Icon(Icons.edit_location_alt_outlined, size: 20, color: Colors.orange[700]),
+                                  icon: Icon(Icons.edit_location_alt_outlined, size: 20, color: context.appColors.warning),
                                   padding: EdgeInsets.zero,
                                   constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
                                   onPressed: () => _showEditClientAddressDialog(clientAddress),
@@ -540,7 +536,7 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
                             children: [
                               Expanded(
                                 child: ElevatedButton.icon(
-                                  style: ElevatedButton.styleFrom(backgroundColor: Colors.teal, padding: const EdgeInsets.symmetric(vertical: 12)),
+                                  style: ElevatedButton.styleFrom(backgroundColor: context.appColors.accent, foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(vertical: 12)),
                                   onPressed: phone.isNotEmpty ? () => _makePhoneCall(phone) : null,
                                   icon: const Icon(Icons.phone, color: Colors.white),
                                   label: const Text('Позвонить', style: TextStyle(color: Colors.white)),
@@ -550,7 +546,7 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
                                 const SizedBox(width: 12),
                                 Expanded(
                                   child: ElevatedButton.icon(
-                                    style: ElevatedButton.styleFrom(backgroundColor: Colors.blue, padding: const EdgeInsets.symmetric(vertical: 12)),
+                                    style: ElevatedButton.styleFrom(backgroundColor: context.appColors.accentText, padding: const EdgeInsets.symmetric(vertical: 12)),
                                     onPressed: phone.isNotEmpty ? () => _openPrivateChat(phone, name) : null,
                                     icon: const Icon(Icons.chat, color: Colors.white),
                                     label: const Text('Чат', style: TextStyle(color: Colors.white)),
@@ -573,15 +569,13 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
 
                               return Card(
                                 elevation: isNextFree ? 2 : 1,
-                                color: Theme.of(context).cardColor,
+                                color: context.appColors.surface,
                                 shape: RoundedRectangleBorder(
                                   borderRadius: BorderRadius.circular(12),
                                   side: BorderSide(
                                     color: isNextFree
                                         ? Colors.green
-                                        : (isDark
-                                            ? Colors.grey[800]!
-                                            : Colors.grey.shade300),
+                                        : (context.appColors.border),
                                     width: isNextFree ? 1.8 : 1,
                                   ),
                                 ),
@@ -602,7 +596,7 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
                                                   Icons.print,
                                                   color: isNextFree
                                                       ? Colors.green
-                                                      : Colors.orange,
+                                                      : context.appColors.warning,
                                                 ),
                                                 const SizedBox(width: 12),
                                                 Expanded(
@@ -617,9 +611,7 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
                                                           fontWeight:
                                                               FontWeight.bold,
                                                           fontSize: 16,
-                                                          color: isDark
-                                                              ? Colors.white
-                                                              : Colors.black87,
+                                                          color: context.appColors.textPrimary,
                                                         ),
                                                       ),
                                                       const SizedBox(height: 2),
@@ -628,7 +620,7 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
                                                         style: TextStyle(
                                                           fontSize: 12,
                                                           color: isDark
-                                                              ? Colors.white70
+                                                              ? context.appColors.textSecondary
                                                               : Colors
                                                                   .blueGrey[700],
                                                         ),
@@ -643,9 +635,7 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
                                             const SizedBox(width: 8),
                                             Container(
                                               decoration: BoxDecoration(
-                                                color: isDark
-                                                    ? Colors.grey[800]
-                                                    : Colors.grey[200],
+                                                color: context.appColors.border,
                                                 borderRadius:
                                                     BorderRadius.circular(20),
                                               ),
@@ -733,7 +723,7 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              Text('СЛУЖЕБНЫЕ ЗАМЕТКИ', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: isDark ? Colors.white70 : Colors.blueGrey)),
+                              Text('СЛУЖЕБНЫЕ ЗАМЕТКИ', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: context.appColors.textSecondary)),
                               TextButton.icon(
                                 onPressed: _showAddCommentDialog, 
                                 icon: const Icon(Icons.add_comment, size: 18), 
@@ -743,9 +733,9 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
                           ),
                           
                           if (!snapshot.hasData || snapshot.data!.docs.isEmpty)
-                            const Padding(
+                            Padding(
                               padding: EdgeInsets.all(16.0),
-                              child: Text('Пока нет комментариев о клиенте.', style: TextStyle(color: Colors.grey, fontStyle: FontStyle.italic)),
+                              child: Text('Пока нет комментариев о клиенте.', style: TextStyle(color: context.appColors.textSecondary, fontStyle: FontStyle.italic)),
                             )
                           else
                             ListView.builder(
@@ -773,17 +763,17 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
                                 }
 
                                 return Card(
-                                  color: Theme.of(context).cardColor,
+                                  color: context.appColors.surface,
                                   margin: const EdgeInsets.only(bottom: 8),
-                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8), side: BorderSide(color: isDark ? Colors.grey[800]! : Colors.transparent)),
+                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8), side: BorderSide(color: context.appColors.border)),
                                   child: ListTile(
                                     leading: Container(
                                       padding: const EdgeInsets.all(6),
-                                      decoration: BoxDecoration(color: stars >= 4 ? Colors.green[100] : (stars >= 3 ? Colors.orange[100] : Colors.red[100]), shape: BoxShape.circle),
-                                      child: Text(stars.toString(), style: TextStyle(fontWeight: FontWeight.bold, color: stars >= 4 ? Colors.green[800] : (stars >= 3 ? Colors.orange[800] : Colors.red[800]))),
+                                      decoration: BoxDecoration(color: stars >= 4 ? Colors.green[100] : (stars >= 3 ? context.appColors.warning.withOpacity(0.12) : Colors.red[100]), shape: BoxShape.circle),
+                                      child: Text(stars.toString(), style: TextStyle(fontWeight: FontWeight.bold, color: stars >= 4 ? Colors.green[800] : (stars >= 3 ? context.appColors.warning : Colors.red[800]))),
                                     ),
-                                    title: Text(text, style: TextStyle(fontSize: 14, color: isDark ? Colors.white : Colors.black87)),
-                                    subtitle: Text('$author • $dateStr', style: TextStyle(fontSize: 11, color: isDark ? Colors.grey[400] : Colors.grey)),
+                                    title: Text(text, style: TextStyle(fontSize: 14, color: context.appColors.textPrimary)),
+                                    subtitle: Text('$author • $dateStr', style: TextStyle(fontSize: 11, color: context.appColors.textSecondary)),
                                   ),
                                 );
                               },
@@ -792,7 +782,7 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
                           const SizedBox(height: 24),
 
                           // --- БЛОК ФИНАНСОВ И ИСТОРИИ (С РАСЧЕТОМ LTV) ---
-                          Text('ИСТОРИЯ ЗАКАЗОВ', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: isDark ? Colors.white70 : Colors.blueGrey)),
+                          Text('ИСТОРИЯ ЗАКАЗОВ', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: context.appColors.textSecondary)),
                           const SizedBox(height: 8),
                           StreamBuilder<QuerySnapshot>(
                             stream: FirebaseFirestore.instance.collection('orders').where('phone', isEqualTo: phone).snapshots(),
@@ -834,12 +824,20 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
                                       Expanded(
                                         child: Container(
                                           padding: const EdgeInsets.all(12),
-                                          decoration: BoxDecoration(color: isDark ? Colors.blue[900]?.withOpacity(0.3) : Colors.blue[50], borderRadius: BorderRadius.circular(8)),
+                                          decoration: BoxDecoration(
+                                            color: context.appColors.accent.withOpacity(isDark ? 0.14 : 0.08),
+                                            borderRadius: BorderRadius.circular(AppTheme.radiusControl),
+                                            border: Border.all(color: context.appColors.accent.withOpacity(0.3)),
+                                          ),
                                           child: Column(
                                             crossAxisAlignment: CrossAxisAlignment.start,
                                             children: [
-                                              Text('Баланс бонусов', style: TextStyle(fontSize: 11, color: isDark ? Colors.white54 : Colors.blueGrey)),
-                                              Text('$currentBonuses Б', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.blue)),
+                                              Text('Баланс бонусов', style: TextStyle(fontSize: 11.5, color: context.appColors.textSecondary)),
+                                              const SizedBox(height: 2),
+                                              Text(
+                                                '$currentBonuses Б',
+                                                style: AppTheme.displayStyle(fontSize: 18, fontWeight: FontWeight.w800, color: context.appColors.accentText),
+                                              ),
                                             ],
                                           ),
                                         ),
@@ -848,12 +846,20 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
                                       Expanded(
                                         child: Container(
                                           padding: const EdgeInsets.all(12),
-                                          decoration: BoxDecoration(color: isDark ? Colors.green[900]?.withOpacity(0.3) : Colors.green[50], borderRadius: BorderRadius.circular(8)),
+                                          decoration: BoxDecoration(
+                                            color: context.appColors.success.withOpacity(isDark ? 0.14 : 0.08),
+                                            borderRadius: BorderRadius.circular(AppTheme.radiusControl),
+                                            border: Border.all(color: context.appColors.success.withOpacity(0.3)),
+                                          ),
                                           child: Column(
                                             crossAxisAlignment: CrossAxisAlignment.start,
                                             children: [
-                                              Text('Принес сервису', style: TextStyle(fontSize: 11, color: isDark ? Colors.white54 : Colors.green[700])),
-                                              Text('${totalSpent.toStringAsFixed(0)} TMT', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.green[600])),
+                                              Text('Принес сервису', style: TextStyle(fontSize: 11.5, color: context.appColors.textSecondary)),
+                                              const SizedBox(height: 2),
+                                              Text(
+                                                '${totalSpent.toStringAsFixed(0)} TMT',
+                                                style: AppTheme.displayStyle(fontSize: 18, fontWeight: FontWeight.w800, color: context.appColors.success),
+                                              ),
                                             ],
                                           ),
                                         ),
@@ -867,7 +873,7 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
                                       padding: const EdgeInsets.all(14),
                                       margin: const EdgeInsets.only(bottom: 12),
                                       decoration: BoxDecoration(
-                                        color: isDark ? Colors.red[900]?.withOpacity(0.35) : Colors.red[50],
+                                        color: context.appColors.danger.withOpacity(0.12),
                                         borderRadius: BorderRadius.circular(12),
                                         border: Border.all(color: Colors.red, width: 1.5),
                                       ),
@@ -884,7 +890,7 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
                                                   style: TextStyle(
                                                     fontWeight: FontWeight.w900,
                                                     fontSize: 15,
-                                                    color: isDark ? Colors.red[200] : Colors.red[800],
+                                                    color: context.appColors.danger,
                                                   ),
                                                 ),
                                               ),
@@ -908,7 +914,7 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
                                                         style: TextStyle(
                                                           fontSize: 13,
                                                           fontWeight: FontWeight.w600,
-                                                          color: isDark ? Colors.white : Colors.black87,
+                                                          color: context.appColors.textPrimary,
                                                         ),
                                                       ),
                                                     ),
@@ -940,7 +946,7 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
                                   ],
 
                                   if (orders.isEmpty) 
-                                    const Text('Нет истории заказов', style: TextStyle(color: Colors.grey))
+                                    Text('Нет истории заказов', style: TextStyle(color: context.appColors.textSecondary))
                                   else
                                     ListView.builder(
                                       shrinkWrap: true,
@@ -950,15 +956,17 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
                                         final oData = orders[i].data() as Map<String, dynamic>;
                                         final oStatus = oData['status'] ?? 'unknown';
                                         
-                                        Color sColor = Colors.grey;
-                                        if (oStatus == 'new') sColor = Colors.blue;
-                                        if (oStatus == 'in_progress') sColor = Colors.orange;
-                                        if (oStatus == 'completed') sColor = Colors.teal;
+                                        final c = context.appColors;
+                                        Color sColor = c.textSecondary;
+                                        if (oStatus == 'new') sColor = c.accentText;
+                                        if (oStatus == 'in_progress') sColor = c.warning;
+                                        if (oStatus == 'completed') sColor = c.success;
 
                                         return Card(
-                                          color: Theme.of(context).cardColor,
+                                          color: c.surface,
+                                          elevation: 0,
                                           margin: const EdgeInsets.only(bottom: 8),
-                                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8), side: BorderSide(color: isDark ? Colors.grey[800]! : Colors.transparent)),
+                                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppTheme.radiusCard), side: BorderSide(color: c.border)),
                                           child: InkWell(
                                             onTap: () {
                                               Navigator.push(
@@ -972,17 +980,17 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
                                                 ),
                                               );
                                             },
-                                            borderRadius: BorderRadius.circular(8),
+                                            borderRadius: BorderRadius.circular(AppTheme.radiusCard),
                                             child: ListTile(
-                                              leading: Icon(Icons.build_circle, color: sColor),
-                                              title: Text(oData['device_type'] ?? 'Устройство', style: TextStyle(fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black87)),
-                                              subtitle: Text(oData['problem'] ?? '', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: isDark ? Colors.grey[400] : Colors.black54)),
+                                              leading: Icon(Icons.build_circle_outlined, color: sColor),
+                                              title: Text(oData['device_type'] ?? 'Устройство', style: TextStyle(fontWeight: FontWeight.w700, color: c.textPrimary)),
+                                              subtitle: Text(oData['problem'] ?? '', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: c.textSecondary)),
                                               trailing: Row(
                                                 mainAxisSize: MainAxisSize.min,
                                                 children: [
-                                                  Text('${oData['price'] ?? '?'} TMT', style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.green)),
-                                                  const SizedBox(width: 8),
-                                                  const Icon(Icons.chevron_right, color: Colors.grey), 
+                                                  Text('${oData['price'] ?? '?'} TMT', style: AppTheme.displayStyle(fontSize: 14, fontWeight: FontWeight.w800, color: c.success)),
+                                                  const SizedBox(width: 6),
+                                                  Icon(Icons.chevron_right_rounded, color: c.textSecondary),
                                                 ],
                                               ),
                                             ),

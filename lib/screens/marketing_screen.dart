@@ -60,19 +60,17 @@ class _MarketingScreenState extends State<MarketingScreen> {
     final newPlatform = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: Theme.of(context).cardColor,
-        title: Text('Новая площадка', style: TextStyle(color: isDark ? Colors.white : Colors.black87)),
+        title: Text('Новая площадка', style: TextStyle(color: context.appColors.textPrimary)),
         content: TextField(
           controller: controller,
           autofocus: true,
-          style: TextStyle(color: isDark ? Colors.white : Colors.black87),
+          style: TextStyle(color: context.appColors.textPrimary),
           decoration: InputDecoration(
             hintText: 'Например: TikTok, Доска объявлений...',
-            hintStyle: TextStyle(color: isDark ? Colors.white54 : Colors.grey),
           ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Отмена', style: TextStyle(color: Colors.grey))),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text('Отмена', style: TextStyle(color: context.appColors.textSecondary))),
           ElevatedButton(
             onPressed: () => Navigator.pop(ctx, controller.text.trim()),
             child: const Text('Добавить'),
@@ -101,7 +99,6 @@ class _MarketingScreenState extends State<MarketingScreen> {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
       builder: (ctx) => StatefulBuilder(
         builder: (context, setModalState) {
@@ -115,9 +112,9 @@ class _MarketingScreenState extends State<MarketingScreen> {
               mainAxisSize: MainAxisSize.min, // Позволяем колонке сжиматься/растягиваться
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Container(margin: const EdgeInsets.symmetric(horizontal: 140), height: 4, decoration: BoxDecoration(color: Colors.grey[400], borderRadius: BorderRadius.circular(2))),
+                Container(margin: const EdgeInsets.symmetric(horizontal: 140), height: 4, decoration: BoxDecoration(color: context.appColors.textSecondary, borderRadius: BorderRadius.circular(2))),
                 const SizedBox(height: 16),
-                Text('Новая рекламная кампания', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black87), textAlign: TextAlign.center),
+                Text('Новая рекламная кампания', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: context.appColors.textPrimary), textAlign: TextAlign.center),
                 const SizedBox(height: 16),
 
                 // Скроллируемая область формы (теперь не схлопнется при клавиатуре)
@@ -128,8 +125,8 @@ class _MarketingScreenState extends State<MarketingScreen> {
                       children: [
                         TextField(
                           controller: titleController,
-                          style: TextStyle(color: isDark ? Colors.white : Colors.black87, fontWeight: FontWeight.bold),
-                          decoration: InputDecoration(labelText: 'Внутреннее название (для себя)', labelStyle: TextStyle(color: isDark ? Colors.white54 : Colors.grey[700]), border: const OutlineInputBorder()),
+                          style: TextStyle(color: context.appColors.textPrimary, fontWeight: FontWeight.bold),
+                          decoration: InputDecoration(labelText: 'Внутреннее название (для себя)', labelStyle: TextStyle(color: context.appColors.textSecondary)),
                         ),
                         const SizedBox(height: 12),
 
@@ -145,14 +142,14 @@ class _MarketingScreenState extends State<MarketingScreen> {
                           child: Container(
                             height: 150,
                             decoration: BoxDecoration(
-                              color: isDark ? Colors.grey[800] : Colors.grey[200],
+                              color: context.appColors.border,
                               borderRadius: BorderRadius.circular(12),
-                              border: Border.all(color: isDark ? Colors.grey[700]! : Colors.grey[300]!),
+                              border: Border.all(color: context.appColors.border),
                               image: currentImageBase64 != null ? DecorationImage(image: MemoryImage(base64Decode(currentImageBase64!)), fit: BoxFit.cover) : null,
                             ),
                             child: currentImageBase64 == null 
-                                ? Column(mainAxisAlignment: MainAxisAlignment.center, children: [Icon(Icons.add_photo_alternate, size: 40, color: Colors.blueGrey[400]), const SizedBox(height: 8), Text('Прикрепить фото для рекламы', style: TextStyle(color: Colors.blueGrey[400]))])
-                                : const Align(alignment: Alignment.topRight, child: Padding(padding: EdgeInsets.all(8.0), child: CircleAvatar(backgroundColor: Colors.black54, child: Icon(Icons.edit, color: Colors.white, size: 20)))),
+                                ? Column(mainAxisAlignment: MainAxisAlignment.center, children: [Icon(Icons.add_photo_alternate, size: 40, color: context.appColors.textSecondary), const SizedBox(height: 8), Text('Прикрепить фото для рекламы', style: TextStyle(color: context.appColors.textSecondary))])
+                                : Align(alignment: Alignment.topRight, child: Padding(padding: EdgeInsets.all(8.0), child: CircleAvatar(backgroundColor: context.appColors.textSecondary, child: Icon(Icons.edit, color: Colors.white, size: 20)))),
                           ),
                         ),
                         const SizedBox(height: 16),
@@ -161,12 +158,11 @@ class _MarketingScreenState extends State<MarketingScreen> {
                           controller: contentController,
                           minLines: 6, // Минимальная высота поля - 6 строк (никогда не схлопнется)
                           maxLines: 20, // Максимальная - 20, дальше появится внутренний скролл
-                          style: TextStyle(color: isDark ? Colors.white : Colors.black87),
+                          style: TextStyle(color: context.appColors.textPrimary),
                           decoration: InputDecoration(
                             labelText: 'Рекламный текст (Пост)', 
                             alignLabelWithHint: true,
-                            labelStyle: TextStyle(color: isDark ? Colors.white54 : Colors.grey[700]), 
-                            border: const OutlineInputBorder(),
+                            labelStyle: TextStyle(color: context.appColors.textSecondary), 
                           ),
                         ),
                         const SizedBox(height: 16),
@@ -183,7 +179,7 @@ class _MarketingScreenState extends State<MarketingScreen> {
                     child: ElevatedButton(
                       style: ElevatedButton.styleFrom(
                         padding: const EdgeInsets.symmetric(vertical: 16),
-                        backgroundColor: Colors.blue[700],
+                        backgroundColor: context.appColors.accent,
                         foregroundColor: Colors.white,
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                       ),
@@ -241,7 +237,6 @@ class _MarketingScreenState extends State<MarketingScreen> {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
       builder: (ctx) => DraggableScrollableSheet(
         initialChildSize: 0.9,
@@ -252,13 +247,13 @@ class _MarketingScreenState extends State<MarketingScreen> {
           builder: (context, setDetailsState) {
             return Column(
               children: [
-                Container(margin: const EdgeInsets.symmetric(vertical: 12), height: 4, width: 40, decoration: BoxDecoration(color: Colors.grey[400], borderRadius: BorderRadius.circular(2))),
+                Container(margin: const EdgeInsets.symmetric(vertical: 12), height: 4, width: 40, decoration: BoxDecoration(color: context.appColors.textSecondary, borderRadius: BorderRadius.circular(2))),
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16.0),
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Expanded(child: Text(title, style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: isDark ? Colors.white : Colors.black87), maxLines: 2)),
+                      Expanded(child: Text(title, style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: context.appColors.textPrimary), maxLines: 2)),
                       IconButton(icon: const Icon(Icons.delete, color: Colors.red), onPressed: () async {
                         await FirebaseFirestore.instance.collection('marketing_campaigns').doc(docId).delete();
                         if (context.mounted) Navigator.pop(ctx);
@@ -266,7 +261,7 @@ class _MarketingScreenState extends State<MarketingScreen> {
                     ],
                   ),
                 ),
-                Divider(color: isDark ? Colors.grey[800] : Colors.grey[300]),
+                Divider(color: context.appColors.border),
                 Expanded(
                   child: ListView(
                     controller: scrollController,
@@ -279,8 +274,8 @@ class _MarketingScreenState extends State<MarketingScreen> {
                       ],
                       Container(
                         padding: const EdgeInsets.all(16),
-                        decoration: BoxDecoration(color: isDark ? Colors.grey[800] : Colors.grey[100], borderRadius: BorderRadius.circular(12)),
-                        child: Text(content, style: TextStyle(fontSize: 15, height: 1.5, color: isDark ? Colors.white70 : Colors.black87)),
+                        decoration: BoxDecoration(color: context.appColors.surfaceSubtle, borderRadius: BorderRadius.circular(12)),
+                        child: Text(content, style: TextStyle(fontSize: 15, height: 1.5, color: context.appColors.textSecondary)),
                       ),
                       const SizedBox(height: 16),
 
@@ -291,7 +286,7 @@ class _MarketingScreenState extends State<MarketingScreen> {
                             child: OutlinedButton.icon(
                               onPressed: () {
                                 Clipboard.setData(ClipboardData(text: content));
-                                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Текст скопирован!'), backgroundColor: Colors.blue));
+                                ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Текст скопирован!'), backgroundColor: context.appColors.accentText));
                               },
                               icon: const Icon(Icons.copy), label: const Text('КОПИРОВАТЬ')
                             )
@@ -299,7 +294,7 @@ class _MarketingScreenState extends State<MarketingScreen> {
                           const SizedBox(width: 12),
                           Expanded(
                             child: ElevatedButton.icon(
-                              style: ElevatedButton.styleFrom(backgroundColor: Colors.blue[700], foregroundColor: Colors.white),
+                              style: ElevatedButton.styleFrom(backgroundColor: context.appColors.accent, foregroundColor: Colors.white),
                               onPressed: () {
                                 // Нативный Share
                                 Share.share(content);
@@ -315,7 +310,7 @@ class _MarketingScreenState extends State<MarketingScreen> {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text('Где опубликовано:', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.blueGrey[800])),
+                          Text('Где опубликовано:', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: context.appColors.textPrimary)),
                           TextButton.icon(onPressed: _addNewPlatform, icon: const Icon(Icons.add), label: const Text('Добавить'))
                         ],
                       ),
@@ -326,12 +321,12 @@ class _MarketingScreenState extends State<MarketingScreen> {
                         bool isPosted = platformsStatus[platform] == true;
                         return Card(
                           margin: const EdgeInsets.only(bottom: 8),
-                          color: Theme.of(context).cardColor,
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: isPosted ? Colors.green : (isDark ? Colors.grey[800]! : Colors.grey[300]!))),
+                          color: context.appColors.surface,
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: isPosted ? Colors.green : (context.appColors.border))),
                           child: CheckboxListTile(
                             activeColor: Colors.green,
                             checkColor: Colors.white,
-                            title: Text(platform, style: TextStyle(fontWeight: FontWeight.bold, color: isPosted ? Colors.green : (isDark ? Colors.white : Colors.black87), decoration: isPosted ? TextDecoration.lineThrough : null)),
+                            title: Text(platform, style: TextStyle(fontWeight: FontWeight.bold, color: isPosted ? Colors.green : (context.appColors.textPrimary), decoration: isPosted ? TextDecoration.lineThrough : null)),
                             value: isPosted,
                             onChanged: (val) async {
                               setDetailsState(() => platformsStatus[platform] = val);
@@ -384,9 +379,9 @@ class _MarketingScreenState extends State<MarketingScreen> {
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      Icon(Icons.ads_click, size: 64, color: isDark ? Colors.grey[700] : Colors.blueGrey[200]),
+                      Icon(Icons.ads_click, size: 64, color: context.appColors.textSecondary.withOpacity(0.55)),
                       const SizedBox(height: 16),
-                      Text('Нет рекламных постов', style: TextStyle(color: isDark ? Colors.grey[400] : Colors.blueGrey[400], fontSize: 18, fontWeight: FontWeight.bold)),
+                      Text('Нет рекламных постов', style: TextStyle(color: context.appColors.textSecondary, fontSize: 18, fontWeight: FontWeight.bold)),
                     ],
                   ),
                 );
@@ -410,8 +405,8 @@ class _MarketingScreenState extends State<MarketingScreen> {
 
                   return Card(
                     elevation: 1,
-                    color: Theme.of(context).cardColor,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: isDark ? Colors.grey[800]! : Colors.grey.shade200)),
+                    color: context.appColors.surface,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: context.appColors.border)),
                     margin: const EdgeInsets.only(bottom: 12),
                     clipBehavior: Clip.antiAlias,
                     child: InkWell(
@@ -421,11 +416,11 @@ class _MarketingScreenState extends State<MarketingScreen> {
                           Container(
                             height: 90, width: 90,
                             decoration: BoxDecoration(
-                              color: isDark ? Colors.grey[800] : Colors.blue[50],
+                              color: isDark ? context.appColors.border : context.appColors.accent.withOpacity(0.12),
                               image: imageBase64 != null && imageBase64.toString().isNotEmpty ? DecorationImage(image: MemoryImage(base64Decode(imageBase64)), fit: BoxFit.cover) : null,
                             ),
                             child: imageBase64 == null || imageBase64.toString().isEmpty
-                                ? Icon(Icons.campaign, size: 36, color: Colors.blue[300])
+                                ? Icon(Icons.campaign, size: 36, color: context.appColors.accentText)
                                 : null,
                           ),
                           Expanded(
@@ -434,15 +429,15 @@ class _MarketingScreenState extends State<MarketingScreen> {
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Text(title, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: isDark ? Colors.white : Colors.black87)),
+                                  Text(title, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: context.appColors.textPrimary)),
                                   const SizedBox(height: 8),
                                   Row(
                                     children: [
-                                      Icon(Icons.checklist, size: 16, color: postedCount == totalCount ? Colors.green : Colors.orange),
+                                      Icon(Icons.checklist, size: 16, color: postedCount == totalCount ? Colors.green : context.appColors.warning),
                                       const SizedBox(width: 4),
                                       Text(
                                         'Опубликовано: $postedCount из $totalCount', 
-                                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: postedCount == totalCount ? Colors.green : Colors.orange)
+                                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: postedCount == totalCount ? Colors.green : context.appColors.warning)
                                       ),
                                     ],
                                   )

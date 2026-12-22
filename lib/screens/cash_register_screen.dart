@@ -87,8 +87,7 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
       builder: (ctx) => StatefulBuilder(
         builder: (context, setModalState) {
           return AlertDialog(
-            backgroundColor: Theme.of(context).cardColor,
-            title: Text('Новая операция', style: TextStyle(fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black87)),
+            title: Text('Новая операция', style: TextStyle(fontWeight: FontWeight.bold, color: context.appColors.textPrimary)),
             content: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -96,7 +95,7 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
                 children: [
                   // --- ВЫБОР ТИПА ОПЕРАЦИИ ---
                   Container(
-                    decoration: BoxDecoration(color: isDark ? Colors.grey[800] : Colors.grey[200], borderRadius: BorderRadius.circular(8)),
+                    decoration: BoxDecoration(color: context.appColors.border, borderRadius: BorderRadius.circular(8)),
                     child: Column(
                       children: [
                         Row(
@@ -107,7 +106,7 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
                                 child: Container(
                                   padding: const EdgeInsets.symmetric(vertical: 10),
                                   decoration: BoxDecoration(color: transactionCategory == 'expense' ? Colors.red[400] : Colors.transparent, borderRadius: BorderRadius.circular(8)),
-                                  child: Text('РАСХОД', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: transactionCategory == 'expense' ? Colors.white : Colors.grey)),
+                                  child: Text('РАСХОД', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: transactionCategory == 'expense' ? Colors.white : context.appColors.textSecondary)),
                                 ),
                               ),
                             ),
@@ -116,8 +115,8 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
                                 onTap: () => setModalState(() => transactionCategory = 'real_debt'),
                                 child: Container(
                                   padding: const EdgeInsets.symmetric(vertical: 10),
-                                  decoration: BoxDecoration(color: transactionCategory == 'real_debt' ? Colors.orange[600] : Colors.transparent, borderRadius: BorderRadius.circular(8)),
-                                  child: Text('ВЗЯЛ ДЕНЬГИ\n(Долг)', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: transactionCategory == 'real_debt' ? Colors.white : Colors.grey)),
+                                  decoration: BoxDecoration(color: transactionCategory == 'real_debt' ? context.appColors.warning : Colors.transparent, borderRadius: BorderRadius.circular(8)),
+                                  child: Text('ВЗЯЛ ДЕНЬГИ\n(Долг)', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: transactionCategory == 'real_debt' ? Colors.white : context.appColors.textSecondary)),
                                 ),
                               ),
                             ),
@@ -126,8 +125,8 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
                                 onTap: () => setModalState(() => transactionCategory = 'realization'),
                                 child: Container(
                                   padding: const EdgeInsets.symmetric(vertical: 10),
-                                  decoration: BoxDecoration(color: transactionCategory == 'realization' ? Colors.deepPurple[400] : Colors.transparent, borderRadius: BorderRadius.circular(8)),
-                                  child: Text('ВЗЯЛ ТОВАР\n(Реализация)', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: transactionCategory == 'realization' ? Colors.white : Colors.grey)),
+                                  decoration: BoxDecoration(color: transactionCategory == 'realization' ? context.appColors.accent : Colors.transparent, borderRadius: BorderRadius.circular(8)),
+                                  child: Text('ВЗЯЛ ТОВАР\n(Реализация)', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: transactionCategory == 'realization' ? Colors.white : context.appColors.textSecondary)),
                                 ),
                               ),
                             ),
@@ -141,24 +140,20 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
                   TextField(
                     controller: amountController,
                     keyboardType: TextInputType.number,
-                    style: TextStyle(color: isDark ? Colors.white : Colors.black87),
+                    style: TextStyle(color: context.appColors.textPrimary),
                     decoration: InputDecoration(
                       labelText: 'Сумма (TMT)',
-                      labelStyle: TextStyle(color: isDark ? Colors.white54 : Colors.grey[700]),
-                      prefixIcon: Icon(Icons.money_off, color: transactionCategory == 'expense' ? Colors.red : Colors.deepPurple),
-                      border: const OutlineInputBorder(),
+                      prefixIcon: Icon(Icons.money_off, color: transactionCategory == 'expense' ? Colors.red : context.appColors.accentText),
                     ),
                   ),
                   const SizedBox(height: 12),
 
                   TextField(
                     controller: descController,
-                    style: TextStyle(color: isDark ? Colors.white : Colors.black87),
+                    style: TextStyle(color: context.appColors.textPrimary),
                     decoration: InputDecoration(
                       labelText: transactionCategory == 'expense' ? 'На что потратил?' : 'У кого взял?',
-                      labelStyle: TextStyle(color: isDark ? Colors.white54 : Colors.grey[700]),
-                      prefixIcon: const Icon(Icons.edit_note, color: Colors.blueGrey),
-                      border: const OutlineInputBorder(),
+                      prefixIcon: Icon(Icons.edit_note, color: context.appColors.textSecondary),
                     ),
                   ),
                   
@@ -167,9 +162,9 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
                     if (_isAdminOrFinance)
                       DropdownButtonFormField<String>(
                         value: selectedRegister,
-                        dropdownColor: Theme.of(context).cardColor,
-                        style: TextStyle(color: isDark ? Colors.white : Colors.black87),
-                        decoration: const InputDecoration(border: OutlineInputBorder(), labelText: 'Из какой кассы минус?'),
+                        dropdownColor: context.appColors.surface,
+                        style: TextStyle(color: context.appColors.textPrimary),
+                        decoration: const InputDecoration(labelText: 'Из какой кассы минус?'),
                         items: adminRegisters.map((r) => DropdownMenuItem(value: r, child: Text(r))).toList(),
                         onChanged: (val) {
                           if (val != null) setModalState(() => selectedRegister = val);
@@ -182,8 +177,7 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
                          decoration: InputDecoration(
                            labelText: 'Касса списания',
                            hintText: 'Выездная касса ($_myName)',
-                           border: const OutlineInputBorder(),
-                           prefixIcon: const Icon(Icons.lock, color: Colors.grey),
+                           prefixIcon: Icon(Icons.lock, color: context.appColors.textSecondary),
                          ),
                        )
                   ]
@@ -192,9 +186,9 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
             ),
             actions: [
               if (!isSaving)
-                TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Отмена', style: TextStyle(color: Colors.grey))),
+                TextButton(onPressed: () => Navigator.pop(ctx), child: Text('Отмена', style: TextStyle(color: context.appColors.textSecondary))),
               ElevatedButton(
-                style: ElevatedButton.styleFrom(backgroundColor: transactionCategory == 'expense' ? Colors.red[600] : Colors.deepPurple[600]),
+                style: ElevatedButton.styleFrom(backgroundColor: transactionCategory == 'expense' ? Colors.red[600] : context.appColors.accent),
                 onPressed: isSaving ? null : () async {
                   final amount = double.tryParse(amountController.text.trim());
                   final desc = descController.text.trim();
@@ -273,19 +267,19 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
         children: [
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            decoration: BoxDecoration(color: Theme.of(context).cardColor, boxShadow: [BoxShadow(color: Colors.black.withOpacity(isDark ? 0.3 : 0.05), blurRadius: 5, offset: const Offset(0, 2))]),
+            decoration: BoxDecoration(color: context.appColors.surface, boxShadow: [BoxShadow(color: Colors.black.withOpacity(isDark ? 0.3 : 0.05), blurRadius: 5, offset: const Offset(0, 2))]),
             child: Row(
               children: [
-                Icon(Icons.calendar_month, color: isDark ? Colors.white54 : Colors.blueGrey),
+                Icon(Icons.calendar_month, color: context.appColors.textSecondary),
                 const SizedBox(width: 12),
                 Expanded(
                   child: DropdownButtonHideUnderline(
                     child: DropdownButton<String>(
                       value: _selectedPeriod,
-                      dropdownColor: Theme.of(context).cardColor,
+                      dropdownColor: context.appColors.surface,
                       isExpanded: true,
-                      icon: Icon(Icons.keyboard_arrow_down, color: isDark ? Colors.white : Colors.black87),
-                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black87),
+                      icon: Icon(Icons.keyboard_arrow_down, color: context.appColors.textPrimary),
+                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: context.appColors.textPrimary),
                       items: _periods.map((String p) => DropdownMenuItem<String>(value: p, child: Text(p))).toList(),
                       onChanged: (val) {
                         if (val != null) setState(() => _selectedPeriod = val);
@@ -402,21 +396,21 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
                           const SizedBox(height: 8),
                           Card(
                             elevation: 1,
-                            color: Theme.of(context).cardColor,
+                            color: context.appColors.surface,
                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: Colors.green.withOpacity(0.5))),
                             child: Column(
                               children: [
                                 _buildPaymentRow('Пришло наличными', adminCashTotal, Icons.monetization_on, Colors.green, isDark),
-                                Divider(height: 1, color: isDark ? Colors.grey[800] : Colors.grey.shade200),
+                                Divider(height: 1, color: context.appColors.border),
                                 _buildPaymentRow('Расходы налом', adminExpensesCash, Icons.money_off, Colors.red[400]!, isDark, isMinus: true),
                                 Container(
                                   padding: const EdgeInsets.all(16),
-                                  decoration: BoxDecoration(color: isDark ? Colors.green[900]?.withOpacity(0.3) : Colors.green[50], borderRadius: const BorderRadius.vertical(bottom: Radius.circular(16))),
+                                  decoration: BoxDecoration(color: context.appColors.success.withOpacity(0.12), borderRadius: const BorderRadius.vertical(bottom: Radius.circular(16))),
                                   child: Column(
                                     crossAxisAlignment: CrossAxisAlignment.stretch,
                                     children: [
-                                      Text('ОСТАТОК КАССЫ СЕЙЧАС', style: TextStyle(color: isDark ? Colors.white70 : Colors.blueGrey, fontWeight: FontWeight.bold, fontSize: 12)),
-                                      Text('${actualCashOnHand.toStringAsFixed(0)} TMT', style: TextStyle(fontSize: 32, fontWeight: FontWeight.w900, color: isDark ? Colors.white : Colors.green[800])),
+                                      Text('ОСТАТОК КАССЫ СЕЙЧАС', style: TextStyle(color: context.appColors.textSecondary, fontWeight: FontWeight.bold, fontSize: 12)),
+                                      Text('${actualCashOnHand.toStringAsFixed(0)} TMT', style: AppTheme.displayStyle(fontSize: 30, fontWeight: FontWeight.w800, color: context.appColors.success)),
                                     ],
                                   ),
                                 )
@@ -424,16 +418,16 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
                             ),
                           ),
                           const SizedBox(height: 24),
-                          const Text('БЕЗНАЛ И СЧЕТА', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.grey, letterSpacing: 1.2)),
+                          Text('БЕЗНАЛ И СЧЕТА', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: context.appColors.textSecondary, letterSpacing: 1.2)),
                           const SizedBox(height: 8),
                           Card(
                             elevation: 1,
-                            color: Theme.of(context).cardColor,
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: isDark ? Colors.grey[800]! : Colors.grey.shade200)),
+                            color: context.appColors.surface,
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: context.appColors.border)),
                             child: Column(
                               children: [
-                                _buildPaymentRow('Карта / Перечисление', adminNonCashTotal, Icons.credit_card, Colors.blue, isDark),
-                                Divider(height: 1, color: isDark ? Colors.grey[800] : Colors.grey.shade200),
+                                _buildPaymentRow('Карта / Перечисление', adminNonCashTotal, Icons.credit_card, context.appColors.accentText, isDark),
+                                Divider(height: 1, color: context.appColors.border),
                                 _buildPaymentRow('Расходы по безналу', adminExpensesGlobal, Icons.credit_card_off, Colors.red[400]!, isDark, isMinus: true),
                               ],
                             ),
@@ -446,21 +440,21 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
                            const SizedBox(height: 8),
                            Card(
                             elevation: 1,
-                            color: Theme.of(context).cardColor,
+                            color: context.appColors.surface,
                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: Colors.green.withOpacity(0.5))),
                             child: Column(
                               children: [
                                 _buildPaymentRow('Собрано налом (заказы)', masterCashTotal, Icons.monetization_on, Colors.green, isDark),
-                                Divider(height: 1, color: isDark ? Colors.grey[800] : Colors.grey.shade200),
+                                Divider(height: 1, color: context.appColors.border),
                                 _buildPaymentRow('Мои расходы на выезде', masterExpenses, Icons.local_gas_station, Colors.red[400]!, isDark, isMinus: true),
                                 Container(
                                   padding: const EdgeInsets.all(16),
-                                  decoration: BoxDecoration(color: isDark ? Colors.green[900]?.withOpacity(0.3) : Colors.green[50], borderRadius: const BorderRadius.vertical(bottom: Radius.circular(16))),
+                                  decoration: BoxDecoration(color: context.appColors.success.withOpacity(0.12), borderRadius: const BorderRadius.vertical(bottom: Radius.circular(16))),
                                   child: Column(
                                     crossAxisAlignment: CrossAxisAlignment.stretch,
                                     children: [
-                                      Text('НАЛИЧНЫХ НА РУКАХ', style: TextStyle(color: isDark ? Colors.white70 : Colors.blueGrey, fontWeight: FontWeight.bold, fontSize: 12)),
-                                      Text('${actualCashOnHand.toStringAsFixed(0)} TMT', style: TextStyle(fontSize: 32, fontWeight: FontWeight.w900, color: isDark ? Colors.white : Colors.green[800])),
+                                      Text('НАЛИЧНЫХ НА РУКАХ', style: TextStyle(color: context.appColors.textSecondary, fontWeight: FontWeight.bold, fontSize: 12)),
+                                      Text('${actualCashOnHand.toStringAsFixed(0)} TMT', style: AppTheme.displayStyle(fontSize: 30, fontWeight: FontWeight.w800, color: context.appColors.success)),
                                     ],
                                   ),
                                 )
@@ -472,7 +466,7 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
                         const SizedBox(height: 32),
 
                         // ===== БЛОК ДОЛГОВ И РЕАЛИЗАЦИИ (ВИДЯТ ВСЕ) =====
-                        const Text('АКТУАЛЬНЫЕ ДОЛГИ КОМПАНИИ', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.grey, letterSpacing: 1.2)),
+                        Text('АКТУАЛЬНЫЕ ДОЛГИ КОМПАНИИ', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: context.appColors.textSecondary, letterSpacing: 1.2)),
                         const SizedBox(height: 8),
                         IntrinsicHeight(
                           child: Row(
@@ -487,18 +481,18 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
                         
                         const SizedBox(height: 16),
                         if (activeDebtsList.isNotEmpty) ...[
-                          const Text('ДЕТАЛИЗАЦИЯ ДОЛГОВ:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.grey)),
+                          Text('ДЕТАЛИЗАЦИЯ ДОЛГОВ:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: context.appColors.textSecondary)),
                           const SizedBox(height: 8),
                           ...activeDebtsList.map((debt) {
                              bool isReal = debt['type'] == 'real_debt';
                              return Card(
-                               color: Theme.of(context).cardColor,
+                               color: context.appColors.surface,
                                margin: const EdgeInsets.only(bottom: 8),
                                child: ListTile(
-                                 leading: Icon(isReal ? Icons.money_off : Icons.inventory, color: isReal ? Colors.orange : Colors.deepPurple),
+                                 leading: Icon(isReal ? Icons.money_off : Icons.inventory, color: isReal ? context.appColors.warning : context.appColors.accentText),
                                  title: Text(debt['description'] ?? 'Без описания', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
                                  subtitle: Text('Добавил: ${debt['added_by_name'] ?? 'Сотрудник'}', style: const TextStyle(fontSize: 12)),
-                                 trailing: Text('${debt['amount']} TMT', style: TextStyle(fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black87, fontSize: 15)),
+                                 trailing: Text('${debt['amount']} TMT', style: AppTheme.displayStyle(fontWeight: FontWeight.w700, color: context.appColors.textPrimary, fontSize: 15)),
                                ),
                              );
                           })
@@ -563,10 +557,10 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
         decoration: BoxDecoration(color: isDark ? color.withOpacity(0.2) : color.withOpacity(0.1), borderRadius: BorderRadius.circular(8)),
         child: Icon(icon, color: color, size: 20),
       ),
-      title: Text(title, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: isDark ? Colors.white : Colors.black87)),
+      title: Text(title, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: context.appColors.textPrimary)),
       trailing: Text(
         '${isMinus && amount > 0 ? '-' : ''}${amount.toStringAsFixed(0)} TMT', 
-        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: isDark ? Colors.white70 : Colors.black87)
+        style: AppTheme.displayStyle(fontWeight: FontWeight.w700, fontSize: 15, color: context.appColors.textPrimary)
       ),
     );
   }

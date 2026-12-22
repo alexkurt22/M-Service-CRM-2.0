@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
 import '../services/media_service.dart';
+import '../theme/app_theme.dart';
 
 /// Отображает фотографию с Google Drive с локальным кэшированием,
 /// авто-фолбэком на www.googleapis.com и полноэкранным просмотром с зумом.
@@ -90,8 +91,8 @@ class _DriveImageWidgetState extends State<DriveImageWidget> {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final placeholderBg = isDark ? Colors.grey[850] : Colors.grey[200];
+    final c = context.appColors;
+    final placeholderBg = c.surfaceSubtle;
 
     return FutureBuilder<File?>(
       future: _imageFuture,
@@ -127,11 +128,11 @@ class _DriveImageWidgetState extends State<DriveImageWidget> {
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                const Icon(Icons.broken_image_outlined, color: Colors.grey, size: 30),
+                Icon(Icons.broken_image_outlined, color: c.textSecondary, size: 30),
                 const SizedBox(height: 6),
-                const Text(
+                Text(
                   'Не удалось загрузить фото',
-                  style: TextStyle(fontSize: 11, color: Colors.grey),
+                  style: TextStyle(fontSize: 11, color: c.textSecondary),
                   textAlign: TextAlign.center,
                 ),
                 const SizedBox(height: 4),
@@ -156,8 +157,8 @@ class _DriveImageWidgetState extends State<DriveImageWidget> {
               width: widget.width ?? 200,
               height: widget.height ?? 130,
               color: placeholderBg,
-              child: const Center(
-                child: Icon(Icons.broken_image_outlined, color: Colors.grey),
+              child: Center(
+                child: Icon(Icons.broken_image_outlined, color: c.textSecondary),
               ),
             ),
           ),
@@ -211,17 +212,17 @@ class _DriveDocumentCardState extends State<DriveDocumentCard> {
     return Icons.insert_drive_file;
   }
 
-  Color _colorForFile() {
+  Color _colorForFile(AppColors c) {
     final lower = widget.fileName.toLowerCase();
-    if (lower.endsWith('.pdf')) return Colors.red[700]!;
+    if (lower.endsWith('.pdf')) return c.danger;
     if (lower.endsWith('.xls') || lower.endsWith('.xlsx') || lower.endsWith('.csv')) {
-      return Colors.green[700]!;
+      return c.success;
     }
-    if (lower.endsWith('.doc') || lower.endsWith('.docx')) return Colors.blue[700]!;
+    if (lower.endsWith('.doc') || lower.endsWith('.docx')) return c.accentText;
     if (lower.endsWith('.zip') || lower.endsWith('.rar') || lower.endsWith('.7z')) {
-      return Colors.amber[800]!;
+      return c.warning;
     }
-    return Colors.blueGrey;
+    return c.textSecondary;
   }
 
   Future<void> _handleOpen() async {
@@ -237,7 +238,7 @@ class _DriveDocumentCardState extends State<DriveDocumentCard> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(e.toString().replaceFirst('Exception: ', '')),
-            backgroundColor: Colors.red,
+            backgroundColor: context.appColors.danger,
           ),
         );
       }
@@ -248,7 +249,8 @@ class _DriveDocumentCardState extends State<DriveDocumentCard> {
 
   @override
   Widget build(BuildContext context) {
-    final accent = _colorForFile();
+    final c = context.appColors;
+    final accent = _colorForFile(c);
     return InkWell(
       onTap: _handleOpen,
       borderRadius: BorderRadius.circular(10),
@@ -256,7 +258,7 @@ class _DriveDocumentCardState extends State<DriveDocumentCard> {
         constraints: const BoxConstraints(minWidth: 190, maxWidth: 260),
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
         decoration: BoxDecoration(
-          color: widget.isDark ? Colors.black26 : Colors.black.withOpacity(0.05),
+          color: c.surfaceSubtle,
           borderRadius: BorderRadius.circular(10),
           border: Border.all(color: accent.withOpacity(0.35)),
         ),
@@ -290,7 +292,7 @@ class _DriveDocumentCardState extends State<DriveDocumentCard> {
                     style: TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w600,
-                      color: widget.isDark ? Colors.white : Colors.black87,
+                      color: c.textPrimary,
                     ),
                   ),
                   const SizedBox(height: 2),
@@ -302,7 +304,7 @@ class _DriveDocumentCardState extends State<DriveDocumentCard> {
                             : 'Нажмите, чтобы открыть'),
                     style: TextStyle(
                       fontSize: 11,
-                      color: widget.isDark ? Colors.white60 : Colors.grey[700],
+                      color: c.textSecondary,
                     ),
                   ),
                 ],
@@ -332,21 +334,25 @@ class MediaUploadStatusBox extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = context.appColors;
     final isError = status == 'error';
     return Container(
       constraints: const BoxConstraints(minWidth: 180, maxWidth: 250),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
         color: isError
-            ? Colors.red.withOpacity(0.12)
-            : (isDark ? Colors.black26 : Colors.black.withOpacity(0.05)),
+            ? c.danger.withOpacity(0.12)
+            : c.surfaceSubtle,
         borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: isError ? c.danger.withOpacity(0.35) : c.border,
+        ),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           if (isError)
-            const Icon(Icons.error_outline, color: Colors.red, size: 22)
+            Icon(Icons.error_outline_rounded, color: c.danger, size: 22)
           else
             const SizedBox(
               width: 20,
@@ -363,9 +369,7 @@ class MediaUploadStatusBox extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 fontSize: 12,
-                color: isError
-                    ? Colors.red[700]
-                    : (isDark ? Colors.white70 : Colors.blueGrey[800]),
+                color: isError ? c.danger : c.textPrimary,
               ),
             ),
           ),

@@ -342,7 +342,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           style: TextStyle(
                             fontWeight: FontWeight.w600,
                             fontSize: 14,
-                            color: isDark ? Colors.white : Colors.black87,
+                            color: context.appColors.textPrimary,
                           ),
                         ),
                       ),
@@ -352,10 +352,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           value: selectedId,
                           isDense: true,
                           dropdownColor:
-                              isDark ? Colors.grey[850] : Colors.white,
+                              context.appColors.surfaceSubtle,
                           style: TextStyle(
                             fontSize: 13,
-                            color: isDark ? Colors.white : Colors.black87,
+                            color: context.appColors.textPrimary,
                           ),
                           items: soundOptions
                               .map(
@@ -419,7 +419,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           Icon(
                             Icons.audio_file_outlined,
                             size: 16,
-                            color: isDark ? Colors.white54 : Colors.grey[600],
+                            color: context.appColors.textSecondary,
                           ),
                           const SizedBox(width: 6),
                           Expanded(
@@ -428,9 +428,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
                                 fontSize: 12,
-                                color: isDark
-                                    ? Colors.white60
-                                    : Colors.grey[700],
+                                color: context.appColors.textSecondary,
                               ),
                             ),
                           ),
@@ -715,53 +713,71 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
                 // --- ВСЁ ЧТО НИЖЕ — ВИДНО ТОЛЬКО АДМИНУ / ВЛАДЕЛЬЦУ ---
                 if (isAdmin) ...[
-                  Divider(color: isDark ? Colors.grey[800] : Colors.grey[300]),
+                  const SizedBox(height: 12),
 
                   _buildSectionHeader('КОМАНДА', isDark),
-                  ListTile(
-                    leading: Icon(Icons.people_alt, color: isDark ? Colors.white54 : Colors.blueGrey),
-                    title: Text('Сотрудники и доступы', style: TextStyle(color: isDark ? Colors.white : Colors.black87)),
-                    subtitle: Text('Модерация заявок и роли', style: TextStyle(color: isDark ? Colors.white54 : Colors.grey[600])),
-                    trailing: const Icon(Icons.arrow_forward_ios, size: 16),
-                    onTap: () {
-                      Navigator.push(context, MaterialPageRoute(builder: (_) => const EmployeesManagementScreen()));
-                    },
+                  Card(
+                    color: c.surface,
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(AppTheme.radiusCard),
+                      side: BorderSide(color: c.border, width: 1),
+                    ),
+                    child: ListTile(
+                      leading: Icon(Icons.people_alt_outlined, color: c.accentText),
+                      title: Text('Сотрудники и доступы', style: TextStyle(fontWeight: FontWeight.w600, color: c.textPrimary)),
+                      subtitle: Text('Модерация заявок и роли', style: TextStyle(color: c.textSecondary, fontSize: 12.5)),
+                      trailing: Icon(Icons.chevron_right_rounded, color: c.textSecondary),
+                      onTap: () {
+                        Navigator.push(context, MaterialPageRoute(builder: (_) => const EmployeesManagementScreen()));
+                      },
+                    ),
                   ),
-                  Divider(color: isDark ? Colors.grey[800] : Colors.grey[300]),
+                  const SizedBox(height: 16),
 
                   _buildSectionHeader('БАЗА И СПРАВОЧНИКИ', isDark),
-                  ListTile(
-                    leading: Icon(Icons.category, color: isDark ? Colors.white54 : Colors.blueGrey),
-                    title: Text('Категории устройств', style: TextStyle(color: isDark ? Colors.white : Colors.black87)),
-                    subtitle: Text('Смартфон, Ноутбук и т.д.', style: TextStyle(color: isDark ? Colors.white54 : Colors.grey[600])),
-                    trailing: const Icon(Icons.arrow_forward_ios, size: 16),
-                    onTap: () {
-                      Navigator.push(context, MaterialPageRoute(builder: (_) => const CategoriesManagementScreen()));
-                    },
+                  Card(
+                    color: c.surface,
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(AppTheme.radiusCard),
+                      side: BorderSide(color: c.border, width: 1),
+                    ),
+                    child: Column(
+                      children: [
+                        ListTile(
+                          leading: Icon(Icons.category_outlined, color: c.accentText),
+                          title: Text('Категории устройств', style: TextStyle(fontWeight: FontWeight.w600, color: c.textPrimary)),
+                          subtitle: Text('Смартфон, Ноутбук и т.д.', style: TextStyle(color: c.textSecondary, fontSize: 12.5)),
+                          trailing: Icon(Icons.chevron_right_rounded, color: c.textSecondary),
+                          onTap: () {
+                            Navigator.push(context, MaterialPageRoute(builder: (_) => const CategoriesManagementScreen()));
+                          },
+                        ),
+                        Divider(indent: 16, endIndent: 16, height: 1, color: c.border),
+                        ListTile(
+                          leading: Icon(Icons.monetization_on_outlined, color: c.accentText),
+                          title: Text('Прайс-лист услуг', style: TextStyle(fontWeight: FontWeight.w600, color: c.textPrimary)),
+                          subtitle: Text('Редактирование цен на услуги', style: TextStyle(color: c.textSecondary, fontSize: 12.5)),
+                          trailing: Icon(Icons.chevron_right_rounded, color: c.textSecondary),
+                          onTap: () {
+                            Navigator.push(context, MaterialPageRoute(builder: (_) => const CatalogEditorScreen()));
+                          },
+                        ),
+                        Divider(indent: 16, endIndent: 16, height: 1, color: c.border),
+                        ListTile(
+                          leading: Icon(Icons.forum_outlined, color: c.accentText),
+                          title: Text('Модерация отзывов', style: TextStyle(fontWeight: FontWeight.w600, color: c.textPrimary)),
+                          subtitle: Text('Проверка и публикация оценок клиентов', style: TextStyle(color: c.textSecondary, fontSize: 12.5)),
+                          trailing: Icon(Icons.chevron_right_rounded, color: c.textSecondary),
+                          onTap: () {
+                            Navigator.push(context, MaterialPageRoute(builder: (_) => const ReviewsManagementScreen()));
+                          },
+                        ),
+                      ],
+                    ),
                   ),
-                  Divider(color: isDark ? Colors.grey[800] : Colors.grey[300]),
-
-                  ListTile(
-                    leading: Icon(Icons.monetization_on, color: isDark ? Colors.white54 : Colors.blueGrey),
-                    title: Text('Прайс-лист услуг', style: TextStyle(color: isDark ? Colors.white : Colors.black87)),
-                    subtitle: Text('Редактирование цен на услуги', style: TextStyle(color: isDark ? Colors.white54 : Colors.grey[600])),
-                    trailing: const Icon(Icons.arrow_forward_ios, size: 16),
-                    onTap: () {
-                      Navigator.push(context, MaterialPageRoute(builder: (_) => const CatalogEditorScreen()));
-                    },
-                  ),
-                  Divider(color: isDark ? Colors.grey[800] : Colors.grey[300]),
-
-                  ListTile(
-                    leading: Icon(Icons.forum, color: isDark ? Colors.white54 : Colors.blueGrey),
-                    title: Text('Модерация отзывов', style: TextStyle(color: isDark ? Colors.white : Colors.black87)),
-                    subtitle: Text('Проверка и публикация оценок клиентов', style: TextStyle(color: isDark ? Colors.white54 : Colors.grey[600])),
-                    trailing: const Icon(Icons.arrow_forward_ios, size: 16),
-                    onTap: () {
-                      Navigator.push(context, MaterialPageRoute(builder: (_) => const ReviewsManagementScreen()));
-                    },
-                  ),
-                  Divider(color: isDark ? Colors.grey[800] : Colors.grey[300]),
+                  const SizedBox(height: 16),
 
                   _buildSectionHeader('УПРАВЛЕНИЕ УВЕДОМЛЕНИЯМИ', isDark),
                   Card(
@@ -799,42 +815,54 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ),
                     ),
                   ),
-                  Divider(color: isDark ? Colors.grey[800] : Colors.grey[300]),
+                  const SizedBox(height: 16),
 
                   _buildSectionHeader('СИСТЕМА ЛОЯЛЬНОСТИ', isDark),
                   Card(
-                    elevation: 1,
+                    elevation: 0,
                     shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16),
-                      side: BorderSide(color: isDark ? Colors.orange[900]! : Colors.transparent)
+                      borderRadius: BorderRadius.circular(AppTheme.radiusCard),
+                      side: BorderSide(color: c.warning.withOpacity(0.45), width: 1),
                     ),
-                    color: isDark ? Colors.orange[900]?.withOpacity(0.2) : Colors.orange[50],
+                    color: Color.alphaBlend(
+                      c.warning.withOpacity(isDark ? 0.14 : 0.08),
+                      c.surface,
+                    ),
                     child: ListTile(
                       contentPadding: const EdgeInsets.all(12),
-                      leading: CircleAvatar(backgroundColor: isDark ? Colors.orange[900] : Colors.orange[200], child: Icon(Icons.card_giftcard, color: isDark ? Colors.white : Colors.deepOrange)),
-                      title: Text('Рассылка бонусов клиентам', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: isDark ? Colors.orange[300] : Colors.black87)),
-                      subtitle: Text('Индивидуально или массово', style: TextStyle(color: isDark ? Colors.white54 : Colors.grey[700])),
-                      trailing: Icon(Icons.arrow_forward_ios, color: isDark ? Colors.orange[300] : Colors.orange),
+                      leading: CircleAvatar(
+                        backgroundColor: c.warning.withOpacity(0.18),
+                        child: Icon(Icons.card_giftcard_outlined, color: c.warning),
+                      ),
+                      title: Text(
+                        'Рассылка бонусов клиентам',
+                        style: AppTheme.displayStyle(fontWeight: FontWeight.w700, fontSize: 15.5, color: c.textPrimary),
+                      ),
+                      subtitle: Text('Индивидуально или массово', style: TextStyle(color: c.textSecondary, fontSize: 12.5)),
+                      trailing: Icon(Icons.chevron_right_rounded, color: c.warning),
                       onTap: () {
                         Navigator.push(context, MaterialPageRoute(builder: (_) => const BonusDistributionScreen()));
                       },
                     ),
                   ),
                   const SizedBox(height: 12),
-                  
+
                   Card(
-                    elevation: 1,
-                    color: Theme.of(context).cardColor,
+                    elevation: 0,
+                    color: c.surface,
                     shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(16),
-                      side: BorderSide(color: isDark ? Colors.grey[800]! : Colors.transparent)
+                      borderRadius: BorderRadius.circular(AppTheme.radiusCard),
+                      side: BorderSide(color: c.border, width: 1),
                     ),
                     child: Padding(
                       padding: const EdgeInsets.all(16.0),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text('Автоматические правила', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: isDark ? Colors.white : Colors.black87)),
+                          Text(
+                            'Автоматические правила',
+                            style: AppTheme.displayStyle(fontWeight: FontWeight.w700, fontSize: 16, color: c.textPrimary),
+                          ),
                           const SizedBox(height: 8),
                           SwitchListTile(
                             contentPadding: EdgeInsets.zero,
@@ -847,24 +875,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           TextField(
                             controller: _welcomeController,
                             keyboardType: TextInputType.number,
-                            style: TextStyle(color: isDark ? Colors.white : Colors.black87),
+                            style: TextStyle(color: c.textPrimary),
                             decoration: InputDecoration(
                               labelText: 'Бонус за регистрацию',
-                              labelStyle: TextStyle(color: isDark ? Colors.white54 : Colors.grey[700]),
-                              prefixIcon: const Icon(Icons.person_add, color: Colors.green), 
-                              border: const OutlineInputBorder(),
-                              enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: isDark ? Colors.grey[700]! : Colors.grey)),
+                              prefixIcon: Icon(Icons.person_add_outlined, color: c.success),
                             ),
                           ),
                           const SizedBox(height: 16),
                           Container(
                             padding: const EdgeInsets.all(12),
                             decoration: BoxDecoration(
-                              color: isDark ? Colors.grey[850] : Colors.blueGrey[50],
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(
-                                color: isDark ? Colors.grey[700]! : Colors.blueGrey.withOpacity(0.2),
-                              ),
+                              color: c.surfaceSubtle,
+                              borderRadius: BorderRadius.circular(AppTheme.radiusCard),
+                              border: Border.all(color: c.border),
                             ),
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
@@ -876,32 +899,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                       child: Text(
                                         'Лимит оплаты бонусами (1 бонус = 1 TMT)',
                                         style: TextStyle(
-                                          fontWeight: FontWeight.bold,
+                                          fontWeight: FontWeight.w700,
                                           fontSize: 13,
-                                          color: isDark ? Colors.white : Colors.black87,
+                                          color: c.textPrimary,
                                         ),
                                       ),
                                     ),
                                     Container(
                                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                                       decoration: BoxDecoration(
-                                        color: _maxDiscountPercent == 0
-                                            ? Colors.red.withOpacity(0.16)
-                                            : (_maxDiscountPercent == 100
-                                                ? Colors.green.withOpacity(0.18)
-                                                : Colors.blue.withOpacity(0.16)),
+                                        color: (_maxDiscountPercent == 0 ? c.danger : c.accent).withOpacity(0.14),
                                         borderRadius: BorderRadius.circular(8),
                                       ),
                                       child: Text(
                                         '$_maxDiscountPercent%',
-                                        style: TextStyle(
-                                          fontWeight: FontWeight.w900,
+                                        style: AppTheme.displayStyle(
+                                          fontWeight: FontWeight.w800,
                                           fontSize: 15,
-                                          color: _maxDiscountPercent == 0
-                                              ? Colors.red[700]
-                                              : (_maxDiscountPercent == 100
-                                                  ? Colors.green[700]
-                                                  : Colors.blue[700]),
+                                          color: _maxDiscountPercent == 0 ? c.danger : c.accentText,
                                         ),
                                       ),
                                     ),
@@ -913,11 +928,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                   max: 100,
                                   divisions: 20,
                                   label: '$_maxDiscountPercent%',
-                                  activeColor: _maxDiscountPercent == 0
-                                      ? Colors.red
-                                      : (_maxDiscountPercent == 100
-                                          ? Colors.green
-                                          : Colors.blue),
+                                  activeColor: _maxDiscountPercent == 0 ? c.danger : c.accent,
                                   onChanged: (val) {
                                     setState(() {
                                       _maxDiscountPercent =
@@ -934,17 +945,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                       label: Text(
                                         '$preset%',
                                         style: TextStyle(
-                                          fontWeight: FontWeight.bold,
+                                          fontWeight: FontWeight.w700,
                                           fontSize: 12,
-                                          color: selected
-                                              ? Colors.white
-                                              : (isDark ? Colors.white70 : Colors.black87),
+                                          color: selected ? Colors.white : c.textPrimary,
                                         ),
                                       ),
                                       selected: selected,
-                                      selectedColor: preset == 100
-                                          ? Colors.green[700]
-                                          : Colors.blue[700],
+                                      selectedColor: c.accent,
+                                      backgroundColor: c.surface,
                                       showCheckmark: false,
                                       onSelected: (_) => setState(
                                         () => _maxDiscountPercent = preset,
@@ -963,10 +971,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                     fontSize: 12,
                                     fontWeight: FontWeight.w600,
                                     color: _maxDiscountPercent == 0
-                                        ? Colors.red[600]
-                                        : (_maxDiscountPercent == 100
-                                            ? Colors.green[700]
-                                            : (isDark ? Colors.white70 : Colors.blueGrey[700])),
+                                        ? c.danger
+                                        : (_maxDiscountPercent == 100 ? c.success : c.textSecondary),
                                   ),
                                 ),
                               ],
@@ -976,14 +982,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           TextField(
                             controller: _punchCycleController,
                             keyboardType: TextInputType.number,
-                            style: TextStyle(color: isDark ? Colors.white : Colors.black87),
+                            style: TextStyle(color: c.textPrimary),
                             decoration: InputDecoration(
-                              labelText: 'Цикл карты заправок (каждая N-я заправка бесплатно)',
+                              labelText: 'Цикл карты заправок (N-я бесплатно)',
                               helperText: 'По умолчанию: 5 (каждая 5-я заправка картриджа бесплатно)',
-                              labelStyle: TextStyle(color: isDark ? Colors.white54 : Colors.grey[700]),
-                              prefixIcon: const Icon(Icons.print, color: Colors.orange),
-                              border: const OutlineInputBorder(),
-                              enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: isDark ? Colors.grey[700]! : Colors.grey)),
+                              helperMaxLines: 2,
+                              prefixIcon: Icon(Icons.print_outlined, color: c.accentText),
                             ),
                           ),
                           const SizedBox(height: 16),
@@ -996,23 +1000,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 minLines: 2,
                                 maxLines: 4,
                                 onChanged: (_) => setState(() {}),
-                                style: TextStyle(color: isDark ? Colors.white : Colors.black87),
+                                style: TextStyle(color: c.textPrimary),
                                 decoration: InputDecoration(
-                                  labelText: 'Текст СМС-приглашения (при переводе бонусов)',
+                                  labelText: 'Текст СМС-приглашения',
                                   helperText:
                                       'Используйте {amount} — вместо него подставится сумма бонусов. 1 СМС на кириллице = до 70 символов',
                                   helperMaxLines: 3,
                                   counterText: 'Символов: $len (≈ $smsParts СМС)',
                                   counterStyle: TextStyle(
-                                    color: len > 70
-                                        ? Colors.orange[700]
-                                        : (isDark ? Colors.white54 : Colors.grey[600]),
+                                    color: len > 70 ? c.warning : c.textSecondary,
                                     fontWeight: len > 70 ? FontWeight.bold : FontWeight.normal,
                                   ),
-                                  labelStyle: TextStyle(color: isDark ? Colors.white54 : Colors.grey[700]),
-                                  prefixIcon: const Icon(Icons.sms_outlined, color: Colors.teal),
-                                  border: const OutlineInputBorder(),
-                                  enabledBorder: OutlineInputBorder(borderSide: BorderSide(color: isDark ? Colors.grey[700]! : Colors.grey)),
+                                  prefixIcon: Icon(Icons.sms_outlined, color: c.accentText),
                                 ),
                               );
                             },

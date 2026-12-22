@@ -41,7 +41,7 @@ class _EmployeesManagementScreenState extends State<EmployeesManagementScreen> {
     try {
       await FirebaseFirestore.instance.collection('employees').doc(phoneId).delete();
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Доступ удален'), backgroundColor: Colors.orange));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Доступ удален'), backgroundColor: context.appColors.warning));
       }
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Ошибка: $e'), backgroundColor: Colors.red));
@@ -82,10 +82,10 @@ class _EmployeesManagementScreenState extends State<EmployeesManagementScreen> {
                 const SizedBox(height: 12),
                 Container(
                   padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(color: Colors.orange[50], borderRadius: BorderRadius.circular(8), border: Border.all(color: Colors.orange[200]!)),
+                  decoration: BoxDecoration(color: context.appColors.warning.withOpacity(0.12), borderRadius: BorderRadius.circular(8), border: Border.all(color: context.appColors.warning.withOpacity(0.45))),
                   child: Row(
                     children: [
-                      const Icon(Icons.sms, color: Colors.orange),
+                      Icon(Icons.sms, color: context.appColors.warning),
                       const SizedBox(width: 8),
                       Text('Код СМС: ${data['verification_code'] ?? 'Нет'}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
                     ],
@@ -94,7 +94,7 @@ class _EmployeesManagementScreenState extends State<EmployeesManagementScreen> {
                 const SizedBox(height: 24),
                 DropdownButtonFormField<String>(
                   value: selectedRole,
-                  decoration: const InputDecoration(labelText: 'Назначить должность', border: OutlineInputBorder()),
+                  decoration: const InputDecoration(labelText: 'Назначить должность'),
                   items: _roles.map((r) => DropdownMenuItem(value: r, child: Text(r))).toList(),
                   onChanged: (val) => setState(() => selectedRole = val!),
                 ),
@@ -133,7 +133,7 @@ class _EmployeesManagementScreenState extends State<EmployeesManagementScreen> {
       return CheckboxListTile(
         title: Text(title, style: const TextStyle(fontSize: 14)),
         value: currentPermissions.contains(key),
-        activeColor: Colors.blueGrey[900],
+        activeColor: context.appColors.accent,
         onChanged: (bool? value) {
           setStateDialog(() {
             if (value == true) {
@@ -166,9 +166,9 @@ class _EmployeesManagementScreenState extends State<EmployeesManagementScreen> {
               ),
             ),
             actions: [
-              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Отмена', style: TextStyle(color: Colors.grey))),
+              TextButton(onPressed: () => Navigator.pop(ctx), child: Text('Отмена', style: TextStyle(color: context.appColors.textSecondary))),
               ElevatedButton(
-                style: ElevatedButton.styleFrom(backgroundColor: Colors.blueGrey[900], foregroundColor: Colors.white),
+                style: ElevatedButton.styleFrom(backgroundColor: context.appColors.accent, foregroundColor: Colors.white),
                 onPressed: () {
                   _updatePermissions(phoneId, currentPermissions);
                   Navigator.pop(ctx);
@@ -197,11 +197,11 @@ class _EmployeesManagementScreenState extends State<EmployeesManagementScreen> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Телефон: ${data['phone']}', style: const TextStyle(color: Colors.grey)),
+                Text('Телефон: ${data['phone']}', style: TextStyle(color: context.appColors.textSecondary)),
                 const SizedBox(height: 24),
                 DropdownButtonFormField<String>(
                   value: currentRole,
-                  decoration: const InputDecoration(labelText: 'Изменить должность', border: OutlineInputBorder()),
+                  decoration: const InputDecoration(labelText: 'Изменить должность'),
                   items: _roles.map((r) => DropdownMenuItem(value: r, child: Text(r))).toList(),
                   onChanged: (val) => setState(() => currentRole = val!),
                 ),
@@ -227,7 +227,7 @@ class _EmployeesManagementScreenState extends State<EmployeesManagementScreen> {
                   }
                   Navigator.pop(ctx);
                 },
-                style: ElevatedButton.styleFrom(backgroundColor: Colors.blueGrey[900], foregroundColor: Colors.white),
+                style: ElevatedButton.styleFrom(backgroundColor: context.appColors.accent, foregroundColor: Colors.white),
                 child: const Text('Сохранить'),
               ),
             ],

@@ -62,7 +62,7 @@ class _BulkPushScreenState extends State<BulkPushScreen> {
     }
 
     if (_selectedClientIds.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Выберите хотя бы одного клиента!'), backgroundColor: Colors.orange));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Выберите хотя бы одного клиента!'), backgroundColor: context.appColors.warning));
       return;
     }
 
@@ -114,31 +114,27 @@ class _BulkPushScreenState extends State<BulkPushScreen> {
           Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
-              color: Theme.of(context).cardColor,
+              color: context.appColors.surface,
               boxShadow: [BoxShadow(color: Colors.black.withOpacity(isDark ? 0.3 : 0.05), blurRadius: 4, offset: const Offset(0, 2))],
             ),
             child: Column(
               children: [
                 TextField(
                   controller: _titleController,
-                  style: TextStyle(color: isDark ? Colors.white : Colors.black87, fontWeight: FontWeight.bold),
+                  style: TextStyle(color: context.appColors.textPrimary, fontWeight: FontWeight.bold),
                   decoration: InputDecoration(
                     labelText: 'Заголовок (Напр: Скидка 20% на чистку!)',
-                    labelStyle: TextStyle(color: isDark ? Colors.white54 : Colors.grey[700]),
-                    prefixIcon: const Icon(Icons.campaign, color: Colors.orange),
-                    border: const OutlineInputBorder(),
+                    prefixIcon: Icon(Icons.campaign, color: context.appColors.warning),
                   ),
                 ),
                 const SizedBox(height: 12),
                 TextField(
                   controller: _bodyController,
                   maxLines: 3,
-                  style: TextStyle(color: isDark ? Colors.white : Colors.black87),
+                  style: TextStyle(color: context.appColors.textPrimary),
                   decoration: InputDecoration(
                     labelText: 'Текст уведомления',
-                    labelStyle: TextStyle(color: isDark ? Colors.white54 : Colors.grey[700]),
                     alignLabelWithHint: true,
-                    border: const OutlineInputBorder(),
                   ),
                 ),
               ],
@@ -153,12 +149,12 @@ class _BulkPushScreenState extends State<BulkPushScreen> {
                 Expanded(
                   child: DropdownButtonFormField<String>(
                     value: _selectedGender,
-                    dropdownColor: Theme.of(context).cardColor,
-                    style: TextStyle(color: isDark ? Colors.white : Colors.black87, fontSize: 13),
+                    dropdownColor: context.appColors.surface,
+                    style: TextStyle(color: context.appColors.textPrimary, fontSize: 13),
                     decoration: InputDecoration(
                       contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                       labelText: 'Пол',
-                      labelStyle: TextStyle(color: isDark ? Colors.white54 : Colors.blueGrey),
+                      labelStyle: TextStyle(color: context.appColors.textSecondary),
                       border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
                     ),
                     items: ['Все', 'Мужской', 'Женский'].map((s) => DropdownMenuItem(value: s, child: Text(s))).toList(),
@@ -169,12 +165,12 @@ class _BulkPushScreenState extends State<BulkPushScreen> {
                 Expanded(
                   child: DropdownButtonFormField<String>(
                     value: _sortOrder,
-                    dropdownColor: Theme.of(context).cardColor,
-                    style: TextStyle(color: isDark ? Colors.white : Colors.black87, fontSize: 13),
+                    dropdownColor: context.appColors.surface,
+                    style: TextStyle(color: context.appColors.textPrimary, fontSize: 13),
                     decoration: InputDecoration(
                       contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                       labelText: 'Сортировка',
-                      labelStyle: TextStyle(color: isDark ? Colors.white54 : Colors.blueGrey),
+                      labelStyle: TextStyle(color: context.appColors.textSecondary),
                       border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
                     ),
                     items: ['Сначала новые', 'Сначала старые'].map((s) => DropdownMenuItem(value: s, child: Text(s))).toList(),
@@ -223,18 +219,18 @@ class _BulkPushScreenState extends State<BulkPushScreen> {
                 });
 
                 if (docs.isEmpty) {
-                  return const Center(child: Text('Ни один клиент не подходит под фильтры', style: TextStyle(color: Colors.grey)));
+                  return Center(child: Text('Ни один клиент не подходит под фильтры', style: TextStyle(color: context.appColors.textSecondary)));
                 }
 
                 return Column(
                   children: [
                     // Галочка "ВЫБРАТЬ ВСЕХ"
                     Container(
-                      color: isDark ? Colors.grey[850] : Colors.blueGrey[50],
+                      color: context.appColors.surfaceSubtle,
                       child: CheckboxListTile(
                         value: _selectAll,
-                        activeColor: Colors.blue[700],
-                        title: Text('Выбрать всех (${docs.length} чел.)', style: TextStyle(fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black87)),
+                        activeColor: context.appColors.accent,
+                        title: Text('Выбрать всех (${docs.length} чел.)', style: TextStyle(fontWeight: FontWeight.bold, color: context.appColors.textPrimary)),
                         onChanged: (val) => _toggleSelectAll(val, docs),
                       ),
                     ),
@@ -262,14 +258,14 @@ class _BulkPushScreenState extends State<BulkPushScreen> {
                             children: [
                               CheckboxListTile(
                                 value: isChecked,
-                                activeColor: Colors.orange,
-                                selectedTileColor: isDark ? Colors.orange[900]?.withOpacity(0.1) : Colors.orange[50],
+                                activeColor: context.appColors.warning,
+                                selectedTileColor: context.appColors.warning.withOpacity(0.12),
                                 selected: isChecked,
-                                title: Text(name, style: TextStyle(fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black87)),
-                                subtitle: Text('$phone • $gender • Рег: $dateStr', style: TextStyle(color: isDark ? Colors.white54 : Colors.grey[700], fontSize: 12)),
+                                title: Text(name, style: TextStyle(fontWeight: FontWeight.bold, color: context.appColors.textPrimary)),
+                                subtitle: Text('$phone • $gender • Рег: $dateStr', style: TextStyle(color: context.appColors.textSecondary, fontSize: 12)),
                                 onChanged: (val) => _toggleClient(docId),
                               ),
-                              Divider(height: 1, color: isDark ? Colors.grey[800] : Colors.grey[300]),
+                              Divider(height: 1, color: context.appColors.border),
                             ],
                           );
                         },
@@ -290,7 +286,7 @@ class _BulkPushScreenState extends State<BulkPushScreen> {
               bottom: MediaQuery.of(context).padding.bottom + 16 // <-- УМНЫЙ ОТСТУП ЗДЕСЬ
             ),
             decoration: BoxDecoration(
-              color: Theme.of(context).cardColor,
+              color: context.appColors.surface,
               boxShadow: [BoxShadow(color: Colors.black.withOpacity(isDark ? 0.3 : 0.05), blurRadius: 4, offset: const Offset(0, -2))],
             ),
             child: SizedBox(
@@ -298,7 +294,7 @@ class _BulkPushScreenState extends State<BulkPushScreen> {
               height: 50,
               child: ElevatedButton.icon(
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.blue[700],
+                  backgroundColor: context.appColors.accent,
                   foregroundColor: Colors.white,
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                 ),

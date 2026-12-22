@@ -69,21 +69,21 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
             decoration: BoxDecoration(
-              color: Theme.of(context).cardColor,
+              color: context.appColors.surface,
               boxShadow: [BoxShadow(color: Colors.black.withOpacity(isDark ? 0.3 : 0.05), blurRadius: 5, offset: const Offset(0, 2))],
             ),
             child: Row(
               children: [
-                Icon(Icons.calendar_month, color: isDark ? Colors.white54 : Colors.blueGrey),
+                Icon(Icons.calendar_month, color: context.appColors.textSecondary),
                 const SizedBox(width: 12),
                 Expanded(
                   child: DropdownButtonHideUnderline(
                     child: DropdownButton<String>(
                       value: _selectedPeriod,
-                      dropdownColor: Theme.of(context).cardColor,
+                      dropdownColor: context.appColors.surface,
                       isExpanded: true,
-                      icon: Icon(Icons.keyboard_arrow_down, color: isDark ? Colors.white : Colors.black87),
-                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black87),
+                      icon: Icon(Icons.keyboard_arrow_down, color: context.appColors.textPrimary),
+                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: context.appColors.textPrimary),
                       items: _periods.map((String p) => DropdownMenuItem<String>(value: p, child: Text(p))).toList(),
                       onChanged: (val) {
                         if (val != null) setState(() => _selectedPeriod = val);

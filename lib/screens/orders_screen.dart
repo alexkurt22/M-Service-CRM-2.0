@@ -104,32 +104,33 @@ class _OrdersScreenState extends State<OrdersScreen> {
   }
 
   Map<String, dynamic> _getOrderTypeMeta(Map<String, dynamic> data) {
+    final c = context.appColors;
     if (data['is_delayed_copy'] == true) {
       return {
         'label': 'Перенесённый заказ',
         'icon': Icons.keyboard_return,
-        'color': Colors.orange[700]!,
+        'color': c.warning,
       };
     }
     if (data['is_from_store'] == true) {
       return {
         'label': 'Магазин',
-        'icon': Icons.local_mall,
-        'color': Colors.brown[500]!,
+        'icon': Icons.local_mall_outlined,
+        'color': c.warning,
       };
     }
     if (data['is_offline'] == true ||
         (data['source'] ?? '').toString().toLowerCase() == 'оффлайн') {
       return {
         'label': 'Оффлайн',
-        'icon': Icons.storefront,
-        'color': Colors.indigo[500]!,
+        'icon': Icons.storefront_outlined,
+        'color': c.accentText,
       };
     }
     return {
       'label': 'Онлайн',
       'icon': Icons.phone_android,
-      'color': Colors.green[600]!,
+      'color': c.success,
     };
   }
 
@@ -415,7 +416,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                                     style: TextStyle(
                                       fontWeight: FontWeight.w800,
                                       fontSize: 16,
-                                      color: isDark ? Colors.white : Colors.black87,
+                                      color: context.appColors.textPrimary,
                                     ),
                                   ),
                                 ),
@@ -452,9 +453,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                               style: TextStyle(
                                 fontSize: 14,
                                 fontWeight: FontWeight.w600,
-                                color: isDark
-                                    ? Colors.blueGrey[200]
-                                    : Colors.blueGrey[800],
+                                color: context.appColors.textSecondary,
                               ),
                             ),
                             const SizedBox(height: 8),
@@ -474,8 +473,8 @@ class _OrdersScreenState extends State<OrdersScreen> {
                                     data['is_from_store'] == true)
                                   _buildPill(
                                     label: 'Магазин',
-                                    color: Colors.brown[500]!,
-                                    icon: Icons.local_mall,
+                                    color: c.warning,
+                                    icon: Icons.local_mall_outlined,
                                   ),
                                 if (currentStatus == 'awaiting_approval')
                                   _buildPill(
@@ -486,27 +485,27 @@ class _OrdersScreenState extends State<OrdersScreen> {
                                     data['is_from_store'] == true)
                                   _buildPill(
                                     label: 'В доставке',
-                                    color: Colors.blue[700]!,
+                                    color: c.accentText,
                                     icon: Icons.local_shipping_outlined,
                                   )
                                 else if (assignedName.isNotEmpty &&
                                     currentStatus == 'in_progress')
                                   _buildPill(
                                     label: assignedName,
-                                    color: Colors.blue[700]!,
-                                    icon: Icons.engineering,
+                                    color: c.accentText,
+                                    icon: Icons.engineering_outlined,
                                   ),
                                 if (currentStatus == 'completed' &&
                                     !isJustDelayed &&
                                     data['is_from_store'] == true)
                                   _buildPill(
                                     label: 'Выдан',
-                                    color: Colors.green[700]!,
+                                    color: c.success,
                                   ),
                                 if (currentStatus == 'completed' && isJustDelayed)
                                   _buildPill(
                                     label: 'Перенесён',
-                                    color: Colors.orange[700]!,
+                                    color: c.warning,
                                   ),
                                 Builder(
                                   builder: (_) {
@@ -534,8 +533,8 @@ class _OrdersScreenState extends State<OrdersScreen> {
                                       return _buildPill(
                                         label: label,
                                         color: bonusesRefunded
-                                            ? Colors.grey[700]!
-                                            : Colors.teal[700]!,
+                                            ? c.textSecondary
+                                            : c.success,
                                       );
                                     }
 
@@ -548,7 +547,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                                             .isNotEmpty) {
                                       return _buildPill(
                                         label: '${data['price']} TMT',
-                                        color: Colors.teal[700]!,
+                                        color: c.success,
                                       );
                                     }
 
@@ -558,7 +557,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                                 if (debtAmount > 0)
                                   _buildPill(
                                     label: 'Долг: ${formatOrderAmount(debtAmount)} TMT',
-                                    color: Colors.red[700]!,
+                                    color: c.danger,
                                     icon: Icons.warning_amber_rounded,
                                     filled: true,
                                   ),
@@ -566,7 +565,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                                   _formatTime(createdAt),
                                   style: TextStyle(
                                     fontSize: 11,
-                                    color: isDark ? Colors.white54 : Colors.grey[600],
+                                    color: c.textSecondary,
                                   ),
                                 ),
                               ],
@@ -580,9 +579,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                                   maxLines: 2,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
-                                    color: isDark
-                                        ? Colors.orange[300]
-                                        : Colors.orange[800],
+                                    color: c.warning,
                                     fontWeight: FontWeight.w600,
                                     fontSize: 12,
                                   ),
@@ -598,9 +595,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
-                                      color: isDark
-                                          ? Colors.teal[200]
-                                          : Colors.teal[800],
+                                      color: c.success,
                                       fontWeight: FontWeight.w600,
                                       fontSize: 12,
                                     ),
@@ -613,9 +608,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
-                                    color: isDark
-                                        ? Colors.orange[300]
-                                        : Colors.orange[800],
+                                    color: c.warning,
                                     fontWeight: FontWeight.bold,
                                     fontSize: 12,
                                   ),
@@ -633,7 +626,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
-                                    color: isDark ? Colors.red[300] : Colors.red[600],
+                                    color: context.appColors.danger,
                                     fontWeight: FontWeight.w600,
                                     fontSize: 12,
                                   ),
@@ -643,9 +636,9 @@ class _OrdersScreenState extends State<OrdersScreen> {
                         ),
                       ),
                       const SizedBox(width: 4),
-                      const Padding(
-                        padding: EdgeInsets.only(top: 10),
-                        child: Icon(Icons.chevron_right, color: Colors.blueGrey),
+                      Padding(
+                        padding: const EdgeInsets.only(top: 10),
+                        child: Icon(Icons.chevron_right_rounded, color: c.textSecondary),
                       ),
                     ],
                   ),
@@ -666,13 +659,13 @@ class _OrdersScreenState extends State<OrdersScreen> {
           Icon(
             Icons.inbox_outlined,
             size: 64,
-            color: isDark ? Colors.grey[700] : Colors.blueGrey[200],
+            color: context.appColors.textSecondary.withOpacity(0.55),
           ),
           const SizedBox(height: 16),
           Text(
             'В этой категории пока пусто',
             style: TextStyle(
-              color: isDark ? Colors.grey[400] : Colors.blueGrey[400],
+              color: context.appColors.textSecondary,
               fontSize: 16,
             ),
           ),

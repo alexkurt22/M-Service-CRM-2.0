@@ -47,7 +47,6 @@ class _ShopCategoriesScreenState extends State<ShopCategoriesScreen> {
       builder: (dialogCtx) => StatefulBuilder(
         builder: (sheetCtx, setDialogState) {
           return AlertDialog(
-            backgroundColor: Theme.of(context).cardColor,
             shape:
                 RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
             title: Text(
@@ -56,7 +55,7 @@ class _ShopCategoriesScreenState extends State<ShopCategoriesScreen> {
                   : 'Редактировать категорию',
               style: TextStyle(
                 fontWeight: FontWeight.bold,
-                color: isDark ? Colors.white : Colors.black87,
+                color: context.appColors.textPrimary,
               ),
             ),
             content: SingleChildScrollView(
@@ -67,21 +66,19 @@ class _ShopCategoriesScreenState extends State<ShopCategoriesScreen> {
                     controller: nameCtrl,
                     autofocus: true,
                     style: TextStyle(
-                        color: isDark ? Colors.white : Colors.black87),
+                        color: context.appColors.textPrimary),
                     decoration: const InputDecoration(
                       labelText: 'Название категории *',
-                      border: OutlineInputBorder(),
                     ),
                   ),
                   const SizedBox(height: 12),
                   DropdownButtonFormField<String?>(
                     value: parentId,
-                    dropdownColor: Theme.of(context).cardColor,
+                    dropdownColor: context.appColors.surface,
                     style: TextStyle(
-                        color: isDark ? Colors.white : Colors.black87),
+                        color: context.appColors.textPrimary),
                     decoration: const InputDecoration(
                       labelText: 'Родительская категория (опционально)',
-                      border: OutlineInputBorder(),
                     ),
                     items: [
                       const DropdownMenuItem<String?>(
@@ -105,10 +102,9 @@ class _ShopCategoriesScreenState extends State<ShopCategoriesScreen> {
                     controller: sortCtrl,
                     keyboardType: TextInputType.number,
                     style: TextStyle(
-                        color: isDark ? Colors.white : Colors.black87),
+                        color: context.appColors.textPrimary),
                     decoration: const InputDecoration(
                       labelText: 'Порядок сортировки (меньше — выше)',
-                      border: OutlineInputBorder(),
                     ),
                   ),
                 ],
@@ -117,11 +113,11 @@ class _ShopCategoriesScreenState extends State<ShopCategoriesScreen> {
             actions: [
               TextButton(
                 onPressed: isSaving ? null : () => Navigator.pop(dialogCtx),
-                child: const Text('Отмена', style: TextStyle(color: Colors.grey)),
+                child: Text('Отмена', style: TextStyle(color: context.appColors.textSecondary)),
               ),
               ElevatedButton(
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.blueGrey[800],
+                  backgroundColor: context.appColors.accent,
                   foregroundColor: Colors.white,
                 ),
                 onPressed: isSaving
@@ -229,7 +225,7 @@ class _ShopCategoriesScreenState extends State<ShopCategoriesScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Отмена', style: TextStyle(color: Colors.grey)),
+            child: Text('Отмена', style: TextStyle(color: context.appColors.textSecondary)),
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
@@ -254,7 +250,7 @@ class _ShopCategoriesScreenState extends State<ShopCategoriesScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('Категория «$name» удалена'),
-            backgroundColor: Colors.orange[800],
+            backgroundColor: context.appColors.warning,
           ),
         );
       }
@@ -324,23 +320,21 @@ class _ShopCategoriesScreenState extends State<ShopCategoriesScreen> {
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
                             Icon(Icons.category_outlined,
-                                size: 64, color: Colors.grey[400]),
+                                size: 64, color: context.appColors.textSecondary),
                             const SizedBox(height: 12),
                             Text(
                               'Категорий пока нет',
                               style: TextStyle(
                                 fontSize: 18,
                                 fontWeight: FontWeight.bold,
-                                color: isDark
-                                    ? Colors.white70
-                                    : Colors.blueGrey[600],
+                                color: context.appColors.textSecondary,
                               ),
                             ),
                             const SizedBox(height: 6),
-                            const Text(
+                            Text(
                               'Создайте корневые категории (например, «Смартфоны», «Ноутбуки», «Аксессуары») и при желании добавьте подкатегории.',
                               textAlign: TextAlign.center,
-                              style: TextStyle(color: Colors.grey),
+                              style: TextStyle(color: context.appColors.textSecondary),
                             ),
                           ],
                         ),
@@ -367,14 +361,12 @@ class _ShopCategoriesScreenState extends State<ShopCategoriesScreen> {
                           ..sort(_compareCats);
 
                         return Card(
-                          color: Theme.of(context).cardColor,
+                          color: context.appColors.surface,
                           margin: const EdgeInsets.only(bottom: 10),
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(12),
                             side: BorderSide(
-                              color: isDark
-                                  ? Colors.grey[800]!
-                                  : Colors.grey.shade200,
+                              color: context.appColors.border,
                             ),
                           ),
                           child: Column(
@@ -382,17 +374,15 @@ class _ShopCategoriesScreenState extends State<ShopCategoriesScreen> {
                               ListTile(
                                 leading: CircleAvatar(
                                   backgroundColor:
-                                      Colors.blueGrey.withOpacity(0.15),
-                                  child: const Icon(Icons.folder_outlined,
-                                      color: Colors.blueGrey),
+                                      context.appColors.textSecondary.withOpacity(0.15),
+                                  child: Icon(Icons.folder_outlined,
+                                      color: context.appColors.textSecondary),
                                 ),
                                 title: Text(
                                   rootName,
                                   style: TextStyle(
                                     fontWeight: FontWeight.bold,
-                                    color: isDark
-                                        ? Colors.white
-                                        : Colors.black87,
+                                    color: context.appColors.textPrimary,
                                   ),
                                 ),
                                 subtitle: Text(
@@ -404,9 +394,9 @@ class _ShopCategoriesScreenState extends State<ShopCategoriesScreen> {
                                   children: [
                                     IconButton(
                                       tooltip: 'Добавить подкатегорию',
-                                      icon: const Icon(
+                                      icon: Icon(
                                         Icons.create_new_folder_outlined,
-                                        color: Colors.teal,
+                                        color: context.appColors.success,
                                         size: 20,
                                       ),
                                       onPressed: () => _showCategoryDialog(
@@ -417,7 +407,7 @@ class _ShopCategoriesScreenState extends State<ShopCategoriesScreen> {
                                     IconButton(
                                       tooltip: 'Переименовать',
                                       icon: Icon(Icons.edit,
-                                          color: Colors.blue[600], size: 20),
+                                          color: context.appColors.accent, size: 20),
                                       onPressed: () => _showCategoryDialog(
                                         existing: root,
                                         rootCategories: rootDocs,
@@ -436,9 +426,7 @@ class _ShopCategoriesScreenState extends State<ShopCategoriesScreen> {
                               if (subs.isNotEmpty)
                                 Divider(
                                   height: 1,
-                                  color: isDark
-                                      ? Colors.grey[800]
-                                      : Colors.grey[200],
+                                  color: context.appColors.border,
                                 ),
                               ...subs.map((sub) {
                                 final sData =
@@ -450,18 +438,16 @@ class _ShopCategoriesScreenState extends State<ShopCategoriesScreen> {
                                   dense: true,
                                   contentPadding: const EdgeInsets.only(
                                       left: 44, right: 8),
-                                  leading: const Icon(
+                                  leading: Icon(
                                     Icons.subdirectory_arrow_right,
                                     size: 18,
-                                    color: Colors.grey,
+                                    color: context.appColors.textSecondary,
                                   ),
                                   title: Text(
                                     sName,
                                     style: TextStyle(
                                       fontWeight: FontWeight.w600,
-                                      color: isDark
-                                          ? Colors.white70
-                                          : Colors.black87,
+                                      color: context.appColors.textSecondary,
                                     ),
                                   ),
                                   subtitle: Text('Порядок: $sSort',
@@ -472,7 +458,7 @@ class _ShopCategoriesScreenState extends State<ShopCategoriesScreen> {
                                       IconButton(
                                         tooltip: 'Переименовать',
                                         icon: Icon(Icons.edit,
-                                            color: Colors.blue[400], size: 18),
+                                            color: context.appColors.accent, size: 18),
                                         onPressed: () => _showCategoryDialog(
                                           existing: sub,
                                           rootCategories: rootDocs,

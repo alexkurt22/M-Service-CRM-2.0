@@ -131,8 +131,8 @@ class _PrivateChatScreenState extends State<PrivateChatScreen> {
             mainAxisSize: MainAxisSize.min,
             children: [
               ListTile(
-                leading: const CircleAvatar(
-                  backgroundColor: Colors.blue,
+                leading: CircleAvatar(
+                  backgroundColor: context.appColors.accentText,
                   child: Icon(Icons.photo_library, color: Colors.white),
                 ),
                 title: const Text('Фото из галереи'),
@@ -156,8 +156,8 @@ class _PrivateChatScreenState extends State<PrivateChatScreen> {
                   },
                 ),
               ListTile(
-                leading: const CircleAvatar(
-                  backgroundColor: Colors.deepOrange,
+                leading: CircleAvatar(
+                  backgroundColor: context.appColors.warning,
                   child: Icon(Icons.description, color: Colors.white),
                 ),
                 title: const Text('Документ / Файл'),
@@ -424,9 +424,9 @@ class _PrivateChatScreenState extends State<PrivateChatScreen> {
                 contentPadding: EdgeInsets.zero,
                 title: Text(
                   item['old_text'] ?? '',
-                  style: const TextStyle(
+                  style: TextStyle(
                     decoration: TextDecoration.lineThrough,
-                    color: Colors.grey,
+                    color: context.appColors.textSecondary,
                   ),
                 ),
                 subtitle: Text(
@@ -512,7 +512,7 @@ class _PrivateChatScreenState extends State<PrivateChatScreen> {
           style: TextStyle(
             fontSize: 12,
             fontStyle: FontStyle.italic,
-            color: isDark ? Colors.white54 : Colors.grey[600],
+            color: context.appColors.textSecondary,
           ),
         ),
       );
@@ -566,8 +566,8 @@ class _PrivateChatScreenState extends State<PrivateChatScreen> {
           ),
           decoration: BoxDecoration(
             color: isRightSide
-                ? (isDark ? Colors.blue[900] : Colors.blue[100])
-                : (isDark ? Colors.grey[800] : Colors.white),
+                ? (isDark ? context.appColors.accent : context.appColors.accent.withOpacity(0.12))
+                : (context.appColors.surfaceSubtle),
             borderRadius: BorderRadius.only(
               topLeft: const Radius.circular(16),
               topRight: const Radius.circular(16),
@@ -594,7 +594,7 @@ class _PrivateChatScreenState extends State<PrivateChatScreen> {
                     style: TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.bold,
-                      color: isDark ? Colors.lightBlue[200] : Colors.blue[700],
+                      color: isDark ? Colors.lightBlue[200] : context.appColors.accent,
                     ),
                   ),
                 ),
@@ -604,7 +604,7 @@ class _PrivateChatScreenState extends State<PrivateChatScreen> {
                   rawText,
                   style: TextStyle(
                     fontSize: 15,
-                    color: isDark ? Colors.white : Colors.black87,
+                    color: context.appColors.textPrimary,
                   ),
                 ),
               const SizedBox(height: 4),
@@ -619,7 +619,7 @@ class _PrivateChatScreenState extends State<PrivateChatScreen> {
                         style: TextStyle(
                           fontSize: 10,
                           fontStyle: FontStyle.italic,
-                          color: isDark ? Colors.white54 : Colors.grey[600],
+                          color: context.appColors.textSecondary,
                         ),
                       ),
                     ),
@@ -627,7 +627,7 @@ class _PrivateChatScreenState extends State<PrivateChatScreen> {
                     isSending ? 'Отправка...' : DateFormat('HH:mm').format(dt),
                     style: TextStyle(
                       fontSize: 10,
-                      color: isDark ? Colors.white54 : Colors.grey[600],
+                      color: context.appColors.textSecondary,
                     ),
                   ),
                   if (isRightSide) ...[
@@ -640,10 +640,10 @@ class _PrivateChatScreenState extends State<PrivateChatScreen> {
                               : Icons.check),
                       size: 14,
                       color: isSending
-                          ? Colors.grey
+                          ? context.appColors.textSecondary
                           : (data['is_read'] == true
-                              ? (isDark ? Colors.lightBlueAccent : Colors.blue)
-                              : Colors.grey),
+                              ? (isDark ? Colors.lightBlueAccent : context.appColors.accentText)
+                              : context.appColors.textSecondary),
                     ),
                   ],
                 ],
@@ -663,7 +663,7 @@ class _PrivateChatScreenState extends State<PrivateChatScreen> {
       margin: const EdgeInsets.only(bottom: 8.0, left: 8.0, right: 8.0),
       padding: const EdgeInsets.all(8),
       decoration: BoxDecoration(
-        color: isDark ? Colors.grey[850] : Colors.blueGrey[50],
+        color: context.appColors.surfaceSubtle,
         borderRadius: BorderRadius.circular(12),
       ),
       child: Row(
@@ -683,10 +683,10 @@ class _PrivateChatScreenState extends State<PrivateChatScreen> {
               height: 48,
               width: 48,
               decoration: BoxDecoration(
-                color: Colors.deepOrange.withOpacity(0.15),
+                color: context.appColors.warning.withOpacity(0.15),
                 borderRadius: BorderRadius.circular(8),
               ),
-              child: const Icon(Icons.description, color: Colors.deepOrange),
+              child: Icon(Icons.description, color: context.appColors.warning),
             ),
           const SizedBox(width: 10),
           Expanded(
@@ -700,7 +700,7 @@ class _PrivateChatScreenState extends State<PrivateChatScreen> {
                   style: TextStyle(
                     fontWeight: FontWeight.w600,
                     fontSize: 13,
-                    color: isDark ? Colors.white : Colors.black87,
+                    color: context.appColors.textPrimary,
                   ),
                 ),
                 const SizedBox(height: 2),
@@ -708,7 +708,7 @@ class _PrivateChatScreenState extends State<PrivateChatScreen> {
                   MediaService.formatFileSize(att.fileSize),
                   style: TextStyle(
                     fontSize: 11,
-                    color: isDark ? Colors.white60 : Colors.grey[600],
+                    color: context.appColors.textSecondary,
                   ),
                 ),
               ],
@@ -801,7 +801,7 @@ class _PrivateChatScreenState extends State<PrivateChatScreen> {
                       _searchQuery.isNotEmpty
                           ? 'Ничего не найдено'
                           : 'Нет сообщений',
-                      style: const TextStyle(color: Colors.grey),
+                      style: TextStyle(color: context.appColors.textSecondary),
                     ),
                   );
                 }
@@ -856,9 +856,7 @@ class _PrivateChatScreenState extends State<PrivateChatScreen> {
                               children: [
                                 Expanded(
                                   child: Divider(
-                                    color: isDark
-                                        ? Colors.grey[800]
-                                        : Colors.grey[300],
+                                    color: context.appColors.border,
                                     thickness: 1,
                                   ),
                                 ),
@@ -870,17 +868,13 @@ class _PrivateChatScreenState extends State<PrivateChatScreen> {
                                     vertical: 4,
                                   ),
                                   decoration: BoxDecoration(
-                                    color: isDark
-                                        ? Colors.grey[800]
-                                        : Colors.blueGrey[50],
+                                    color: context.appColors.surfaceSubtle,
                                     borderRadius: BorderRadius.circular(12),
                                   ),
                                   child: Text(
                                     _getFriendlyDate(dt),
                                     style: TextStyle(
-                                      color: isDark
-                                          ? Colors.white70
-                                          : Colors.blueGrey[700],
+                                      color: context.appColors.textSecondary,
                                       fontSize: 11,
                                       fontWeight: FontWeight.bold,
                                     ),
@@ -888,9 +882,7 @@ class _PrivateChatScreenState extends State<PrivateChatScreen> {
                                 ),
                                 Expanded(
                                   child: Divider(
-                                    color: isDark
-                                        ? Colors.grey[800]
-                                        : Colors.grey[300],
+                                    color: context.appColors.border,
                                     thickness: 1,
                                   ),
                                 ),

@@ -17,23 +17,20 @@ class CategoriesManagementScreen extends StatelessWidget {
     await showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: Theme.of(context).cardColor,
-        title: Text('Новое направление', style: TextStyle(fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black87)),
+        title: Text('Новое направление', style: TextStyle(fontWeight: FontWeight.bold, color: context.appColors.textPrimary)),
         content: TextField(
           controller: controller,
-          style: TextStyle(color: isDark ? Colors.white : Colors.black87),
+          style: TextStyle(color: context.appColors.textPrimary),
           decoration: InputDecoration(
             hintText: 'Например: Автосервис',
-            hintStyle: TextStyle(color: isDark ? Colors.white54 : Colors.grey),
-            border: const OutlineInputBorder(),
           ),
           autofocus: true,
           textCapitalization: TextCapitalization.sentences,
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Отмена', style: TextStyle(color: Colors.grey))),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text('Отмена', style: TextStyle(color: context.appColors.textSecondary))),
           ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: Colors.blue[700], foregroundColor: Colors.white),
+            style: ElevatedButton.styleFrom(backgroundColor: context.appColors.accent, foregroundColor: Colors.white),
             onPressed: () async {
               final val = controller.text.trim();
               if (val.isNotEmpty) {
@@ -56,23 +53,20 @@ class CategoriesManagementScreen extends StatelessWidget {
     await showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: Theme.of(context).cardColor,
-        title: Text('Новая подкатегория в\n"$direction"', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: isDark ? Colors.white : Colors.black87)),
+        title: Text('Новая подкатегория в\n"$direction"', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: context.appColors.textPrimary)),
         content: TextField(
           controller: controller,
-          style: TextStyle(color: isDark ? Colors.white : Colors.black87),
+          style: TextStyle(color: context.appColors.textPrimary),
           decoration: InputDecoration(
             hintText: 'Например: Замена масла',
-            hintStyle: TextStyle(color: isDark ? Colors.white54 : Colors.grey),
-            border: const OutlineInputBorder(),
           ),
           autofocus: true,
           textCapitalization: TextCapitalization.sentences,
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Отмена', style: TextStyle(color: Colors.grey))),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text('Отмена', style: TextStyle(color: context.appColors.textSecondary))),
           ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: Colors.blue[700], foregroundColor: Colors.white),
+            style: ElevatedButton.styleFrom(backgroundColor: context.appColors.accent, foregroundColor: Colors.white),
             onPressed: () async {
               final val = controller.text.trim();
               if (val.isNotEmpty) {
@@ -96,19 +90,18 @@ class CategoriesManagementScreen extends StatelessWidget {
     await showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: Theme.of(context).cardColor,
-        title: Text('Переименовать', style: TextStyle(fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black87)),
+        title: Text('Переименовать', style: TextStyle(fontWeight: FontWeight.bold, color: context.appColors.textPrimary)),
         content: TextField(
           controller: controller,
-          style: TextStyle(color: isDark ? Colors.white : Colors.black87),
+          style: TextStyle(color: context.appColors.textPrimary),
           decoration: const InputDecoration(border: OutlineInputBorder()),
           autofocus: true,
           textCapitalization: TextCapitalization.sentences,
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Отмена', style: TextStyle(color: Colors.grey))),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text('Отмена', style: TextStyle(color: context.appColors.textSecondary))),
           ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: Colors.blue[700], foregroundColor: Colors.white),
+            style: ElevatedButton.styleFrom(backgroundColor: context.appColors.accent, foregroundColor: Colors.white),
             onPressed: () async {
               final val = controller.text.trim();
               if (val.isNotEmpty && val != oldName) {
@@ -189,10 +182,10 @@ class CategoriesManagementScreen extends StatelessWidget {
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Icon(Icons.account_tree_outlined, size: 64, color: Colors.grey[600]),
+                    Icon(Icons.account_tree_outlined, size: 64, color: context.appColors.textSecondary),
                     const SizedBox(height: 16),
                     Text('Вы перешли на архитектуру Супер-приложения!\nДобавьте первое глобальное направление (например, "Компьютеры").', 
-                      textAlign: TextAlign.center, style: TextStyle(color: isDark ? Colors.grey[400] : Colors.grey, fontSize: 15)),
+                      textAlign: TextAlign.center, style: TextStyle(color: context.appColors.textSecondary, fontSize: 15)),
                     const SizedBox(height: 24),
                     ElevatedButton.icon(
                       onPressed: _loadDefaultSuperAppList,
@@ -216,33 +209,33 @@ class CategoriesManagementScreen extends StatelessWidget {
 
               return Card(
                 elevation: 2,
-                color: Theme.of(context).cardColor,
+                color: context.appColors.surface,
                 margin: const EdgeInsets.only(bottom: 12),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(12),
-                  side: BorderSide(color: isDark ? Colors.grey[800]! : Colors.transparent)
+                  side: BorderSide(color: context.appColors.border)
                 ),
                 clipBehavior: Clip.antiAlias,
                 child: ExpansionTile(
-                  backgroundColor: isDark ? Colors.grey[850] : Colors.blueGrey[50],
-                  leading: Icon(Icons.business_center, color: isDark ? Colors.blueGrey[300] : Colors.blueGrey),
-                  title: Text(dirName, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: isDark ? Colors.white : Colors.black87)),
+                  backgroundColor: context.appColors.surfaceSubtle,
+                  leading: Icon(Icons.business_center, color: context.appColors.textSecondary),
+                  title: Text(dirName, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: context.appColors.textPrimary)),
                   childrenPadding: const EdgeInsets.only(bottom: 8),
                   children: [
-                    Divider(height: 1, color: isDark ? Colors.grey[700] : Colors.grey[300]),
+                    Divider(height: 1, color: context.appColors.textSecondary.withOpacity(0.55)),
                     ...subCategories.map((sub) => ListTile(
                           contentPadding: const EdgeInsets.only(left: 32, right: 16),
-                          leading: Icon(Icons.subdirectory_arrow_right, size: 20, color: isDark ? Colors.grey[400] : Colors.grey),
-                          title: Text(sub, style: TextStyle(fontSize: 14, color: isDark ? Colors.white70 : Colors.black87)),
+                          leading: Icon(Icons.subdirectory_arrow_right, size: 20, color: context.appColors.textSecondary),
+                          title: Text(sub, style: TextStyle(fontSize: 14, color: context.appColors.textSecondary)),
                           trailing: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               IconButton(
-                                icon: Icon(Icons.edit, color: isDark ? Colors.blue[300] : Colors.blue, size: 20),
+                                icon: Icon(Icons.edit, color: context.appColors.accentText, size: 20),
                                 onPressed: () => _editSubCategory(context, dirName, sub),
                               ),
                               IconButton(
-                                icon: Icon(Icons.delete_outline, color: isDark ? Colors.red[300] : Colors.red, size: 20),
+                                icon: Icon(Icons.delete_outline, color: context.appColors.danger, size: 20),
                                 onPressed: () => _removeSubCategory(dirName, sub),
                               ),
                             ],
@@ -261,8 +254,8 @@ class CategoriesManagementScreen extends StatelessWidget {
                           ),
                           ElevatedButton.icon(
                             style: ElevatedButton.styleFrom(
-                              backgroundColor: isDark ? Colors.blueGrey[700] : Colors.blueGrey[100],
-                              foregroundColor: isDark ? Colors.white : Colors.blueGrey[900],
+                              backgroundColor: context.appColors.surfaceSubtle,
+                              foregroundColor: context.appColors.textPrimary,
                               elevation: 0,
                             ),
                             onPressed: () => _addSubCategory(context, dirName),

@@ -36,12 +36,12 @@ class ProductAvailability {
   static Color color(String status) {
     switch (status) {
       case onOrder:
-        return Colors.deepPurple;
+        return AppColors.dark.accent;
       case outOfStock:
-        return Colors.red;
+        return AppColors.light.danger;
       case inStock:
       default:
-        return Colors.green;
+        return AppColors.light.success;
     }
   }
 }

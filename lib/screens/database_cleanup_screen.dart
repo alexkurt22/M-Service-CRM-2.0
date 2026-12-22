@@ -44,7 +44,7 @@ class _DatabaseCleanupScreenState extends State<DatabaseCleanupScreen> with Sing
         content: Text('Вы действительно хотите безвозвратно удалить $title?'),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Отмена', style: TextStyle(color: Colors.blueGrey))),
+          TextButton(onPressed: () => Navigator.pop(context, false), child: Text('Отмена', style: TextStyle(color: context.appColors.textSecondary))),
           ElevatedButton(
             style: ElevatedButton.styleFrom(backgroundColor: Colors.red[700]),
             onPressed: () => Navigator.pop(context, true),
@@ -80,7 +80,7 @@ class _DatabaseCleanupScreenState extends State<DatabaseCleanupScreen> with Sing
         content: Text('Вы действительно хотите БЕЗВОЗВРАТНО удалить $count $typeName? Это действие отменить нельзя.'),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Отмена', style: TextStyle(color: Colors.grey))),
+          TextButton(onPressed: () => Navigator.pop(context, false), child: Text('Отмена', style: TextStyle(color: context.appColors.textSecondary))),
           ElevatedButton(
             style: ElevatedButton.styleFrom(backgroundColor: Colors.red[800]),
             onPressed: () => Navigator.pop(context, true),
@@ -130,7 +130,7 @@ class _DatabaseCleanupScreenState extends State<DatabaseCleanupScreen> with Sing
       stream: FirebaseFirestore.instance.collection('clients').snapshots(),
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) return const Center(child: CircularProgressIndicator());
-        if (!snapshot.hasData || snapshot.data!.docs.isEmpty) return const Center(child: Text('База пользователей пуста', style: TextStyle(color: Colors.grey)));
+        if (!snapshot.hasData || snapshot.data!.docs.isEmpty) return Center(child: Text('База пользователей пуста', style: TextStyle(color: context.appColors.textSecondary)));
 
         final docs = snapshot.data!.docs;
         final allSelected = _selectedClients.length == docs.length && docs.isNotEmpty;
@@ -140,11 +140,11 @@ class _DatabaseCleanupScreenState extends State<DatabaseCleanupScreen> with Sing
             // ПАНЕЛЬ "ВЫБРАТЬ ВСЕ"
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              color: isDark ? Colors.grey[850] : Colors.grey[200],
+              color: context.appColors.surfaceSubtle,
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text('Всего в базе: ${docs.length}', style: TextStyle(fontWeight: FontWeight.bold, color: isDark ? Colors.white70 : Colors.black87)),
+                  Text('Всего в базе: ${docs.length}', style: TextStyle(fontWeight: FontWeight.bold, color: context.appColors.textSecondary)),
                   TextButton.icon(
                     onPressed: () {
                       setState(() {
@@ -155,8 +155,8 @@ class _DatabaseCleanupScreenState extends State<DatabaseCleanupScreen> with Sing
                         }
                       });
                     }, 
-                    icon: Icon(allSelected ? Icons.deselect : Icons.select_all, color: Colors.blue),
-                    label: Text(allSelected ? 'Снять выделение' : 'Выбрать всех', style: const TextStyle(color: Colors.blue, fontWeight: FontWeight.bold))
+                    icon: Icon(allSelected ? Icons.deselect : Icons.select_all, color: context.appColors.accentText),
+                    label: Text(allSelected ? 'Снять выделение' : 'Выбрать всех', style: TextStyle(color: context.appColors.accentText, fontWeight: FontWeight.bold))
                   )
                 ],
               ),
@@ -175,10 +175,10 @@ class _DatabaseCleanupScreenState extends State<DatabaseCleanupScreen> with Sing
 
                   return Card(
                     elevation: isSelected ? 2 : 1,
-                    color: isSelected ? (isDark ? Colors.red[900]?.withOpacity(0.3) : Colors.red[50]) : Theme.of(context).cardColor,
+                    color: isSelected ? (context.appColors.danger.withOpacity(0.12)) : context.appColors.surface,
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(12), 
-                      side: BorderSide(color: isSelected ? Colors.red : (isDark ? Colors.grey[800]! : Colors.grey.shade200), width: isSelected ? 2 : 1)
+                      side: BorderSide(color: isSelected ? Colors.red : (context.appColors.border), width: isSelected ? 2 : 1)
                     ),
                     margin: const EdgeInsets.only(bottom: 8),
                     child: CheckboxListTile(
@@ -195,7 +195,7 @@ class _DatabaseCleanupScreenState extends State<DatabaseCleanupScreen> with Sing
                       },
                       title: Row(
                         children: [
-                          Icon(isApproved ? Icons.person : Icons.person_outline, color: isApproved ? Colors.green : Colors.grey, size: 20),
+                          Icon(isApproved ? Icons.person : Icons.person_outline, color: isApproved ? Colors.green : context.appColors.textSecondary, size: 20),
                           const SizedBox(width: 8),
                           Expanded(child: Text(name, style: const TextStyle(fontWeight: FontWeight.bold))),
                         ],
@@ -226,7 +226,7 @@ class _DatabaseCleanupScreenState extends State<DatabaseCleanupScreen> with Sing
       stream: FirebaseFirestore.instance.collection('orders').snapshots(),
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) return const Center(child: CircularProgressIndicator());
-        if (!snapshot.hasData || snapshot.data!.docs.isEmpty) return const Center(child: Text('База заказов пуста', style: TextStyle(color: Colors.grey)));
+        if (!snapshot.hasData || snapshot.data!.docs.isEmpty) return Center(child: Text('База заказов пуста', style: TextStyle(color: context.appColors.textSecondary)));
 
         final docs = snapshot.data!.docs;
         final allSelected = _selectedOrders.length == docs.length && docs.isNotEmpty;
@@ -236,11 +236,11 @@ class _DatabaseCleanupScreenState extends State<DatabaseCleanupScreen> with Sing
             // ПАНЕЛЬ "ВЫБРАТЬ ВСЕ"
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              color: isDark ? Colors.grey[850] : Colors.grey[200],
+              color: context.appColors.surfaceSubtle,
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text('Всего в базе: ${docs.length}', style: TextStyle(fontWeight: FontWeight.bold, color: isDark ? Colors.white70 : Colors.black87)),
+                  Text('Всего в базе: ${docs.length}', style: TextStyle(fontWeight: FontWeight.bold, color: context.appColors.textSecondary)),
                   TextButton.icon(
                     onPressed: () {
                       setState(() {
@@ -251,8 +251,8 @@ class _DatabaseCleanupScreenState extends State<DatabaseCleanupScreen> with Sing
                         }
                       });
                     }, 
-                    icon: Icon(allSelected ? Icons.deselect : Icons.select_all, color: Colors.blue),
-                    label: Text(allSelected ? 'Снять выделение' : 'Выбрать все', style: const TextStyle(color: Colors.blue, fontWeight: FontWeight.bold))
+                    icon: Icon(allSelected ? Icons.deselect : Icons.select_all, color: context.appColors.accentText),
+                    label: Text(allSelected ? 'Снять выделение' : 'Выбрать все', style: TextStyle(color: context.appColors.accentText, fontWeight: FontWeight.bold))
                   )
                 ],
               ),
@@ -271,10 +271,10 @@ class _DatabaseCleanupScreenState extends State<DatabaseCleanupScreen> with Sing
 
                   return Card(
                     elevation: isSelected ? 2 : 1,
-                    color: isSelected ? (isDark ? Colors.red[900]?.withOpacity(0.3) : Colors.red[50]) : Theme.of(context).cardColor,
+                    color: isSelected ? (context.appColors.danger.withOpacity(0.12)) : context.appColors.surface,
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(12), 
-                      side: BorderSide(color: isSelected ? Colors.red : (isDark ? Colors.grey[800]! : Colors.grey.shade200), width: isSelected ? 2 : 1)
+                      side: BorderSide(color: isSelected ? Colors.red : (context.appColors.border), width: isSelected ? 2 : 1)
                     ),
                     margin: const EdgeInsets.only(bottom: 8),
                     child: CheckboxListTile(
@@ -291,7 +291,7 @@ class _DatabaseCleanupScreenState extends State<DatabaseCleanupScreen> with Sing
                       },
                       title: Row(
                         children: [
-                          const Icon(Icons.build, color: Colors.blueGrey, size: 18),
+                          Icon(Icons.build, color: context.appColors.textSecondary, size: 18),
                           const SizedBox(width: 8),
                           Expanded(child: Text('$device ($clientName)', style: const TextStyle(fontWeight: FontWeight.bold))),
                         ],
