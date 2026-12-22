@@ -216,7 +216,7 @@ class WindowsDesktopService with WindowListener, TrayListener {
         backgroundColor: Colors.transparent,
         skipTaskbar: false,
         titleBarStyle: TitleBarStyle.normal,
-        title: 'M-Service CRM',
+        title: 'MService CRM',
       );
 
       // НЕ используем await перед waitUntilReadyToShow до runApp(), чтобы не получить deadlock на старте
@@ -292,7 +292,7 @@ class WindowsDesktopService with WindowListener, TrayListener {
         await trayManager.setIcon('assets/app_icon.ico');
       }
 
-      await trayManager.setToolTip('M-Service CRM');
+      await trayManager.setToolTip('MService CRM');
       await _rebuildTrayMenu();
     } catch (e, st) {
       logWindowsError('WINDOWS_TRAY_INIT', e, st);
@@ -306,7 +306,7 @@ class WindowsDesktopService with WindowListener, TrayListener {
         items: [
           MenuItem(
             key: 'open',
-            label: 'Открыть M-Service CRM',
+            label: 'Открыть MService CRM',
           ),
           MenuItem.checkbox(
             key: 'toggle_notifications',
@@ -330,7 +330,7 @@ class WindowsDesktopService with WindowListener, TrayListener {
     if (!_isWindows || _notifierInitialized) return;
     try {
       await localNotifier.setup(
-        appName: 'M-Service CRM',
+        appName: 'MService CRM',
         shortcutPolicy: ShortcutPolicy.requireCreate,
       );
       _notifierInitialized = true;

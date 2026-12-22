@@ -27,7 +27,7 @@ jobs:
       - name: Generate system files
         run: flutter create --platforms=android .
         
-      - name: Fix Android Manifest (Permissions & SMS)
+      - name: Fix Android Manifest (Permissions, SMS & Label)
         run: |
           cat << 'EOF' > fix_manifest.dart
           import 'dart:io';
@@ -43,10 +43,47 @@ jobs:
             <application
             ''';
             text = text.replaceFirst('<application', additions);
+            text = text.replaceFirst(
+              RegExp(r'android:label="[^"]*"'),
+              'android:label="MService CRM"',
+            );
+            if (!text.contains('android:roundIcon=')) {
+              text = text.replaceFirst(
+                'android:icon="@mipmap/ic_launcher"',
+                'android:icon="@mipmap/ic_launcher"\n        android:roundIcon="@mipmap/ic_launcher_round"',
+              );
+            }
             f.writeAsStringSync(text);
           }
           EOF
           dart fix_manifest.dart
+
+      - name: Apply Brand Android Icons (MService CRM)
+        run: |
+          for d in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
+            mkdir -p "android/app/src/main/res/mipmap-${d}"
+            cp "assets/android_icons/ic_launcher_${d}.png" "android/app/src/main/res/mipmap-${d}/ic_launcher.png"
+            cp "assets/android_icons/ic_launcher_${d}.png" "android/app/src/main/res/mipmap-${d}/ic_launcher_round.png"
+            cp "assets/android_icons/ic_launcher_foreground_${d}.png" "android/app/src/main/res/mipmap-${d}/ic_launcher_foreground.png"
+          done
+
+          mkdir -p android/app/src/main/res/values
+          cat << 'EOF' > android/app/src/main/res/values/ic_launcher_colors.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <color name="ic_launcher_background">#1E2229</color>
+          </resources>
+          EOF
+
+          mkdir -p android/app/src/main/res/mipmap-anydpi-v26
+          cat << 'EOF' > android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@color/ic_launcher_background"/>
+              <foreground android:drawable="@mipmap/ic_launcher_foreground"/>
+          </adaptive-icon>
+          EOF
+          cp android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml
 
       - name: Install dependencies
         run: flutter pub get

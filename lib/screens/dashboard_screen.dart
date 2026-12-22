@@ -781,12 +781,32 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final int gridCols = contentWidth >= 760 ? 4 : 2;
     final double gridAspect = contentWidth >= 760 ? 1.25 : 1.12;
 
+    final Widget tasksBellButton = IconButton(
+      icon: Badge(
+        isLabelVisible: urgentTasks > 0,
+        label: Text(
+          '$urgentTasks',
+          style: const TextStyle(
+            color: Colors.white,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        backgroundColor: c.danger,
+        child: Icon(Icons.notifications_none_rounded, color: c.textPrimary),
+      ),
+      tooltip: 'Задачи и напоминания',
+      onPressed: () => Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => const TasksScreen()),
+      ),
+    );
+
     final Widget dashboardContent = SafeArea(
       child: SingleChildScrollView(
         padding: EdgeInsets.only(
           left: 16.0,
           right: 16.0,
-          top: 18.0,
+          top: showPermanentSidebar ? 20.0 : 18.0,
           bottom: MediaQuery.of(context).padding.bottom + 140.0,
         ),
         child: ResponsiveBody(
@@ -799,13 +819,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   Icon(Icons.home_repair_service_outlined,
                       size: 20, color: c.accentText),
                   const SizedBox(width: 8),
-                  Text(
-                    'Заказы',
-                    style: AppTheme.displayStyle(
-                      fontSize: 19,
-                      color: c.textPrimary,
+                  Expanded(
+                    child: Text(
+                      'Заказы',
+                      style: AppTheme.displayStyle(
+                        fontSize: 19,
+                        color: c.textPrimary,
+                      ),
                     ),
                   ),
+                  if (showPermanentSidebar) tasksBellButton,
                 ],
               ),
               const SizedBox(height: 12),
@@ -1024,12 +1047,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
     return Scaffold(
       backgroundColor: c.background,
-      appBar: AppBar(
-        automaticallyImplyLeading: false,
-        title: const BrandMonogram(height: 20, showWordmark: true),
-        leading: showPermanentSidebar
-            ? null
-            : Builder(
+      appBar: showPermanentSidebar
+          ? null
+          : AppBar(
+              automaticallyImplyLeading: false,
+              title: const BrandMonogram(height: 20, showWordmark: true),
+              leading: Builder(
                 builder: (ctx) => IconButton(
                   icon: Badge(
                     isLabelVisible: incomingUnread > 0,
@@ -1046,29 +1069,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   onPressed: () => Scaffold.of(ctx).openDrawer(),
                 ),
               ),
-        actions: [
-          IconButton(
-            icon: Badge(
-              isLabelVisible: urgentTasks > 0,
-              label: Text(
-                '$urgentTasks',
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              backgroundColor: c.danger,
-              child: const Icon(Icons.notifications_none_rounded),
+              actions: [
+                tasksBellButton,
+                const SizedBox(width: 8),
+              ],
             ),
-            tooltip: 'Задачи и напоминания',
-            onPressed: () => Navigator.push(
-              context,
-              MaterialPageRoute(builder: (_) => const TasksScreen()),
-            ),
-          ),
-          const SizedBox(width: 8),
-        ],
-      ),
       drawer: showPermanentSidebar ? null : _buildDrawer(context, isDark),
       floatingActionButton: Column(
         mainAxisAlignment: MainAxisAlignment.end,
