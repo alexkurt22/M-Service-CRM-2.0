@@ -1,3 +1,4 @@
+import '../theme/app_theme.dart';
 import '../widgets/responsive_layout.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -146,32 +147,31 @@ class _CompanyEditorScreenState extends State<CompanyEditorScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final c = context.appColors;
 
     if (_isLoading) {
       return Scaffold(
-        backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+        backgroundColor: c.background,
         appBar: AppBar(title: const Text('Инфо о компании')),
-        body: ResponsiveBody(
-        preset: ResponsivePreset.form,
-        child: const Center(child: CircularProgressIndicator()),
-      ),
+        body: const ResponsiveBody(
+          preset: ResponsivePreset.form,
+          child: Center(child: CircularProgressIndicator()),
+        ),
       );
     }
 
     return DefaultTabController(
       length: 2,
       child: Scaffold(
-        backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+        backgroundColor: c.background,
         appBar: AppBar(
-          backgroundColor: isDark ? Colors.grey[900] : Colors.blueGrey[900],
-          foregroundColor: Colors.white,
           title: const Text('Редактор Инфо'),
-          bottom: const TabBar(
-            indicatorColor: Colors.orange,
-            labelColor: Colors.orange,
-            unselectedLabelColor: Colors.white70,
-            tabs: [
+          bottom: TabBar(
+            indicatorColor: c.accent,
+            labelColor: c.accentText,
+            unselectedLabelColor: c.textSecondary,
+            dividerColor: c.border,
+            tabs: const [
               Tab(text: 'Контакты / О Нас'),
               Tab(text: 'База FAQ'),
             ],
@@ -182,54 +182,51 @@ class _CompanyEditorScreenState extends State<CompanyEditorScreen> {
         child: TabBarView(
           children: [
             // Вкладка 1: КОНТАКТЫ И О НАС
-            SingleChildScrollView(
-              padding: const EdgeInsets.all(16),
-              child: Form(
-                key: _formKey,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text('БЛОК КОНТАКТОВ', style: TextStyle(fontWeight: FontWeight.bold, color: isDark ? Colors.white54 : Colors.blueGrey, letterSpacing: 1.2)),
-                    const SizedBox(height: 12),
-                    TextFormField(
-                      controller: _phoneController,
-                      style: TextStyle(color: isDark ? Colors.white : Colors.black87),
-                      decoration: const InputDecoration(labelText: 'Телефон', prefixIcon: Icon(Icons.phone), border: OutlineInputBorder()),
-                    ),
-                    const SizedBox(height: 12),
-                    TextFormField(
-                      controller: _addressController,
-                      style: TextStyle(color: isDark ? Colors.white : Colors.black87),
-                      decoration: const InputDecoration(labelText: 'Адрес', prefixIcon: Icon(Icons.location_on), border: OutlineInputBorder()),
-                    ),
-                    const SizedBox(height: 12),
-                    TextFormField(
-                      controller: _scheduleController,
-                      style: TextStyle(color: isDark ? Colors.white : Colors.black87),
-                      decoration: const InputDecoration(labelText: 'Режим работы', prefixIcon: Icon(Icons.access_time), border: OutlineInputBorder()),
-                    ),
-                    const SizedBox(height: 24),
-                    
-                    Text('О КОМПАНИИ', style: TextStyle(fontWeight: FontWeight.bold, color: isDark ? Colors.white54 : Colors.blueGrey, letterSpacing: 1.2)),
-                    const SizedBox(height: 12),
-                    TextFormField(
-                      controller: _aboutController,
-                      maxLines: 5,
-                      style: TextStyle(color: isDark ? Colors.white : Colors.black87),
-                      decoration: const InputDecoration(labelText: 'Текст о компании', border: OutlineInputBorder(), alignLabelWithHint: true),
-                    ),
-                    const SizedBox(height: 24),
-                    
-                    ElevatedButton(
-                      style: ElevatedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(vertical: 16),
-                        backgroundColor: Colors.green[600],
-                        foregroundColor: Colors.white,
+            SafeArea(
+              top: false,
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+                child: Form(
+                  key: _formKey,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text('БЛОК КОНТАКТОВ', style: TextStyle(fontWeight: FontWeight.bold, color: c.textSecondary, letterSpacing: 1.2)),
+                      const SizedBox(height: 12),
+                      TextFormField(
+                        controller: _phoneController,
+                        style: TextStyle(color: c.textPrimary),
+                        decoration: const InputDecoration(labelText: 'Телефон', prefixIcon: Icon(Icons.phone)),
                       ),
-                      onPressed: _saveCompanyInfo,
-                      child: const Text('СОХРАНИТЬ КОНТАКТЫ', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-                    )
-                  ],
+                      const SizedBox(height: 12),
+                      TextFormField(
+                        controller: _addressController,
+                        style: TextStyle(color: c.textPrimary),
+                        decoration: const InputDecoration(labelText: 'Адрес', prefixIcon: Icon(Icons.location_on)),
+                      ),
+                      const SizedBox(height: 12),
+                      TextFormField(
+                        controller: _scheduleController,
+                        style: TextStyle(color: c.textPrimary),
+                        decoration: const InputDecoration(labelText: 'Режим работы', prefixIcon: Icon(Icons.access_time)),
+                      ),
+                      const SizedBox(height: 24),
+                      Text('О КОМПАНИИ', style: TextStyle(fontWeight: FontWeight.bold, color: c.textSecondary, letterSpacing: 1.2)),
+                      const SizedBox(height: 12),
+                      TextFormField(
+                        controller: _aboutController,
+                        maxLines: 5,
+                        style: TextStyle(color: c.textPrimary),
+                        decoration: const InputDecoration(labelText: 'Текст о компании', alignLabelWithHint: true),
+                      ),
+                      const SizedBox(height: 24),
+                      ElevatedButton(
+                        style: ElevatedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 16)),
+                        onPressed: _saveCompanyInfo,
+                        child: const Text('СОХРАНИТЬ КОНТАКТЫ', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -239,26 +236,27 @@ class _CompanyEditorScreenState extends State<CompanyEditorScreen> {
               children: [
                 Expanded(
                   child: _faqItems.isEmpty
-                    ? Center(child: Text('Нет вопросов. Добавьте первый!', style: TextStyle(color: Colors.grey[500])))
+                    ? Center(child: Text('Нет вопросов. Добавьте первый!', style: TextStyle(color: c.textSecondary)))
                     : ListView.builder(
                         padding: const EdgeInsets.all(16),
                         itemCount: _faqItems.length,
                         itemBuilder: (context, index) {
                           final item = _faqItems[index];
                           return Card(
-                            color: Theme.of(context).cardColor,
+                            color: c.surface,
+                            margin: const EdgeInsets.only(bottom: 10),
                             child: ListTile(
-                              title: Text(item['question'], style: TextStyle(fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black87)),
-                              subtitle: Text(item['answer'], maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: isDark ? Colors.white70 : Colors.black54)),
+                              title: Text(item['question'], style: TextStyle(fontWeight: FontWeight.bold, color: c.textPrimary)),
+                              subtitle: Text(item['answer'], maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: c.textSecondary)),
                               trailing: Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
                                   IconButton(
-                                    icon: const Icon(Icons.edit, color: Colors.blue),
+                                    icon: Icon(Icons.edit_outlined, color: c.accentText),
                                     onPressed: () => _showAddFaqDialog(index),
                                   ),
                                   IconButton(
-                                    icon: const Icon(Icons.delete, color: Colors.red),
+                                    icon: Icon(Icons.delete_outline, color: c.danger),
                                     onPressed: () {
                                       setState(() => _faqItems.removeAt(index));
                                       _saveFaq();
@@ -268,22 +266,21 @@ class _CompanyEditorScreenState extends State<CompanyEditorScreen> {
                               ),
                             ),
                           );
-                        }
+                        },
                       ),
                 ),
-                Padding(
-                  padding: const EdgeInsets.all(16.0),
-                  child: ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(
-                      minimumSize: const Size(double.infinity, 50),
-                      backgroundColor: Colors.orange[600],
-                      foregroundColor: Colors.white,
+                SafeArea(
+                  top: false,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 10, 16, 20),
+                    child: ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(minimumSize: const Size(double.infinity, 50)),
+                      onPressed: () => _showAddFaqDialog(),
+                      icon: const Icon(Icons.add),
+                      label: const Text('ДОБАВИТЬ ВОПРОС', style: TextStyle(fontWeight: FontWeight.bold)),
                     ),
-                    onPressed: () => _showAddFaqDialog(),
-                    icon: const Icon(Icons.add),
-                    label: const Text('ДОБАВИТЬ ВОПРОС', style: TextStyle(fontWeight: FontWeight.bold)),
                   ),
-                )
+                ),
               ],
             ),
           ],

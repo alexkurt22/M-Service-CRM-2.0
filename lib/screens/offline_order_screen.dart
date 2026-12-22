@@ -1,3 +1,4 @@
+import '../theme/app_theme.dart';
 import '../widgets/responsive_layout.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -168,12 +169,11 @@ class _OfflineOrderScreenState extends State<OfflineOrderScreen> {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
+    final c = context.appColors;
     return Scaffold(
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+      backgroundColor: c.background,
       appBar: AppBar(
-        backgroundColor: isDark ? Colors.grey[900] : Colors.blueGrey[900],
-        foregroundColor: Colors.white,
-        title: const Text('Новый оффлайн-заказ', style: TextStyle(fontSize: 18)),
+        title: const Text('Новый оффлайн-заказ'),
       ),
       body: ResponsiveBody(
         preset: ResponsivePreset.form,

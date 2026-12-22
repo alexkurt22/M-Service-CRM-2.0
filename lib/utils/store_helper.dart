@@ -1,3 +1,4 @@
+import '../theme/app_theme.dart';
 import 'package:flutter/material.dart';
 import '../widgets/drive_media_widgets.dart';
 
@@ -117,6 +118,7 @@ class StoreProductThumb extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = context.appColors;
     final driveIds = extractProductDriveIds(data);
     final bool isUsed = (data['condition'] ?? 'Новый').toString() == 'Б/У';
 
@@ -124,9 +126,9 @@ class StoreProductThumb extends StatelessWidget {
       width: size,
       height: size,
       decoration: BoxDecoration(
-        color: Colors.grey[100],
+        color: c.surfaceSubtle,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: Colors.grey.withOpacity(0.25)),
+        border: Border.all(color: c.border, width: 1),
       ),
       clipBehavior: Clip.antiAlias,
       child: Stack(
@@ -146,8 +148,8 @@ class StoreProductThumb extends StatelessWidget {
             Center(
               child: Icon(
                 Icons.image_not_supported_outlined,
-                color: Colors.grey[400],
-                size: 32,
+                color: c.textSecondary.withOpacity(0.6),
+                size: 30,
               ),
             ),
           if (isUsed)
@@ -157,7 +159,7 @@ class StoreProductThumb extends StatelessWidget {
               bottom: 0,
               child: Container(
                 padding: const EdgeInsets.symmetric(vertical: 2),
-                color: Colors.orange[800]!.withOpacity(0.9),
+                color: c.warning.withOpacity(0.92),
                 alignment: Alignment.center,
                 child: const Text(
                   'Б/У',

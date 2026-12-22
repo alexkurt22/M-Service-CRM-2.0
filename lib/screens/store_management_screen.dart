@@ -479,11 +479,9 @@ class _StoreManagementScreenState extends State<StoreManagementScreen> {
                                   ),
                                   selected: selected,
                                   selectedColor: cond == 'Б/У'
-                                      ? Colors.orange[700]
-                                      : Colors.blueGrey[800],
-                                  backgroundColor: isDark
-                                      ? Colors.grey[850]
-                                      : Colors.grey[100],
+                                      ? c.warning
+                                      : c.accent,
+                                  backgroundColor: c.surfaceSubtle,
                                   showCheckmark: false,
                                   onSelected: (_) => setState(
                                       () => _conditionFilter = cond),
@@ -1678,25 +1676,23 @@ class _ProductEditorSheetState extends State<_ProductEditorSheet> {
                             child: Container(
                               height: 104,
                               decoration: BoxDecoration(
-                                color: isDark
-                                    ? Colors.grey[850]
-                                    : Colors.grey[100],
+                                color: context.appColors.surfaceSubtle,
                                 borderRadius: BorderRadius.circular(12),
                                 border: Border.all(
-                                  color: Colors.blueGrey.withOpacity(0.35),
+                                  color: context.appColors.border,
                                 ),
                               ),
-                              child: const Column(
+                              child: Column(
                                 mainAxisAlignment: MainAxisAlignment.center,
                                 children: [
                                   Icon(Icons.add_a_photo_outlined,
-                                      size: 32, color: Colors.blueGrey),
-                                  SizedBox(height: 6),
+                                      size: 32, color: context.appColors.textSecondary),
+                                  const SizedBox(height: 6),
                                   Text(
                                     'Нажмите, чтобы добавить 1–5 фото (Google Диск)',
                                     style: TextStyle(
                                       fontSize: 12,
-                                      color: Colors.blueGrey,
+                                      color: context.appColors.textSecondary,
                                       fontWeight: FontWeight.w600,
                                     ),
                                   ),
@@ -2315,10 +2311,7 @@ class _SimpleBarcodeScannerPageState extends State<SimpleBarcodeScannerPage> {
     return Scaffold(
       backgroundColor: Colors.black,
       appBar: AppBar(
-        title: const Text('Наведите камеру на штрихкод',
-            style: TextStyle(fontSize: 16)),
-        backgroundColor: Colors.blueGrey[900],
-        foregroundColor: Colors.white,
+        title: const Text('Наведите камеру на штрихкод'),
         actions: [
           IconButton(
             icon: Icon(_torchOn ? Icons.flash_on : Icons.flash_off),

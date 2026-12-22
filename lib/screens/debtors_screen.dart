@@ -1,3 +1,4 @@
+import '../theme/app_theme.dart';
 import '../widgets/responsive_layout.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -85,11 +86,10 @@ class _DebtorsScreenState extends State<DebtorsScreen> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final bool hasAccess = canManageOrdersAndDebts(_myRole, _myPermissions);
 
+    final c = context.appColors;
     return Scaffold(
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+      backgroundColor: c.background,
       appBar: AppBar(
-        backgroundColor: isDark ? Colors.grey[900] : Colors.red[800],
-        foregroundColor: Colors.white,
         title: const Text('Должники'),
       ),
       body: ResponsiveBody(

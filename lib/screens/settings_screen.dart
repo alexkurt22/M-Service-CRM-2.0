@@ -1118,27 +1118,32 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                   const SizedBox(height: 20),
 
-                  SizedBox(
-                    width: double.infinity,
-                    height: 50,
-                    child: ElevatedButton.icon(
-                      onPressed: _isSaving ? null : _saveAllSettings,
-                      icon: _isSaving
-                          ? const SizedBox(
-                              width: 20,
-                              height: 20,
-                              child: CircularProgressIndicator(
-                                color: Colors.white,
-                                strokeWidth: 2,
-                              ),
-                            )
-                          : const Icon(Icons.save_outlined, color: Colors.white),
-                      label: Text(
-                        _isSaving ? 'Сохранение...' : 'Сохранить все настройки',
+                  SafeArea(
+                    top: false,
+                    child: Padding(
+                      padding: const EdgeInsets.only(bottom: 24),
+                      child: SizedBox(
+                        width: double.infinity,
+                        height: 50,
+                        child: ElevatedButton.icon(
+                          onPressed: _isSaving ? null : _saveAllSettings,
+                          icon: _isSaving
+                              ? const SizedBox(
+                                  width: 20,
+                                  height: 20,
+                                  child: CircularProgressIndicator(
+                                    color: Colors.white,
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.save_outlined, color: Colors.white),
+                          label: Text(
+                            _isSaving ? 'Сохранение...' : 'Сохранить все настройки',
+                          ),
+                        ),
                       ),
                     ),
                   ),
-                  const SizedBox(height: 32),
                 ],
               ],
             ),

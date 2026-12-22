@@ -1,3 +1,4 @@
+import '../theme/app_theme.dart';
 import '../widgets/responsive_layout.dart';
 import 'dart:io';
 import 'dart:convert';
@@ -293,20 +294,27 @@ class _AdminNotesScreenState extends State<AdminNotesScreen> {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
+    final c = context.appColors;
     return Scaffold(
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+      backgroundColor: c.background,
       appBar: AppBar(
-        backgroundColor: isDark ? Colors.grey[900] : Colors.blueGrey[900],
-        foregroundColor: Colors.white,
         title: _isSearching
             ? TextField(
                 controller: _searchController,
                 autofocus: true,
-                style: const TextStyle(color: Colors.white),
-                decoration: const InputDecoration(hintText: 'Поиск (например: hp 59.f0)', hintStyle: TextStyle(color: Colors.white54), border: InputBorder.none),
+                style: TextStyle(color: c.textPrimary),
+                decoration: InputDecoration(
+                  hintText: 'Поиск (например: hp 59.f0)',
+                  hintStyle: TextStyle(color: c.textSecondary),
+                  filled: false,
+                  border: InputBorder.none,
+                  enabledBorder: InputBorder.none,
+                  focusedBorder: InputBorder.none,
+                  contentPadding: EdgeInsets.zero,
+                ),
                 onChanged: (val) => setState(() => _searchQuery = val.trim().toLowerCase()),
               )
-            : const Text('База знаний', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+            : const Text('База знаний'),
         actions: [
           IconButton(
             icon: Icon(_isSearching ? Icons.close : Icons.search),
@@ -317,9 +325,10 @@ class _AdminNotesScreenState extends State<AdminNotesScreen> {
       floatingActionButton: FloatingActionButton.extended(
         heroTag: 'new_note_btn',
         onPressed: () => _showNoteEditor(),
-        backgroundColor: Colors.blue[700],
-        icon: const Icon(Icons.add, color: Colors.white),
-        label: const Text('Создать', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+        backgroundColor: c.accent,
+        foregroundColor: Colors.white,
+        icon: const Icon(Icons.add),
+        label: const Text('Создать', style: TextStyle(fontWeight: FontWeight.bold)),
       ),
       body: ResponsiveBody(
         preset: ResponsivePreset.list,

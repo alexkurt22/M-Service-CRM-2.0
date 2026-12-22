@@ -288,8 +288,12 @@ class _AppButtonState extends State<AppButton> {
               onTap: enabled ? widget.onPressed : null,
               child: Padding(
                 padding:
-                    const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
-                child: Center(child: content),
+                    const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+                child: Center(
+                  heightFactor: 1.0,
+                  widthFactor: widget.expand ? null : 1.0,
+                  child: content,
+                ),
               ),
             ),
           ),

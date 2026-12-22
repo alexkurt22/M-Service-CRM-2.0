@@ -1,3 +1,4 @@
+import '../theme/app_theme.dart';
 import '../widgets/responsive_layout.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -253,18 +254,17 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
+    final c = context.appColors;
     return Scaffold(
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+      backgroundColor: c.background,
       appBar: AppBar(
-        backgroundColor: Colors.green[700],
-        foregroundColor: Colors.white,
-        title: Text(_isAdminOrFinance ? 'Касса предприятия' : 'Моя выездная касса', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+        title: Text(_isAdminOrFinance ? 'Касса предприятия' : 'Моя выездная касса'),
         actions: [
-           IconButton(
-             icon: const Icon(Icons.add, size: 30),
-             tooltip: 'Добавить операцию',
-             onPressed: _showAddTransactionDialog,
-           )
+          IconButton(
+            icon: const Icon(Icons.add_rounded, size: 28),
+            tooltip: 'Добавить операцию',
+            onPressed: _showAddTransactionDialog,
+          )
         ],
       ),
       body: ResponsiveBody(
@@ -474,12 +474,15 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
                         // ===== БЛОК ДОЛГОВ И РЕАЛИЗАЦИИ (ВИДЯТ ВСЕ) =====
                         const Text('АКТУАЛЬНЫЕ ДОЛГИ КОМПАНИИ', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.grey, letterSpacing: 1.2)),
                         const SizedBox(height: 8),
-                        Row(
-                          children: [
-                            Expanded(child: _buildDebtCard('РЕАЛЬНЫЕ ДОЛГИ', 'Заняли живые деньги', totalRealDebt, Icons.money_off, Colors.orange[700]!, isDark)),
-                            const SizedBox(width: 12),
-                            Expanded(child: _buildDebtCard('ПОД РЕАЛИЗАЦИЮ', 'Взяли товар/запчасти', totalRealization, Icons.inventory, Colors.deepPurple[600]!, isDark)),
-                          ],
+                        IntrinsicHeight(
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Expanded(child: _buildDebtCard('РЕАЛЬНЫЕ ДОЛГИ', 'Заняли живые деньги', totalRealDebt, Icons.money_off, c.warning, isDark)),
+                              const SizedBox(width: 12),
+                              Expanded(child: _buildDebtCard('ПОД РЕАЛИЗАЦИЮ', 'Взяли товар/запчасти', totalRealization, Icons.inventory_2_outlined, c.accentText, isDark)),
+                            ],
+                          ),
                         ),
                         
                         const SizedBox(height: 16),
@@ -514,21 +517,39 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
   }
 
   Widget _buildDebtCard(String title, String subtitle, double amount, IconData icon, Color color, bool isDark) {
+    final c = context.appColors;
+    final Color cardBg = Color.alphaBlend(
+      color.withOpacity(isDark ? 0.14 : 0.07),
+      c.surface,
+    );
     return Card(
-      elevation: 2,
-      color: isDark ? color.withOpacity(0.15) : color.withOpacity(0.05),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: color.withOpacity(0.4))),
+      elevation: 0,
+      color: cardBg,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppTheme.radiusCard),
+        side: BorderSide(color: color.withOpacity(0.4), width: 1),
+      ),
       child: Padding(
         padding: const EdgeInsets.all(16.0),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Icon(icon, color: color, size: 24),
-            const SizedBox(height: 8),
-            Text(title, style: TextStyle(color: color, fontWeight: FontWeight.bold, fontSize: 11)),
-            Text(subtitle, style: TextStyle(color: isDark ? Colors.white54 : Colors.grey[700], fontSize: 10)),
-            const SizedBox(height: 8),
-            Text('${amount.toStringAsFixed(0)} TMT', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900, color: isDark ? Colors.white : Colors.black87)),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(icon, color: color, size: 22),
+                const SizedBox(height: 8),
+                Text(title, style: TextStyle(color: color, fontWeight: FontWeight.w700, fontSize: 11.5)),
+                const SizedBox(height: 2),
+                Text(subtitle, style: TextStyle(color: c.textSecondary, fontSize: 11)),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Text(
+              '${amount.toStringAsFixed(0)} TMT',
+              style: AppTheme.displayStyle(fontSize: 22, fontWeight: FontWeight.w800, color: c.textPrimary),
+            ),
           ],
         ),
       ),

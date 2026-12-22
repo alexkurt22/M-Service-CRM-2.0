@@ -330,69 +330,150 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
               return CustomScrollView(
                 slivers: [
                   SliverAppBar(
-                    expandedHeight: 250.0,
+                    expandedHeight: 248.0,
                     floating: false,
                     pinned: true,
-                    backgroundColor: headerColor, 
-                    foregroundColor: Colors.white,
+                    backgroundColor: context.appColors.surface,
+                    foregroundColor: context.appColors.textPrimary,
+                    iconTheme: IconThemeData(color: context.appColors.textPrimary),
+                    surfaceTintColor: Colors.transparent,
+                    title: Text(
+                      name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTheme.displayStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w700,
+                        color: context.appColors.textPrimary,
+                      ),
+                    ),
                     flexibleSpace: FlexibleSpaceBar(
-                      background: SafeArea(
-                        child: Padding(
-                          padding: const EdgeInsets.only(top: 30.0),
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              CircleAvatar(
-                                radius: 36,
-                                backgroundColor: Colors.white24,
-                                child: Text(name.isNotEmpty ? name[0].toUpperCase() : '?', style: const TextStyle(fontSize: 32, color: Colors.white, fontWeight: FontWeight.bold)),
-                              ),
-                              const SizedBox(height: 8),
-                              Text(name, style: const TextStyle(fontSize: 22, color: Colors.white, fontWeight: FontWeight.bold)),
-                              Text(phone, style: const TextStyle(fontSize: 16, color: Colors.white70)),
-                              
-                              const SizedBox(height: 8),
-
-                              // --- НОВЫЙ БЛОК: ТРЕКИНГ АКТИВНОСТИ ---
-                              if (isOffline)
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
-                                  decoration: BoxDecoration(color: Colors.grey[800], borderRadius: BorderRadius.circular(12)),
-                                  child: const Text('ОФФЛАЙН КЛИЕНТ', style: TextStyle(color: Colors.white70, fontSize: 10, fontWeight: FontWeight.bold)),
-                                )
-                              else if (isDeleted)
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
-                                  decoration: BoxDecoration(color: Colors.red[800], borderRadius: BorderRadius.circular(12)),
-                                  child: const Text('УДАЛИЛ ПРИЛОЖЕНИЕ', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold)),
-                                )
-                              else
-                                Row(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    Container(width: 8, height: 8, decoration: const BoxDecoration(color: Colors.greenAccent, shape: BoxShape.circle)),
-                                    const SizedBox(width: 6),
-                                    Text('В сети: ${_formatLastActive(lastActive)}', style: const TextStyle(color: Colors.white70, fontSize: 12)),
-                                  ],
-                                ),
-
-                              const SizedBox(height: 12),
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                                decoration: BoxDecoration(color: Colors.black26, borderRadius: BorderRadius.circular(20)),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    const Icon(Icons.star, color: Colors.amber, size: 18),
-                                    const SizedBox(width: 4),
-                                    Text(
-                                      _commentsCount > 0 ? '${_averageRating.toStringAsFixed(1)} ($_commentsCount отз.)' : 'Нет оценок', 
-                                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)
+                      background: Container(
+                        decoration: BoxDecoration(
+                          color: context.appColors.surface,
+                          border: Border(
+                            bottom: BorderSide(color: context.appColors.border, width: 1),
+                          ),
+                        ),
+                        child: SafeArea(
+                          child: Padding(
+                            padding: const EdgeInsets.only(top: 44.0, left: 16, right: 16, bottom: 10),
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                CircleAvatar(
+                                  radius: 34,
+                                  backgroundColor: headerColor.withOpacity(0.16),
+                                  child: Text(
+                                    name.isNotEmpty ? name[0].toUpperCase() : '?',
+                                    style: AppTheme.displayStyle(
+                                      fontSize: 28,
+                                      color: _commentsCount > 0 ? headerColor : context.appColors.accentText,
+                                      fontWeight: FontWeight.w800,
                                     ),
-                                  ],
+                                  ),
                                 ),
-                              )
-                            ],
+                                const SizedBox(height: 8),
+                                Text(
+                                  name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: AppTheme.displayStyle(
+                                    fontSize: 21,
+                                    color: context.appColors.textPrimary,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                                Text(
+                                  phone,
+                                  style: TextStyle(
+                                    fontSize: 14.5,
+                                    color: context.appColors.textSecondary,
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                                if (isOffline)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                                    decoration: BoxDecoration(
+                                      color: context.appColors.surfaceSubtle,
+                                      borderRadius: BorderRadius.circular(12),
+                                      border: Border.all(color: context.appColors.border),
+                                    ),
+                                    child: Text(
+                                      'ОФФЛАЙН КЛИЕНТ',
+                                      style: TextStyle(
+                                        color: context.appColors.textSecondary,
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  )
+                                else if (isDeleted)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+                                    decoration: BoxDecoration(
+                                      color: context.appColors.danger.withOpacity(0.14),
+                                      borderRadius: BorderRadius.circular(12),
+                                      border: Border.all(color: context.appColors.danger.withOpacity(0.4)),
+                                    ),
+                                    child: Text(
+                                      'УДАЛИЛ ПРИЛОЖЕНИЕ',
+                                      style: TextStyle(
+                                        color: context.appColors.danger,
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  )
+                                else
+                                  Row(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      Container(
+                                        width: 8,
+                                        height: 8,
+                                        decoration: BoxDecoration(
+                                          color: context.appColors.success,
+                                          shape: BoxShape.circle,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Text(
+                                        'В сети: ${_formatLastActive(lastActive)}',
+                                        style: TextStyle(
+                                          color: context.appColors.textSecondary,
+                                          fontSize: 12,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                const SizedBox(height: 10),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                                  decoration: BoxDecoration(
+                                    color: context.appColors.surfaceSubtle,
+                                    borderRadius: BorderRadius.circular(20),
+                                    border: Border.all(color: context.appColors.border),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(Icons.star_rounded, color: context.appColors.warning, size: 17),
+                                      const SizedBox(width: 4),
+                                      Text(
+                                        _commentsCount > 0 ? '${_averageRating.toStringAsFixed(1)} ($_commentsCount отз.)' : 'Нет оценок',
+                                        style: TextStyle(
+                                          color: context.appColors.textPrimary,
+                                          fontWeight: FontWeight.w700,
+                                          fontSize: 12.5,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                       ),

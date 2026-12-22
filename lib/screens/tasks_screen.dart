@@ -1,3 +1,4 @@
+import '../theme/app_theme.dart';
 import '../widgets/responsive_layout.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -276,29 +277,30 @@ class _TasksScreenState extends State<TasksScreen> with SingleTickerProviderStat
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
+    final c = context.appColors;
     return Scaffold(
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+      backgroundColor: c.background,
       appBar: AppBar(
-        backgroundColor: isDark ? Colors.grey[900] : Colors.blueGrey[900],
-        foregroundColor: Colors.white,
         title: const Text('Задачи и Напоминания'),
         bottom: TabBar(
           controller: _tabController,
-          indicatorColor: Colors.orange,
-          indicatorWeight: 3,
-          labelColor: Colors.white,
-          unselectedLabelColor: Colors.white54,
+          indicatorColor: c.accent,
+          indicatorWeight: 2.5,
+          labelColor: c.accentText,
+          unselectedLabelColor: c.textSecondary,
+          dividerColor: c.border,
           tabs: const [
-            Tab(text: '🔥 Активные'),
-            Tab(text: '✅ Выполненные'),
+            Tab(text: 'Активные'),
+            Tab(text: 'Выполненные'),
           ],
         ),
       ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _showAddTaskSheet,
-        backgroundColor: Colors.blue[600],
-        icon: const Icon(Icons.add, color: Colors.white),
-        label: const Text('Добавить', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+        backgroundColor: c.accent,
+        foregroundColor: Colors.white,
+        icon: const Icon(Icons.add),
+        label: const Text('Добавить', style: TextStyle(fontWeight: FontWeight.bold)),
       ),
       body: ResponsiveBody(
         preset: ResponsivePreset.list,

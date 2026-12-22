@@ -240,13 +240,13 @@ class _OrdersScreenState extends State<OrdersScreen> {
                 Icon(
                   Icons.search_off_rounded,
                   size: 64,
-                  color: isDark ? Colors.grey[700] : Colors.blueGrey[200],
+                  color: context.appColors.textSecondary.withOpacity(0.55),
                 ),
                 const SizedBox(height: 16),
                 Text(
                   'Ничего не найдено',
                   style: TextStyle(
-                    color: isDark ? Colors.grey[400] : Colors.blueGrey[400],
+                    color: context.appColors.textSecondary,
                     fontSize: 16,
                   ),
                 ),

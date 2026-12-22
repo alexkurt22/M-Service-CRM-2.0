@@ -1,3 +1,4 @@
+import '../theme/app_theme.dart';
 import '../widgets/responsive_layout.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -326,19 +327,18 @@ class _DatabaseCleanupScreenState extends State<DatabaseCleanupScreen> with Sing
     return Stack(
       children: [
         Scaffold(
-          backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+          backgroundColor: context.appColors.background,
           appBar: AppBar(
-            backgroundColor: Colors.red[900], 
-            foregroundColor: Colors.white,
-            title: const Text('Очистка базы', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+            title: const Text('Очистка базы'),
             bottom: TabBar(
               controller: _tabController,
-              indicatorColor: Colors.white,
-              labelColor: Colors.white,
-              unselectedLabelColor: Colors.white54,
+              indicatorColor: context.appColors.danger,
+              labelColor: context.appColors.danger,
+              unselectedLabelColor: context.appColors.textSecondary,
+              dividerColor: context.appColors.border,
               tabs: const [
-                Tab(icon: Icon(Icons.group), text: 'Пользователи'),
-                Tab(icon: Icon(Icons.home_repair_service), text: 'Заказы'),
+                Tab(icon: Icon(Icons.group_outlined), text: 'Пользователи'),
+                Tab(icon: Icon(Icons.home_repair_service_outlined), text: 'Заказы'),
               ],
             ),
           ),

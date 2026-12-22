@@ -1,3 +1,4 @@
+import '../theme/app_theme.dart';
 import '../widgets/responsive_layout.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -192,25 +193,24 @@ class _BonusDistributionScreenState extends State<BonusDistributionScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final c = context.appColors;
     bool isAllSelected = _filteredClients.isNotEmpty && _filteredClients.every((doc) => _selectedPhones.contains(doc.id));
 
     return Scaffold(
-      backgroundColor: Colors.grey[50],
+      backgroundColor: c.background,
       appBar: AppBar(
-        title: const Text('Рассылка бонусов', style: TextStyle(fontWeight: FontWeight.bold)),
-        backgroundColor: Colors.blueGrey[900],
-        foregroundColor: Colors.white,
+        title: const Text('Рассылка бонусов'),
       ),
       body: ResponsiveBody(
         preset: ResponsivePreset.form,
         child: !_isLoading && !_hasAccess
-          ? const Center(
+          ? Center(
               child: Padding(
-                padding: EdgeInsets.all(24),
+                padding: const EdgeInsets.all(24),
                 child: Text(
                   'Управление бонусами доступно только Владельцу, Администратору и Менеджеру.',
                   textAlign: TextAlign.center,
-                  style: TextStyle(color: Colors.grey, fontSize: 16),
+                  style: TextStyle(color: c.textSecondary, fontSize: 16),
                 ),
               ),
             )
@@ -220,69 +220,72 @@ class _BonusDistributionScreenState extends State<BonusDistributionScreen> {
             padding: const EdgeInsets.all(16.0),
             child: TextField(
               onChanged: _filterClients,
-              decoration: InputDecoration(
+              style: TextStyle(color: c.textPrimary),
+              decoration: const InputDecoration(
                 labelText: 'Поиск по имени или телефону...',
-                prefixIcon: const Icon(Icons.search),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
-                filled: true,
-                fillColor: Colors.white,
+                prefixIcon: Icon(Icons.search),
               ),
             ),
           ),
           if (!_isLoading && _filteredClients.isNotEmpty)
             Container(
-              color: Colors.white,
+              color: c.surface,
               child: CheckboxListTile(
-                title: const Text('Выбрать всех в списке', style: TextStyle(fontWeight: FontWeight.bold)),
+                title: Text('Выбрать всех в списке', style: TextStyle(fontWeight: FontWeight.bold, color: c.textPrimary)),
                 value: isAllSelected,
                 onChanged: _toggleSelectAll,
                 controlAffinity: ListTileControlAffinity.leading,
-                activeColor: Colors.orange[700],
+                activeColor: c.accent,
               ),
             ),
-          const Divider(height: 1),
+          Divider(height: 1, color: c.border),
           Expanded(
             child: _isLoading
                 ? const Center(child: CircularProgressIndicator())
                 : _filteredClients.isEmpty
-                    ? const Center(child: Text('Клиенты не найдены', style: TextStyle(color: Colors.grey)))
-                    : ListView.builder(
-                        itemCount: _filteredClients.length,
-                        itemBuilder: (context, index) {
-                          final doc = _filteredClients[index];
-                          final data = doc.data() as Map<String, dynamic>;
-                          final phone = doc.id;
-                          final name = data['name'] ?? 'Без имени';
-                          final points = data['bonus_points'] ?? 0;
-                          final isSelected = _selectedPhones.contains(phone);
+                    ? Center(child: Text('Клиенты не найдены', style: TextStyle(color: c.textSecondary)))
+                    : SafeArea(
+                        top: false,
+                        child: ListView.builder(
+                          padding: const EdgeInsets.only(top: 6, bottom: 88),
+                          itemCount: _filteredClients.length,
+                          itemBuilder: (context, index) {
+                            final doc = _filteredClients[index];
+                            final data = doc.data() as Map<String, dynamic>;
+                            final phone = doc.id;
+                            final name = data['name'] ?? 'Без имени';
+                            final points = data['bonus_points'] ?? 0;
+                            final isSelected = _selectedPhones.contains(phone);
 
-                          return Card(
-                            margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                            elevation: 0,
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: isSelected ? Colors.orange.shade300 : Colors.grey.shade200, width: isSelected ? 2 : 1)),
-                            child: CheckboxListTile(
-                              value: isSelected,
-                              onChanged: (bool? val) {
-                                setState(() {
-                                  if (val == true) {
-                                    _selectedPhones.add(phone);
-                                  } else {
-                                    _selectedPhones.remove(phone);
-                                  }
-                                });
-                              },
-                              controlAffinity: ListTileControlAffinity.leading,
-                              activeColor: Colors.orange[700],
-                              title: Text(name, style: const TextStyle(fontWeight: FontWeight.bold)),
-                              subtitle: Text(phone, style: TextStyle(color: Colors.grey[600])),
-                              secondary: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                                decoration: BoxDecoration(color: Colors.orange[50], borderRadius: BorderRadius.circular(12)),
-                                child: Text('$points Б', style: TextStyle(fontWeight: FontWeight.w900, color: Colors.orange[800])),
+                            return Card(
+                              margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                              elevation: 0,
+                              color: c.surface,
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppTheme.radiusCard), side: BorderSide(color: isSelected ? c.accent : c.border, width: isSelected ? 1.6 : 1)),
+                              child: CheckboxListTile(
+                                value: isSelected,
+                                onChanged: (bool? val) {
+                                  setState(() {
+                                    if (val == true) {
+                                      _selectedPhones.add(phone);
+                                    } else {
+                                      _selectedPhones.remove(phone);
+                                    }
+                                  });
+                                },
+                                controlAffinity: ListTileControlAffinity.leading,
+                                activeColor: c.accent,
+                                title: Text(name, style: TextStyle(fontWeight: FontWeight.bold, color: c.textPrimary)),
+                                subtitle: Text(phone, style: TextStyle(color: c.textSecondary)),
+                                secondary: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                  decoration: BoxDecoration(color: c.warning.withOpacity(0.14), borderRadius: BorderRadius.circular(10)),
+                                  child: Text('$points Б', style: AppTheme.displayStyle(fontSize: 13, fontWeight: FontWeight.w800, color: c.warning)),
+                                ),
                               ),
-                            ),
-                          );
-                        },
+                            );
+                          },
+                        ),
                       ),
           ),
         ],
@@ -291,9 +294,10 @@ class _BonusDistributionScreenState extends State<BonusDistributionScreen> {
       floatingActionButton: _selectedPhones.isNotEmpty
           ? FloatingActionButton.extended(
               onPressed: _showDistributionDialog,
-              backgroundColor: Colors.orange[700],
-              icon: const Icon(Icons.send, color: Colors.white),
-              label: Text('Начислить (${_selectedPhones.length})', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+              backgroundColor: c.accent,
+              foregroundColor: Colors.white,
+              icon: const Icon(Icons.send_rounded),
+              label: Text('Начислить (${_selectedPhones.length})', style: const TextStyle(fontWeight: FontWeight.bold)),
             )
           : null,
     );

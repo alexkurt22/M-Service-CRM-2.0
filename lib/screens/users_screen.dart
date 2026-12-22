@@ -1,3 +1,4 @@
+import '../theme/app_theme.dart';
 import '../widgets/responsive_layout.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -571,16 +572,15 @@ class _UsersScreenState extends State<UsersScreen> {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
+    final c = context.appColors;
     return Scaffold(
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+      backgroundColor: c.background,
       appBar: AppBar(
-        backgroundColor: isDark ? Colors.grey[900] : Colors.blueGrey[900],
-        foregroundColor: Colors.white,
-        title: Text(widget.title), 
+        title: Text(widget.title),
         actions: [
           if (widget.tabType == 1)
             IconButton(
-              icon: const Icon(Icons.upload_file),
+              icon: const Icon(Icons.upload_file_outlined),
               tooltip: 'Массовый импорт базы',
               onPressed: () {
                 Navigator.push(context, MaterialPageRoute(builder: (_) => const ImportClientsScreen()));
@@ -588,12 +588,13 @@ class _UsersScreenState extends State<UsersScreen> {
             ),
         ],
       ),
-      floatingActionButton: widget.tabType == 1 
+      floatingActionButton: widget.tabType == 1
           ? FloatingActionButton.extended(
               onPressed: _showAddOfflineClientDialog,
-              backgroundColor: isDark ? Colors.blueGrey[700] : Colors.blueGrey[800],
-              icon: const Icon(Icons.person_add, color: Colors.white),
-              label: const Text('Добавить', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+              backgroundColor: c.accent,
+              foregroundColor: Colors.white,
+              icon: const Icon(Icons.person_add_outlined),
+              label: const Text('Добавить', style: TextStyle(fontWeight: FontWeight.bold)),
             )
           : null,
       body: ResponsiveBody(

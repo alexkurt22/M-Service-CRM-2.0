@@ -1,3 +1,4 @@
+import '../theme/app_theme.dart';
 import '../widgets/responsive_layout.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -238,21 +239,21 @@ class _EmployeesManagementScreenState extends State<EmployeesManagementScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final c = context.appColors;
     return DefaultTabController(
       length: 2,
       child: Scaffold(
-        backgroundColor: Colors.grey[50],
+        backgroundColor: c.background,
         appBar: AppBar(
-          backgroundColor: Colors.blueGrey[900],
-          foregroundColor: Colors.white,
-          title: const Text('Сотрудники', style: TextStyle(fontSize: 18)),
-          bottom: const TabBar(
-            labelColor: Colors.white,
-            unselectedLabelColor: Colors.grey,
-            indicatorColor: Colors.orange,
-            tabs: [
-              Tab(text: 'ОЖИДАЮТ', icon: Icon(Icons.timer)),
-              Tab(text: 'АКТИВНЫЕ', icon: Icon(Icons.check_circle)),
+          title: const Text('Сотрудники'),
+          bottom: TabBar(
+            labelColor: c.accentText,
+            unselectedLabelColor: c.textSecondary,
+            indicatorColor: c.accent,
+            dividerColor: c.border,
+            tabs: const [
+              Tab(text: 'ОЖИДАЮТ', icon: Icon(Icons.timer_outlined)),
+              Tab(text: 'АКТИВНЫЕ', icon: Icon(Icons.check_circle_outline)),
             ],
           ),
         ),
@@ -265,7 +266,7 @@ class _EmployeesManagementScreenState extends State<EmployeesManagementScreen> {
               return const Center(child: CircularProgressIndicator());
             }
             if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
-              return const Center(child: Text('Список сотрудников пуст', style: TextStyle(color: Colors.grey, fontSize: 16)));
+              return Center(child: Text('Список сотрудников пуст', style: TextStyle(color: c.textSecondary, fontSize: 16)));
             }
 
             final docs = snapshot.data!.docs;
@@ -276,68 +277,74 @@ class _EmployeesManagementScreenState extends State<EmployeesManagementScreen> {
               children: [
                 // ВКЛАДКА 1: ОЖИДАЮТ
                 pending.isEmpty
-                    ? const Center(child: Text('Нет новых заявок', style: TextStyle(color: Colors.grey)))
-                    : ListView.builder(
-                        padding: const EdgeInsets.all(12),
-                        itemCount: pending.length,
-                        itemBuilder: (ctx, i) {
-                          final data = pending[i].data() as Map<String, dynamic>;
-                          final docId = pending[i].id;
-                          return Card(
-                            elevation: 2,
-                            margin: const EdgeInsets.only(bottom: 12),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: Colors.orange[200]!, width: 2)),
-                            child: ListTile(
-                              contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                              leading: CircleAvatar(backgroundColor: Colors.orange[100], child: const Icon(Icons.person_add, color: Colors.orange)),
-                              title: Text(data['name'] ?? 'Без имени', style: const TextStyle(fontWeight: FontWeight.bold)),
-                              subtitle: Text(data['phone'] ?? ''),
-                              trailing: ElevatedButton(
-                                style: ElevatedButton.styleFrom(backgroundColor: Colors.blueGrey[900], foregroundColor: Colors.white),
-                                onPressed: () => _showApprovalDialog(data, docId),
-                                child: const Text('Смотреть'),
+                    ? Center(child: Text('Нет новых заявок', style: TextStyle(color: c.textSecondary)))
+                    : SafeArea(
+                        top: false,
+                        child: ListView.builder(
+                          padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
+                          itemCount: pending.length,
+                          itemBuilder: (ctx, i) {
+                            final data = pending[i].data() as Map<String, dynamic>;
+                            final docId = pending[i].id;
+                            return Card(
+                              elevation: 0,
+                              color: c.surface,
+                              margin: const EdgeInsets.only(bottom: 12),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppTheme.radiusCard), side: BorderSide(color: c.warning.withOpacity(0.6), width: 1.4)),
+                              child: ListTile(
+                                contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                                leading: CircleAvatar(backgroundColor: c.warning.withOpacity(0.14), child: Icon(Icons.person_add, color: c.warning)),
+                                title: Text(data['name'] ?? 'Без имени', style: TextStyle(fontWeight: FontWeight.bold, color: c.textPrimary)),
+                                subtitle: Text(data['phone'] ?? '', style: TextStyle(color: c.textSecondary)),
+                                trailing: ElevatedButton(
+                                  onPressed: () => _showApprovalDialog(data, docId),
+                                  child: const Text('Смотреть'),
+                                ),
                               ),
-                            ),
-                          );
-                        },
+                            );
+                          },
+                        ),
                       ),
 
                 // ВКЛАДКА 2: АКТИВНЫЕ
                 active.isEmpty
-                    ? const Center(child: Text('Нет активных сотрудников', style: TextStyle(color: Colors.grey)))
-                    : ListView.builder(
-                        padding: const EdgeInsets.all(12),
-                        itemCount: active.length,
-                        itemBuilder: (ctx, i) {
-                          final data = active[i].data() as Map<String, dynamic>;
-                          final docId = active[i].id;
-                          return Card(
-                            elevation: 1,
-                            margin: const EdgeInsets.only(bottom: 8),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                            child: ListTile(
-                              leading: CircleAvatar(backgroundColor: Colors.blueGrey[100], child: const Icon(Icons.person, color: Colors.blueGrey)),
-                              title: Text(data['name'] ?? 'Без имени', style: const TextStyle(fontWeight: FontWeight.bold)),
-                              subtitle: Text('${data['role']} • ${data['phone']}'),
-                              trailing: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  // --- НОВАЯ КНОПКА ПРАВ ДОСТУПА ---
-                                  IconButton(
-                                    icon: const Icon(Icons.security, color: Colors.orange),
-                                    tooltip: 'Права доступа',
-                                    onPressed: () => _showPermissionsDialog(data, docId),
-                                  ),
-                                  IconButton(
-                                    icon: const Icon(Icons.settings, color: Colors.grey),
-                                    tooltip: 'Настройки',
-                                    onPressed: () => _showEditDialog(data, docId),
-                                  ),
-                                ],
+                    ? Center(child: Text('Нет активных сотрудников', style: TextStyle(color: c.textSecondary)))
+                    : SafeArea(
+                        top: false,
+                        child: ListView.builder(
+                          padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
+                          itemCount: active.length,
+                          itemBuilder: (ctx, i) {
+                            final data = active[i].data() as Map<String, dynamic>;
+                            final docId = active[i].id;
+                            return Card(
+                              elevation: 0,
+                              color: c.surface,
+                              margin: const EdgeInsets.only(bottom: 8),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppTheme.radiusCard), side: BorderSide(color: c.border, width: 1)),
+                              child: ListTile(
+                                leading: CircleAvatar(backgroundColor: c.accent.withOpacity(0.14), child: Icon(Icons.person_outline, color: c.accentText)),
+                                title: Text(data['name'] ?? 'Без имени', style: TextStyle(fontWeight: FontWeight.bold, color: c.textPrimary)),
+                                subtitle: Text('${data['role']} • ${data['phone']}', style: TextStyle(color: c.textSecondary)),
+                                trailing: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    IconButton(
+                                      icon: Icon(Icons.security_outlined, color: c.warning),
+                                      tooltip: 'Права доступа',
+                                      onPressed: () => _showPermissionsDialog(data, docId),
+                                    ),
+                                    IconButton(
+                                      icon: Icon(Icons.settings_outlined, color: c.textSecondary),
+                                      tooltip: 'Настройки',
+                                      onPressed: () => _showEditDialog(data, docId),
+                                    ),
+                                  ],
+                                ),
                               ),
-                            ),
-                          );
-                        },
+                            );
+                          },
+                        ),
                       ),
               ],
             );

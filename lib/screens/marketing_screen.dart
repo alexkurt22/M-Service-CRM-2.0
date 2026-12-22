@@ -1,3 +1,4 @@
+import '../theme/app_theme.dart';
 import '../widgets/responsive_layout.dart';
 import 'dart:io';
 import 'dart:convert';
@@ -357,18 +358,18 @@ class _MarketingScreenState extends State<MarketingScreen> {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
+    final c = context.appColors;
     return Scaffold(
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+      backgroundColor: c.background,
       appBar: AppBar(
-        backgroundColor: isDark ? Colors.grey[900] : Colors.blue[800],
-        foregroundColor: Colors.white,
-        title: const Text('Рекламные кампании', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+        title: const Text('Рекламные кампании'),
       ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _showCreateAdDialog,
-        backgroundColor: Colors.blue[800],
-        icon: const Icon(Icons.campaign, color: Colors.white),
-        label: const Text('Новый пост', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+        backgroundColor: c.accent,
+        foregroundColor: Colors.white,
+        icon: const Icon(Icons.campaign_outlined),
+        label: const Text('Новый пост', style: TextStyle(fontWeight: FontWeight.bold)),
       ),
       body: ResponsiveBody(
         preset: ResponsivePreset.list,

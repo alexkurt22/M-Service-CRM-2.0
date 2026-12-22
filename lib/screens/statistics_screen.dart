@@ -1,3 +1,4 @@
+import '../theme/app_theme.dart';
 import '../widgets/responsive_layout.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -37,22 +38,22 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
+    final c = context.appColors;
     return Scaffold(
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+      backgroundColor: c.background,
       appBar: AppBar(
-        backgroundColor: isDark ? Colors.grey[900] : Colors.blueGrey[900],
-        foregroundColor: Colors.white,
-        title: const Text('Бизнес Статистика', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+        title: const Text('Бизнес Статистика'),
         actions: [
           Padding(
             padding: const EdgeInsets.only(right: 8.0),
             child: ElevatedButton.icon(
               style: ElevatedButton.styleFrom(
-                backgroundColor: Colors.green[700],
+                backgroundColor: c.success,
                 foregroundColor: Colors.white,
                 elevation: 0,
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               ),
-              icon: const Icon(Icons.account_balance_wallet, size: 18),
+              icon: const Icon(Icons.account_balance_wallet_outlined, size: 18),
               label: const Text('КАССА', style: TextStyle(fontWeight: FontWeight.bold)),
               onPressed: () {
                 Navigator.push(context, MaterialPageRoute(builder: (_) => const CashRegisterScreen()));
@@ -130,27 +131,33 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
                 return ListView(
                   padding: EdgeInsets.only(left: 16.0, right: 16.0, top: 16.0, bottom: MediaQuery.of(context).padding.bottom + 80),
                   children: [
-                    const Text('ПРОДАЖИ И ЗАКАЗЫ', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.grey, letterSpacing: 1.2)),
+                    Text('ПРОДАЖИ И ЗАКАЗЫ', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: c.textSecondary, letterSpacing: 1.2)),
                     const SizedBox(height: 8),
-                    _buildMetricCard(title: 'ОБЩАЯ ВЫРУЧКА', amount: totalRevenue, icon: Icons.insights, color: Colors.blueAccent, isDark: isDark, isLarge: true),
+                    _buildMetricCard(title: 'ОБЩАЯ ВЫРУЧКА', amount: totalRevenue, icon: Icons.insights, color: c.accent, isDark: isDark, isLarge: true),
                     const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        Expanded(child: _buildMetricCard(title: 'Выполнено заказов', amount: ordersCount.toDouble(), icon: Icons.check_circle, color: Colors.teal, isDark: isDark, isCurrency: false)),
-                        const SizedBox(width: 12),
-                        Expanded(child: _buildMetricCard(title: 'Средний чек', amount: averageCheck, icon: Icons.receipt_long, color: Colors.indigo, isDark: isDark)),
-                      ],
+                    IntrinsicHeight(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Expanded(child: _buildMetricCard(title: 'Выполнено заказов', amount: ordersCount.toDouble(), icon: Icons.check_circle_outline, color: c.success, isDark: isDark, isCurrency: false)),
+                          const SizedBox(width: 12),
+                          Expanded(child: _buildMetricCard(title: 'Средний чек', amount: averageCheck, icon: Icons.receipt_long_outlined, color: c.accentText, isDark: isDark)),
+                        ],
+                      ),
                     ),
                     const SizedBox(height: 24),
 
-                    const Text('ДВИЖЕНИЕ СРЕДСТВ', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Colors.grey, letterSpacing: 1.2)),
+                    Text('ДВИЖЕНИЕ СРЕДСТВ', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: c.textSecondary, letterSpacing: 1.2)),
                     const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        Expanded(child: _buildMetricCard(title: 'ФАКТ. ОПЛАЧЕНО', amount: totalPaid, icon: Icons.account_balance_wallet, color: Colors.green, isDark: isDark)),
-                        const SizedBox(width: 12),
-                        Expanded(child: _buildMetricCard(title: 'ДОЛГИ КЛИЕНТОВ', amount: totalDebt, icon: Icons.warning_amber_rounded, color: Colors.orange, isDark: isDark)),
-                      ],
+                    IntrinsicHeight(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Expanded(child: _buildMetricCard(title: 'ФАКТ. ОПЛАЧЕНО', amount: totalPaid, icon: Icons.account_balance_wallet_outlined, color: c.success, isDark: isDark)),
+                          const SizedBox(width: 12),
+                          Expanded(child: _buildMetricCard(title: 'ДОЛГИ КЛИЕНТОВ', amount: totalDebt, icon: Icons.warning_amber_rounded, color: c.warning, isDark: isDark)),
+                        ],
+                      ),
                     ),
                   ],
                 );
@@ -164,26 +171,43 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
   }
 
   Widget _buildMetricCard({required String title, required double amount, required IconData icon, required Color color, required bool isDark, bool isLarge = false, bool isCurrency = true}) {
+    final c = context.appColors;
+    final Color cardBg = isLarge
+        ? Color.alphaBlend(color.withOpacity(isDark ? 0.16 : 0.08), c.surface)
+        : c.surface;
     return Card(
-      elevation: isLarge ? 2 : 1,
-      color: isLarge ? (isDark ? color.withOpacity(0.2) : color.withOpacity(0.1)) : Theme.of(context).cardColor,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: isLarge ? color.withOpacity(0.5) : (isDark ? Colors.grey[800]! : Colors.grey.shade200))),
+      elevation: 0,
+      color: cardBg,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppTheme.radiusCard),
+        side: BorderSide(color: isLarge ? color.withOpacity(0.45) : c.border, width: 1),
+      ),
       child: Padding(
         padding: EdgeInsets.all(isLarge ? 20.0 : 16.0),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             Row(
               children: [
-                Icon(icon, color: isDark && !isLarge ? color.withOpacity(0.8) : color, size: isLarge ? 28 : 20),
+                Icon(icon, color: color, size: isLarge ? 26 : 20),
                 const SizedBox(width: 8),
-                Expanded(child: Text(title, style: TextStyle(color: isDark ? Colors.white70 : Colors.blueGrey, fontWeight: FontWeight.bold, fontSize: isLarge ? 14 : 12))),
+                Expanded(
+                  child: Text(
+                    title,
+                    style: TextStyle(color: c.textSecondary, fontWeight: FontWeight.w700, fontSize: isLarge ? 13.5 : 12),
+                  ),
+                ),
               ],
             ),
-            SizedBox(height: isLarge ? 12 : 8),
+            SizedBox(height: isLarge ? 12 : 10),
             Text(
-              '${amount.toStringAsFixed(0)} ${isCurrency ? 'TMT' : 'шт'}', 
-              style: TextStyle(fontSize: isLarge ? 32 : 22, fontWeight: FontWeight.w900, color: isLarge ? (isDark ? Colors.white : color) : (isDark ? Colors.white : Colors.black87))
+              '${amount.toStringAsFixed(0)} ${isCurrency ? 'TMT' : 'шт'}',
+              style: AppTheme.displayStyle(
+                fontSize: isLarge ? 30 : 22,
+                fontWeight: FontWeight.w800,
+                color: isLarge ? (isDark ? c.textPrimary : color) : c.textPrimary,
+              ),
             ),
           ],
         ),

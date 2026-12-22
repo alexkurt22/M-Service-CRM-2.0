@@ -1,3 +1,4 @@
+import '../theme/app_theme.dart';
 import '../widgets/responsive_layout.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -58,10 +59,12 @@ class _ClientChatsListScreenState extends State<ClientChatsListScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final c = context.appColors;
     bool isAdmin = _myRole == 'Владелец' || _myRole == 'admin';
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Чаты с клиентами'), backgroundColor: Colors.blue[700], foregroundColor: Colors.white),
+      backgroundColor: c.background,
+      appBar: AppBar(title: const Text('Чаты с клиентами')),
       body: ResponsiveBody(
         preset: ResponsivePreset.list,
         child: StreamBuilder<QuerySnapshot>(
@@ -108,17 +111,33 @@ class _ClientChatsListScreenState extends State<ClientChatsListScreen> {
                   }
 
                   return Card(
-                    elevation: 1, margin: const EdgeInsets.symmetric(vertical: 4, horizontal: 8),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    elevation: 0,
+                    color: c.surface,
+                    margin: const EdgeInsets.symmetric(vertical: 4, horizontal: 8),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppTheme.radiusCard), side: BorderSide(color: c.border, width: 1)),
                     child: ListTile(
-                      leading: Badge(isLabelVisible: isClientSender && unreadCount > 0, label: Text(unreadCount.toString()), child: CircleAvatar(backgroundColor: Colors.blue[50], child: Icon(Icons.person, color: Colors.blue[700]))),
-                      title: Text(displayName, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)), 
-                      subtitle: Text(data['last_message'] ?? 'Нет сообщений', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Colors.grey[600])),
+                      leading: Badge(
+                        isLabelVisible: isClientSender && unreadCount > 0,
+                        backgroundColor: c.danger,
+                        label: Text(unreadCount.toString()),
+                        child: Container(
+                          width: 42,
+                          height: 42,
+                          decoration: BoxDecoration(
+                            color: c.accent.withOpacity(0.14),
+                            shape: BoxShape.circle,
+                            border: Border.all(color: c.accent.withOpacity(0.3)),
+                          ),
+                          child: Icon(Icons.person_outline, color: c.accentText),
+                        ),
+                      ),
+                      title: Text(displayName, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15.5, color: c.textPrimary)),
+                      subtitle: Text(data['last_message'] ?? 'Нет сообщений', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: c.textSecondary)),
                       trailing: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          if (isAdmin) IconButton(icon: const Icon(Icons.delete_outline, color: Colors.red), onPressed: () => _deleteChat(rooms[i].id)),
-                          const Icon(Icons.chevron_right, color: Colors.blueGrey),
+                          if (isAdmin) IconButton(icon: Icon(Icons.delete_outline, color: c.danger), onPressed: () => _deleteChat(rooms[i].id)),
+                          Icon(Icons.chevron_right_rounded, color: c.textSecondary),
                         ],
                       ),
                       onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => PrivateChatScreen(roomId: rooms[i].id, targetName: displayName))),
@@ -290,11 +309,13 @@ class _TeamChatsListScreenState extends State<TeamChatsListScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final c = context.appColors;
     bool isAdmin = _myRole == 'Владелец' || _myRole == 'admin';
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Чат команды'), backgroundColor: Colors.orange[600], foregroundColor: Colors.white),
-      floatingActionButton: FloatingActionButton(onPressed: _showCreateGroupDialog, backgroundColor: Colors.orange[600], foregroundColor: Colors.white, child: const Icon(Icons.group_add)),
+      backgroundColor: c.background,
+      appBar: AppBar(title: const Text('Чат команды')),
+      floatingActionButton: FloatingActionButton(onPressed: _showCreateGroupDialog, backgroundColor: c.accent, foregroundColor: Colors.white, child: const Icon(Icons.group_add_outlined)),
       body: ResponsiveBody(
         preset: ResponsivePreset.list,
         child: StreamBuilder<QuerySnapshot>(
@@ -312,23 +333,37 @@ class _TeamChatsListScreenState extends State<TeamChatsListScreen> {
                 padding: EdgeInsets.only(top: 8.0, left: 8.0, right: 8.0, bottom: MediaQuery.of(context).padding.bottom + 80),
                 children: [
                   if (groups.isNotEmpty) ...[
-                    Padding(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8), child: Text('ГРУППЫ', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.blueGrey[400], fontSize: 12))),
+                    Padding(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8), child: Text('ГРУППЫ', style: TextStyle(fontWeight: FontWeight.bold, color: c.textSecondary, fontSize: 12))),
                     ...groups.map((g) {
                       final data = g.data() as Map<String, dynamic>;
                       int unreadCount = data['unread_count'] as int? ?? 0;
                       return Card(
-                        elevation: 1, margin: const EdgeInsets.symmetric(vertical: 4, horizontal: 8), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        elevation: 0,
+                        color: c.surface,
+                        margin: const EdgeInsets.symmetric(vertical: 4, horizontal: 8),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppTheme.radiusCard), side: BorderSide(color: c.border)),
                         child: ListTile(
-                          leading: Badge(isLabelVisible: data['last_sender'] != _myPhone && unreadCount > 0, label: Text(unreadCount.toString()), child: CircleAvatar(backgroundColor: Colors.orange[800], child: const Icon(Icons.group, color: Colors.white))),
-                          title: Text(data['group_name'] ?? 'Группа', style: const TextStyle(fontWeight: FontWeight.bold)), subtitle: Text(data['last_message'] ?? '', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Colors.grey[600])),
-                          trailing: Row(mainAxisSize: MainAxisSize.min, children: [if (isAdmin) IconButton(icon: const Icon(Icons.delete_outline, color: Colors.red), onPressed: () => _deleteChat(g.id)), const Icon(Icons.chevron_right, color: Colors.blueGrey)]),
+                          leading: Badge(
+                            isLabelVisible: data['last_sender'] != _myPhone && unreadCount > 0,
+                            backgroundColor: c.danger,
+                            label: Text(unreadCount.toString()),
+                            child: Container(
+                              width: 42,
+                              height: 42,
+                              decoration: BoxDecoration(color: c.accent.withOpacity(0.14), shape: BoxShape.circle, border: Border.all(color: c.accent.withOpacity(0.3))),
+                              child: Icon(Icons.group_outlined, color: c.accentText),
+                            ),
+                          ),
+                          title: Text(data['group_name'] ?? 'Группа', style: TextStyle(fontWeight: FontWeight.bold, color: c.textPrimary)),
+                          subtitle: Text(data['last_message'] ?? '', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: c.textSecondary)),
+                          trailing: Row(mainAxisSize: MainAxisSize.min, children: [if (isAdmin) IconButton(icon: Icon(Icons.delete_outline, color: c.danger), onPressed: () => _deleteChat(g.id)), Icon(Icons.chevron_right_rounded, color: c.textSecondary)]),
                           onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => PrivateChatScreen(roomId: g.id, targetName: data['group_name'] ?? 'Группа'))),
                         ),
                       );
                     }),
                   ],
                   if (employees.isNotEmpty) ...[
-                    Padding(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8), child: Text('ЛИЧНЫЕ ЧАТЫ', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.blueGrey[400], fontSize: 12))),
+                    Padding(padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8), child: Text('ЛИЧНЫЕ ЧАТЫ', style: TextStyle(fontWeight: FontWeight.bold, color: c.textSecondary, fontSize: 12))),
                     ...employees.map((e) {
                       final data = e.data() as Map<String, dynamic>;
                       String empPhone = data['phone'] ?? '';
@@ -342,11 +377,25 @@ class _TeamChatsListScreenState extends State<TeamChatsListScreen> {
                             unreadCount = roomData['unread_count'] as int? ?? 0; isOtherSender = roomData['last_sender'] != _myPhone; lastMsg = roomData['last_message'] ?? 'Начать переписку';
                           }
                           return Card(
-                            elevation: 1, margin: const EdgeInsets.symmetric(vertical: 4, horizontal: 8), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                            elevation: 0,
+                            color: c.surface,
+                            margin: const EdgeInsets.symmetric(vertical: 4, horizontal: 8),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppTheme.radiusCard), side: BorderSide(color: c.border)),
                             child: ListTile(
-                              leading: Badge(isLabelVisible: isOtherSender && unreadCount > 0, label: Text(unreadCount.toString()), child: const CircleAvatar(backgroundColor: Colors.orange, child: Icon(Icons.person, color: Colors.white))),
-                              title: Text(data['name'] ?? 'Сотрудник', style: const TextStyle(fontWeight: FontWeight.bold)), subtitle: Text(lastMsg, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Colors.grey[600])),
-                              trailing: Row(mainAxisSize: MainAxisSize.min, children: [if (isAdmin && roomSnapshot.hasData && roomSnapshot.data!.exists) IconButton(icon: const Icon(Icons.delete_outline, color: Colors.red), onPressed: () => _deleteChat(roomId)), const Icon(Icons.chevron_right, color: Colors.blueGrey)]),
+                              leading: Badge(
+                                isLabelVisible: isOtherSender && unreadCount > 0,
+                                backgroundColor: c.danger,
+                                label: Text(unreadCount.toString()),
+                                child: Container(
+                                  width: 42,
+                                  height: 42,
+                                  decoration: BoxDecoration(color: c.surfaceSubtle, shape: BoxShape.circle, border: Border.all(color: c.border)),
+                                  child: Icon(Icons.person_outline, color: c.accentText),
+                                ),
+                              ),
+                              title: Text(data['name'] ?? 'Сотрудник', style: TextStyle(fontWeight: FontWeight.bold, color: c.textPrimary)),
+                              subtitle: Text(lastMsg, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: c.textSecondary)),
+                              trailing: Row(mainAxisSize: MainAxisSize.min, children: [if (isAdmin && roomSnapshot.hasData && roomSnapshot.data!.exists) IconButton(icon: Icon(Icons.delete_outline, color: c.danger), onPressed: () => _deleteChat(roomId)), Icon(Icons.chevron_right_rounded, color: c.textSecondary)]),
                               onTap: () => _startChatWithEmployee(context, empPhone, data['name'] ?? 'Сотрудник'),
                             ),
                           );

@@ -1,3 +1,4 @@
+import '../theme/app_theme.dart';
 import 'dart:io';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
@@ -143,9 +144,9 @@ class _PrivateChatScreenState extends State<PrivateChatScreen> {
               ),
               if (isMobile)
                 ListTile(
-                  leading: const CircleAvatar(
-                    backgroundColor: Colors.teal,
-                    child: Icon(Icons.camera_alt, color: Colors.white),
+                  leading: CircleAvatar(
+                    backgroundColor: context.appColors.accent,
+                    child: const Icon(Icons.camera_alt, color: Colors.white),
                   ),
                   title: const Text('Сделать фото'),
                   subtitle: const Text('Камера устройства'),
@@ -725,23 +726,26 @@ class _PrivateChatScreenState extends State<PrivateChatScreen> {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final c = context.appColors;
     final canSend =
         !_isSendingAction && (_controller.text.trim().isNotEmpty || _pendingAttachment != null);
 
     return Scaffold(
-      backgroundColor: isDark ? Colors.grey[900] : Colors.grey[100],
+      backgroundColor: c.background,
       appBar: AppBar(
-        backgroundColor: isDark ? Colors.black : Colors.blueGrey[900],
-        foregroundColor: Colors.white,
         title: _isSearching
             ? TextField(
                 controller: _searchController,
                 autofocus: true,
-                style: const TextStyle(color: Colors.white),
-                decoration: const InputDecoration(
+                style: TextStyle(color: c.textPrimary),
+                decoration: InputDecoration(
                   hintText: 'Поиск по сообщениям...',
-                  hintStyle: TextStyle(color: Colors.white54),
+                  hintStyle: TextStyle(color: c.textSecondary),
+                  filled: false,
                   border: InputBorder.none,
+                  enabledBorder: InputBorder.none,
+                  focusedBorder: InputBorder.none,
+                  contentPadding: EdgeInsets.zero,
                 ),
                 onChanged: (val) =>
                     setState(() => _searchQuery = val.trim().toLowerCase()),
@@ -914,14 +918,8 @@ class _PrivateChatScreenState extends State<PrivateChatScreen> {
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 8.0, vertical: 8.0),
               decoration: BoxDecoration(
-                color: Theme.of(context).cardColor,
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withOpacity(isDark ? 0.3 : 0.05),
-                    blurRadius: 5,
-                    offset: const Offset(0, -2),
-                  ),
-                ],
+                color: c.surface,
+                border: Border(top: BorderSide(color: c.border, width: 1)),
               ),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -933,7 +931,7 @@ class _PrivateChatScreenState extends State<PrivateChatScreen> {
                       IconButton(
                         icon: Icon(
                           Icons.attach_file,
-                          color: isDark ? Colors.grey[400] : Colors.grey[600],
+                          color: c.textSecondary,
                         ),
                         tooltip: 'Прикрепить фото или документ',
                         onPressed: _showAttachmentPicker,
@@ -941,23 +939,26 @@ class _PrivateChatScreenState extends State<PrivateChatScreen> {
                       Expanded(
                         child: TextField(
                           controller: _controller,
-                          style: TextStyle(
-                            color: isDark ? Colors.white : Colors.black87,
-                          ),
+                          style: TextStyle(color: c.textPrimary),
                           decoration: InputDecoration(
                             hintText: _pendingAttachment != null
                                 ? 'Подпись к файлу...'
                                 : 'Сообщение...',
-                            hintStyle: TextStyle(
-                              color: isDark ? Colors.white54 : Colors.grey,
-                            ),
+                            hintStyle: TextStyle(color: c.textSecondary),
                             border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(24),
-                              borderSide: BorderSide.none,
+                              borderRadius: BorderRadius.circular(22),
+                              borderSide: BorderSide(color: c.border),
+                            ),
+                            enabledBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(22),
+                              borderSide: BorderSide(color: c.border),
+                            ),
+                            focusedBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(22),
+                              borderSide: BorderSide(color: c.accent, width: 1.4),
                             ),
                             filled: true,
-                            fillColor:
-                                isDark ? Colors.grey[800] : Colors.grey[200],
+                            fillColor: c.surfaceSubtle,
                             contentPadding: const EdgeInsets.symmetric(
                               horizontal: 16,
                               vertical: 10,
@@ -973,11 +974,15 @@ class _PrivateChatScreenState extends State<PrivateChatScreen> {
                       Container(
                         margin: const EdgeInsets.only(bottom: 2),
                         decoration: BoxDecoration(
-                          color: canSend ? Colors.blue[600] : Colors.grey[400],
+                          color: canSend ? c.accent : c.surfaceSubtle,
                           shape: BoxShape.circle,
+                          border: canSend ? null : Border.all(color: c.border),
                         ),
                         child: IconButton(
-                          icon: const Icon(Icons.send, color: Colors.white),
+                          icon: Icon(
+                            Icons.send_rounded,
+                            color: canSend ? Colors.white : c.textSecondary,
+                          ),
                           onPressed: canSend ? _sendMessage : null,
                         ),
                       ),

@@ -1,3 +1,4 @@
+import '../theme/app_theme.dart';
 import '../widgets/responsive_layout.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
@@ -296,22 +297,20 @@ class _ShopCategoriesScreenState extends State<ShopCategoriesScreen> {
         }).toList()
           ..sort(_compareCats);
 
+        final c = context.appColors;
         return Scaffold(
-          backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+          backgroundColor: c.background,
           appBar: AppBar(
-            backgroundColor: isDark ? Colors.grey[900] : Colors.blueGrey[900],
-            foregroundColor: Colors.white,
-            title: const Text('Категории магазина',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+            title: const Text('Категории магазина'),
           ),
           floatingActionButton: FloatingActionButton.extended(
             onPressed: () =>
                 _showCategoryDialog(rootCategories: rootDocs),
-            backgroundColor: Colors.blueGrey[800],
-            icon: const Icon(Icons.add, color: Colors.white),
+            backgroundColor: c.accent,
+            foregroundColor: Colors.white,
+            icon: const Icon(Icons.add),
             label: const Text('Добавить',
-                style: TextStyle(
-                    color: Colors.white, fontWeight: FontWeight.bold)),
+                style: TextStyle(fontWeight: FontWeight.bold)),
           ),
           body: ResponsiveBody(
         preset: ResponsivePreset.list,

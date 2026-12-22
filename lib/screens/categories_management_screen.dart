@@ -1,3 +1,4 @@
+import '../theme/app_theme.dart';
 import '../widgets/responsive_layout.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -154,15 +155,14 @@ class CategoriesManagementScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
+    final c = context.appColors;
     return Scaffold(
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+      backgroundColor: c.background,
       appBar: AppBar(
-        backgroundColor: isDark ? Colors.grey[900] : Colors.blueGrey[900],
-        foregroundColor: Colors.white,
-        title: const Text('Управление категориями', style: TextStyle(fontSize: 16)),
+        title: const Text('Управление категориями'),
       ),
       floatingActionButton: FloatingActionButton.extended(
-        backgroundColor: Colors.orange[600],
+        backgroundColor: c.accent,
         foregroundColor: Colors.white,
         onPressed: () => _addDirection(context),
         icon: const Icon(Icons.add),

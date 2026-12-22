@@ -1,3 +1,4 @@
+import '../theme/app_theme.dart';
 import '../widgets/responsive_layout.dart';
 import 'dart:io';
 import 'dart:convert';
@@ -190,20 +191,17 @@ class _ContentManagerScreenState extends State<ContentManagerScreen> {
                     SwitchListTile(
                       title: Text('Разрешить лайки', style: TextStyle(color: isDark ? Colors.white : Colors.black87)),
                       value: allowLikes,
-                      activeColor: Colors.redAccent,
                       onChanged: (val) => setSheetState(() => allowLikes = val),
                     ),
                     SwitchListTile(
                       title: Text('Разрешить комментарии', style: TextStyle(color: isDark ? Colors.white : Colors.black87)),
                       value: allowComments,
-                      activeColor: Colors.blueAccent,
                       onChanged: (val) => setSheetState(() => allowComments = val),
                     ),
                     SwitchListTile(
                       title: Text('Разрешить делиться ссылкой', style: TextStyle(color: isDark ? Colors.white : Colors.black87)),
                       subtitle: const Text('Важно для конкурсов!', style: TextStyle(fontSize: 12)),
                       value: allowSharing,
-                      activeColor: Colors.green,
                       onChanged: (val) => setSheetState(() => allowSharing = val),
                     ),
 
@@ -213,7 +211,6 @@ class _ContentManagerScreenState extends State<ContentManagerScreen> {
                     SwitchListTile(
                       title: Text('Прикрепить опрос', style: TextStyle(fontWeight: FontWeight.bold, color: isDark ? Colors.white : Colors.black87)),
                       value: hasPoll,
-                      activeColor: Colors.deepPurple,
                       onChanged: (val) => setSheetState(() => hasPoll = val),
                     ),
 
@@ -403,18 +400,18 @@ class _ContentManagerScreenState extends State<ContentManagerScreen> {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
+    final c = context.appColors;
     return Scaffold(
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+      backgroundColor: c.background,
       appBar: AppBar(
-        backgroundColor: isDark ? Colors.grey[900] : Colors.blueGrey[900],
-        foregroundColor: Colors.white,
-        title: const Text('Контент-Менеджер', style: TextStyle(fontSize: 18)),
+        title: const Text('Контент-Менеджер'),
       ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _showCreatePostDialog,
-        backgroundColor: Colors.pink[600],
-        icon: const Icon(Icons.add_box, color: Colors.white),
-        label: const Text('Создать пост', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+        backgroundColor: c.accent,
+        foregroundColor: Colors.white,
+        icon: const Icon(Icons.add_box_outlined),
+        label: const Text('Создать пост', style: TextStyle(fontWeight: FontWeight.bold)),
       ),
       body: ResponsiveBody(
         preset: ResponsivePreset.list,
@@ -568,10 +565,9 @@ class _ContentManagerScreenState extends State<ContentManagerScreen> {
                             children: [
                               Switch(
                                 value: isActive,
-                                activeColor: Colors.green,
                                 onChanged: (val) => _togglePostActiveStatus(doc.id, isActive),
                               ),
-                              Text(isActive ? 'Активен' : 'Скрыт', style: TextStyle(color: isActive ? Colors.green : Colors.grey, fontWeight: FontWeight.bold, fontSize: 12)),
+                              Text(isActive ? 'Активен' : 'Скрыт', style: TextStyle(color: isActive ? c.accentText : c.textSecondary, fontWeight: FontWeight.bold, fontSize: 12)),
                             ],
                           ),
                           IconButton(
