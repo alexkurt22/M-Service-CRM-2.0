@@ -209,6 +209,10 @@ class _StoreManagementScreenState extends State<StoreManagementScreen> {
 
     if (confirm != true) return;
     try {
+      final driveIds = MediaService.extractDriveFileIds(data);
+      if (driveIds.isNotEmpty) {
+        await MediaService.enqueueDriveDeletes(driveIds, source: 'products');
+      }
       await FirebaseFirestore.instance
           .collection('products')
           .doc(doc.id)
@@ -1462,10 +1466,21 @@ class _ProductEditorSheetState extends State<_ProductEditorSheet> {
         payload['created_at'] = FieldValue.serverTimestamp();
         await FirebaseFirestore.instance.collection('products').add(payload);
       } else {
+        final prevData =
+            widget.existingDoc!.data() as Map<String, dynamic>?;
+        final oldDriveIds = MediaService.extractDriveFileIds(prevData);
+        final removedDriveIds =
+            oldDriveIds.where((id) => !finalDriveIds.contains(id)).toList();
         await FirebaseFirestore.instance
             .collection('products')
             .doc(widget.existingDoc!.id)
             .update(payload);
+        if (removedDriveIds.isNotEmpty) {
+          await MediaService.enqueueDriveDeletes(
+            removedDriveIds,
+            source: 'products_edit',
+          );
+        }
       }
 
       if (mounted) {

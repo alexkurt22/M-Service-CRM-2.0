@@ -232,6 +232,11 @@ class _MyAppState extends State<MyApp> {
       navigatorKey.currentState?.push(MaterialPageRoute(
           builder: (_) => const OrdersScreen(
               status: 'awaiting_approval', title: 'Ожидают ответа')));
+    } else if (type == 'order_canceled') {
+      if (!hasPerm('view_all_orders') && !hasPerm('view_own_orders')) return;
+      navigatorKey.currentState?.push(MaterialPageRoute(
+          builder: (_) => const OrdersScreen(
+              status: 'canceled', title: 'Отменённые заказы')));
     } else if (type == 'new_order') {
       if (!hasPerm('view_all_orders')) return;
       navigatorKey.currentState?.push(MaterialPageRoute(

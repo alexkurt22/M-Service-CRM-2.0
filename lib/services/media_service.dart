@@ -419,4 +419,72 @@ class MediaService {
           : 'На устройстве нет приложения для открытия этого файла');
     }
   }
+
+  /// Извлекает все известные ID файлов Google Drive из документа Firestore.
+  static Set<String> extractDriveFileIds(Map<String, dynamic>? data) {
+    final result = <String>{};
+    if (data == null || data.isEmpty) return result;
+
+    void addCandidate(dynamic raw) {
+      if (raw == null) return;
+      final value = raw.toString().trim();
+      if (value.isNotEmpty && value != 'null') {
+        result.add(value);
+      }
+    }
+
+    addCandidate(data['drive_file_id']);
+    addCandidate(data['image_drive_id']);
+    addCandidate(data['photo_drive_id']);
+    addCandidate(data['attachment_drive_id']);
+
+    final listFields = [data['drive_file_ids'], data['image_drive_ids']];
+    for (final rawList in listFields) {
+      if (rawList is Iterable) {
+        for (final item in rawList) {
+          addCandidate(item);
+        }
+      }
+    }
+
+    return result;
+  }
+
+  /// Ставит файлы Google Drive в очередь на безопасное удаление серверным воркером
+  /// (коллекция `media_deletes`, пачками по 400 документов).
+  static Future<int> enqueueDriveDeletes(
+    Iterable<String?> fileIds, {
+    String source = 'crm',
+  }) async {
+    final uniqueIds = <String>{};
+    for (final raw in fileIds) {
+      if (raw == null) continue;
+      final trimmed = raw.trim();
+      if (trimmed.isNotEmpty && trimmed != 'null') {
+        uniqueIds.add(trimmed);
+      }
+    }
+    if (uniqueIds.isEmpty) return 0;
+
+    final db = FirebaseFirestore.instance;
+    final list = uniqueIds.toList();
+    const int chunkSize = 400;
+
+    for (int i = 0; i < list.length; i += chunkSize) {
+      final end = (i + chunkSize < list.length) ? i + chunkSize : list.length;
+      final batch = db.batch();
+      for (int j = i; j < end; j++) {
+        final ref = db.collection('media_deletes').doc();
+        batch.set(ref, {
+          'drive_file_id': list[j],
+          'source': source,
+          'status': 'pending',
+          'created_at': FieldValue.serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    }
+
+    return list.length;
+  }
 }

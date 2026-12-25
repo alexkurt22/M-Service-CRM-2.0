@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../services/media_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/chat_helper.dart';
 import '../utils/phone_helper.dart';
@@ -164,14 +165,42 @@ class _ChatsHubScreenState extends State<ChatsHubScreen>
     );
 
     if (confirm == true) {
-      await FirebaseFirestore.instance
-          .collection('chat_rooms')
-          .doc(roomId)
-          .delete();
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Чат удалён')),
-        );
+      try {
+        final db = FirebaseFirestore.instance;
+        final roomRef = db.collection('chat_rooms').doc(roomId);
+        final driveIds = <String>{};
+
+        // Удаляем подколлекцию сообщений чанками по 400 и собираем Drive-файлы
+        while (true) {
+          final msgSnap = await roomRef.collection('messages').limit(400).get();
+          if (msgSnap.docs.isEmpty) break;
+          final batch = db.batch();
+          for (final msgDoc in msgSnap.docs) {
+            driveIds.addAll(MediaService.extractDriveFileIds(msgDoc.data()));
+            batch.delete(msgDoc.reference);
+          }
+          await batch.commit();
+        }
+
+        if (driveIds.isNotEmpty) {
+          await MediaService.enqueueDriveDeletes(driveIds, source: 'chat_rooms');
+        }
+
+        await roomRef.delete();
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Чат, сообщения и медиафайлы удалены')),
+          );
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Ошибка удаления чата: $e'),
+              backgroundColor: context.appColors.danger,
+            ),
+          );
+        }
       }
     }
   }
