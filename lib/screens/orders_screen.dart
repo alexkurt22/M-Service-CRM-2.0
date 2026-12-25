@@ -26,7 +26,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
 
-  String _myPhone = 'admin';
+  String _myPhone = '';
   String _myRole = 'Сотрудник';
   List<dynamic> _myPermissions = [];
   bool _isLoadingUser = true;
@@ -39,9 +39,9 @@ class _OrdersScreenState extends State<OrdersScreen> {
 
   Future<void> _loadUserData() async {
     final prefs = await SharedPreferences.getInstance();
-    final phone = prefs.getString('employee_phone') ?? 'admin';
+    final phone = (prefs.getString('employee_phone') ?? '').trim();
 
-    if (phone != 'admin') {
+    if (phone.isNotEmpty) {
       try {
         final doc = await FirebaseFirestore.instance
             .collection('employees')
@@ -52,8 +52,6 @@ class _OrdersScreenState extends State<OrdersScreen> {
           _myPermissions = (doc.data()?['permissions'] as List<dynamic>?) ?? [];
         }
       } catch (_) {}
-    } else {
-      _myRole = 'admin';
     }
 
     if (mounted) {
@@ -65,7 +63,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
   }
 
   bool _hasPermission(String permission) {
-    if (_myRole == 'Владелец' || _myRole == 'admin') return true;
+    if (_myRole == 'Владелец') return true;
     return _myPermissions.contains(permission);
   }
 
@@ -274,7 +272,9 @@ class _OrdersScreenState extends State<OrdersScreen> {
           return bTime.compareTo(aTime);
         });
 
-        return ListView.builder(
+        return SafeArea(
+          top: false,
+          child: ListView.builder(
           padding: EdgeInsets.only(
             top: 12.0,
             left: 12.0,
@@ -646,6 +646,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
               ),
             );
           },
+        ),
         );
       },
     );

@@ -75,18 +75,20 @@ class _PrivateChatScreenState extends State<PrivateChatScreen> {
 
   Future<void> _loadMyData() async {
     final prefs = await SharedPreferences.getInstance();
-    final phone = prefs.getString('employee_phone') ?? 'admin';
+    final phone = (prefs.getString('employee_phone') ?? '').trim();
     if (mounted) setState(() => _myPhone = phone);
 
-    try {
-      final doc = await FirebaseFirestore.instance
-          .collection('employees')
-          .doc(phone)
-          .get();
-      if (doc.exists && mounted) {
-        setState(() => _myName = doc.data()?['name'] ?? 'Сотрудник');
-      }
-    } catch (_) {}
+    if (phone.isNotEmpty) {
+      try {
+        final doc = await FirebaseFirestore.instance
+            .collection('employees')
+            .doc(phone)
+            .get();
+        if (doc.exists && mounted) {
+          setState(() => _myName = (doc.data()?['name'] ?? 'Сотрудник').toString());
+        }
+      } catch (_) {}
+    }
 
     if (_isClientChat) {
       try {
@@ -272,9 +274,10 @@ class _PrivateChatScreenState extends State<PrivateChatScreen> {
           : (attachment.isImage ? '📷 Фотография' : '📎 ${attachment.fileName}');
       final displayText = text.isNotEmpty ? text : fallbackLabel;
 
+      final senderPhone = (_myPhone ?? '').trim();
       final msgData = <String, dynamic>{
         'text': displayText,
-        'sender_phone': _myPhone ?? 'admin',
+        'sender_phone': senderPhone,
         'sender_name': _myName,
         'created_at': FieldValue.serverTimestamp(),
         'is_read': false,
@@ -297,7 +300,7 @@ class _PrivateChatScreenState extends State<PrivateChatScreen> {
         'last_message': displayText,
         'last_message_time': FieldValue.serverTimestamp(),
         'unread_count': FieldValue.increment(1),
-        'last_sender': _myPhone ?? 'admin',
+        'last_sender': senderPhone,
       });
 
       if (attachment != null) {

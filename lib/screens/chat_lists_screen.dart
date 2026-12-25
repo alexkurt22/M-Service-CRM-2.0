@@ -16,7 +16,7 @@ class ClientChatsListScreen extends StatefulWidget {
 }
 
 class _ClientChatsListScreenState extends State<ClientChatsListScreen> {
-  String _myPhone = 'admin';
+  String _myPhone = '';
   String _myRole = 'Сотрудник';
 
   @override
@@ -27,12 +27,13 @@ class _ClientChatsListScreenState extends State<ClientChatsListScreen> {
 
   Future<void> _loadMyData() async {
     final prefs = await SharedPreferences.getInstance();
-    final phone = prefs.getString('employee_phone') ?? 'admin';
-    setState(() => _myPhone = phone);
+    final phone = (prefs.getString('employee_phone') ?? '').trim();
+    if (mounted) setState(() => _myPhone = phone);
+    if (phone.isEmpty) return;
 
     final doc = await FirebaseFirestore.instance.collection('employees').doc(phone).get();
     if (doc.exists && mounted) {
-      setState(() => _myRole = doc.data()?['role'] ?? 'Сотрудник');
+      setState(() => _myRole = (doc.data()?['role'] ?? 'Сотрудник').toString());
     }
   }
 
@@ -181,7 +182,7 @@ class TeamChatsListScreen extends StatefulWidget {
 }
 
 class _TeamChatsListScreenState extends State<TeamChatsListScreen> {
-  String _myPhone = 'admin';
+  String _myPhone = '';
   String _myRole = 'Сотрудник';
 
   @override
@@ -192,12 +193,13 @@ class _TeamChatsListScreenState extends State<TeamChatsListScreen> {
 
   Future<void> _loadMyData() async {
     final prefs = await SharedPreferences.getInstance();
-    final phone = prefs.getString('employee_phone') ?? 'admin';
+    final phone = (prefs.getString('employee_phone') ?? '').trim();
     if (mounted) setState(() => _myPhone = phone);
-    
+    if (phone.isEmpty) return;
+
     final doc = await FirebaseFirestore.instance.collection('employees').doc(phone).get();
     if (doc.exists && mounted) {
-      setState(() => _myRole = doc.data()?['role'] ?? 'Сотрудник');
+      setState(() => _myRole = (doc.data()?['role'] ?? 'Сотрудник').toString());
     }
   }
 

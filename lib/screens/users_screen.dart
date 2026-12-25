@@ -268,8 +268,11 @@ class _UsersScreenState extends State<UsersScreen> {
                     child: Text('Отмена', style: TextStyle(color: context.appColors.textSecondary)),
                   ),
                 ElevatedButton(
-                  style: ElevatedButton.styleFrom(backgroundColor: warningMessage.isNotEmpty ? context.appColors.textSecondary : context.appColors.textSecondary),
-                  onPressed: (isSaving || warningMessage.isNotEmpty) ? null : () async {
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: context.appColors.accent,
+                    foregroundColor: Colors.white,
+                  ),
+                  onPressed: (isSaving || isChecking || warningMessage.isNotEmpty) ? null : () async {
                     final name = nameController.text.trim();
                     final normalizedPhone = normalizeTmPhone(phoneController.text.trim());
 
@@ -379,8 +382,10 @@ class _UsersScreenState extends State<UsersScreen> {
           );
         }
 
-        return ListView.builder(
-          padding: EdgeInsets.only(bottom: MediaQuery.of(context).padding.bottom + 80, top: 12, left: 12, right: 12),
+        return SafeArea(
+          top: false,
+          child: ListView.builder(
+          padding: EdgeInsets.only(bottom: MediaQuery.of(context).padding.bottom + 96, top: 12, left: 12, right: 12),
           itemCount: docs.length,
           itemBuilder: (context, index) {
             final doc = docs[index];
@@ -479,18 +484,43 @@ class _UsersScreenState extends State<UsersScreen> {
                         color: isActive ? Colors.green : (isRejected ? Colors.red : (isOfflineTab ? context.appColors.textSecondary : context.appColors.warning)),
                       ),
                     ),
-                    title: RichText(
-                      text: TextSpan(
-                        text: name,
-                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: context.appColors.textPrimary),
-                        children: [
-                          if (hasDeletedApp)
-                            const TextSpan(
-                              text: ' (Удалил App)',
-                              style: TextStyle(color: Colors.red, fontSize: 12, fontWeight: FontWeight.normal),
+                    title: Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(
+                          name,
+                          style: TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 16,
+                            color: context.appColors.textPrimary,
+                          ),
+                        ),
+                        if (hasDeletedApp)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: context.appColors.danger.withOpacity(0.12),
+                              borderRadius: BorderRadius.circular(6),
+                              border: Border.all(
+                                color:
+                                    context.appColors.danger.withOpacity(0.35),
+                              ),
                             ),
-                        ]
-                      )
+                            child: Text(
+                              'Удалил App',
+                              maxLines: 1,
+                              softWrap: false,
+                              style: TextStyle(
+                                color: context.appColors.danger,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                      ],
                     ),
                     subtitle: Padding(
                       padding: const EdgeInsets.only(top: 8.0),
@@ -556,6 +586,7 @@ class _UsersScreenState extends State<UsersScreen> {
               ),
             );
           },
+        ),
         );
       },
     );

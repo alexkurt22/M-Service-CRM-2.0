@@ -19,12 +19,61 @@ class _OfflineOrderScreenState extends State<OfflineOrderScreen> {
   final TextEditingController _addressController = TextEditingController();
   final TextEditingController _issueController = TextEditingController();
 
-  bool _isLoading = false; 
+  static const String _defaultCategory = 'Компьютерная техника';
+
+  bool _isLoading = false;
+  List<String> _categories = [_defaultCategory];
+  Map<String, List<String>> _subCategoriesByDir = {};
+  String _selectedCategory = _defaultCategory;
+  String? _selectedSubCategory;
 
   // Переменные для умного поиска клиента по номеру
   List<DocumentSnapshot> _suggestedClients = [];
   bool _isSearchingClient = false;
   bool _isClientSelectedFromDb = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadCategories();
+  }
+
+  Future<void> _loadCategories() async {
+    try {
+      final doc = await FirebaseFirestore.instance
+          .collection('settings')
+          .doc('categories_v2')
+          .get();
+      if (!doc.exists || doc.data() == null) return;
+
+      final raw = doc.data()!;
+      final Map<String, List<String>> parsed = {};
+      raw.forEach((key, value) {
+        final cleanKey = key.trim();
+        if (cleanKey.isNotEmpty && value is List) {
+          final subs = value
+              .map((e) => e.toString().trim())
+              .where((e) => e.isNotEmpty)
+              .toList()
+            ..sort();
+          parsed[cleanKey] = subs;
+        }
+      });
+
+      if (parsed.isEmpty || !mounted) return;
+      final dirs = parsed.keys.toList()..sort();
+      setState(() {
+        _categories = dirs;
+        _subCategoriesByDir = parsed;
+        if (!_categories.contains(_selectedCategory)) {
+          _selectedCategory = _categories.first;
+          _selectedSubCategory = null;
+        }
+      });
+    } catch (_) {
+      // При ошибке сети остаётся базовая категория по умолчанию
+    }
+  }
 
   @override
   void dispose() {
@@ -56,12 +105,13 @@ class _OfflineOrderScreenState extends State<OfflineOrderScreen> {
           .limit(5)
           .get();
 
+      if (!mounted) return;
       setState(() {
         _suggestedClients = querySnapshot.docs;
         _isSearchingClient = false;
       });
     } catch (e) {
-      setState(() => _isSearchingClient = false);
+      if (mounted) setState(() => _isSearchingClient = false);
     }
   }
 
@@ -98,12 +148,18 @@ class _OfflineOrderScreenState extends State<OfflineOrderScreen> {
     String problemDesc = _issueController.text.trim();
 
     try {
+      final String effectiveDeviceType =
+          (_selectedSubCategory != null && _selectedSubCategory!.isNotEmpty)
+              ? '$_selectedCategory • $_selectedSubCategory'
+              : _selectedCategory;
+
       // 1. Создаем сам заказ
       await FirebaseFirestore.instance.collection('orders').add({
         'client_name': clientName,
         'phone': finalPhone,
         if (clientAddress.isNotEmpty) 'address': clientAddress,
-        'device_type': 'Оффлайн заказ',
+        'category': _selectedCategory,
+        'device_type': effectiveDeviceType,
         'problem': problemDesc,
         'status': 'new',
         'created_at': FieldValue.serverTimestamp(),
@@ -179,7 +235,9 @@ class _OfflineOrderScreenState extends State<OfflineOrderScreen> {
         preset: ResponsivePreset.form,
         child: _isLoading
           ? const Center(child: CircularProgressIndicator())
-          : SingleChildScrollView(
+          : SafeArea(
+              top: false,
+              child: SingleChildScrollView(
               padding: EdgeInsets.only(
                 left: 16.0,
                 right: 16.0,
@@ -310,6 +368,65 @@ class _OfflineOrderScreenState extends State<OfflineOrderScreen> {
                       ),
                     ),
 
+                    const SizedBox(height: 16),
+
+                    // --- 2.7. КАТЕГОРИЯ ЗАЯВКИ (из settings/categories_v2) ---
+                    DropdownButtonFormField<String>(
+                      value: _categories.contains(_selectedCategory)
+                          ? _selectedCategory
+                          : _categories.first,
+                      decoration: InputDecoration(
+                        labelText: 'Категория заявки',
+                        prefixIcon: Icon(Icons.category_outlined,
+                            color: context.appColors.textSecondary),
+                        filled: true,
+                      ),
+                      items: _categories
+                          .map((cat) => DropdownMenuItem(
+                                value: cat,
+                                child: Text(cat),
+                              ))
+                          .toList(),
+                      onChanged: (val) {
+                        if (val == null) return;
+                        setState(() {
+                          _selectedCategory = val;
+                          _selectedSubCategory = null;
+                        });
+                      },
+                    ),
+                    if ((_subCategoriesByDir[_selectedCategory] ?? const [])
+                        .isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      DropdownButtonFormField<String?>(
+                        value: (_subCategoriesByDir[_selectedCategory] ??
+                                    const [])
+                                .contains(_selectedSubCategory)
+                            ? _selectedSubCategory
+                            : null,
+                        decoration: InputDecoration(
+                          labelText: 'Устройство / тип (необязательно)',
+                          prefixIcon: Icon(Icons.devices_other_outlined,
+                              color: context.appColors.textSecondary),
+                          filled: true,
+                        ),
+                        items: [
+                          const DropdownMenuItem<String?>(
+                            value: null,
+                            child: Text('Не уточнять'),
+                          ),
+                          ...(_subCategoriesByDir[_selectedCategory] ??
+                                  const [])
+                              .map((sub) => DropdownMenuItem<String?>(
+                                    value: sub,
+                                    child: Text(sub),
+                                  )),
+                        ],
+                        onChanged: (val) =>
+                            setState(() => _selectedSubCategory = val),
+                      ),
+                    ],
+
                     const SizedBox(height: 24),
 
                     // --- 3. ОПИСАНИЕ ---
@@ -341,6 +458,7 @@ class _OfflineOrderScreenState extends State<OfflineOrderScreen> {
                   ],
                 ),
               ),
+            ),
             ),
       ),
     );

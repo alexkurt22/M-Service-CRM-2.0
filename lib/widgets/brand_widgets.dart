@@ -358,6 +358,7 @@ class StatusBadge extends StatelessWidget {
           icon: Icons.check_circle_outline_rounded,
           compact: compact,
         );
+      case 'canceled':
       case 'cancelled':
         return StatusBadge(
           label: 'Отменён',

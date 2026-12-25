@@ -9,9 +9,8 @@ import '../services/windows_desktop_service.dart';
 import '../theme/app_theme.dart';
 import '../theme/brand_config.dart';
 import '../widgets/responsive_layout.dart';
-import 'categories_management_screen.dart'; 
-import 'catalog_editor_screen.dart'; 
-import 'employees_management_screen.dart'; 
+import 'categories_management_screen.dart';
+import 'employees_management_screen.dart';
 import 'bonus_distribution_screen.dart';
 import 'reviews_management_screen.dart'; 
 
@@ -52,11 +51,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _isSaving = false;
 
   bool get _isAdmin {
-    final lower = _userRole.toLowerCase();
     return _userRole == 'Владелец' ||
         _userRole == 'Администратор' ||
         _userRole == 'Менеджер' ||
-        lower == 'admin' ||
         _userPermissions.contains('manage_settings');
   }
 
@@ -747,21 +744,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       children: [
                         ListTile(
                           leading: Icon(Icons.category_outlined, color: c.accentText),
-                          title: Text('Категории устройств', style: TextStyle(fontWeight: FontWeight.w600, color: c.textPrimary)),
-                          subtitle: Text('Смартфон, Ноутбук и т.д.', style: TextStyle(color: c.textSecondary, fontSize: 12.5)),
+                          title: Text('Категории заявок', style: TextStyle(fontWeight: FontWeight.w600, color: c.textPrimary)),
+                          subtitle: Text('Компьютерная техника и доп. направления', style: TextStyle(color: c.textSecondary, fontSize: 12.5)),
                           trailing: Icon(Icons.chevron_right_rounded, color: c.textSecondary),
                           onTap: () {
                             Navigator.push(context, MaterialPageRoute(builder: (_) => const CategoriesManagementScreen()));
-                          },
-                        ),
-                        Divider(indent: 16, endIndent: 16, height: 1, color: c.border),
-                        ListTile(
-                          leading: Icon(Icons.monetization_on_outlined, color: c.accentText),
-                          title: Text('Прайс-лист услуг', style: TextStyle(fontWeight: FontWeight.w600, color: c.textPrimary)),
-                          subtitle: Text('Редактирование цен на услуги', style: TextStyle(color: c.textSecondary, fontSize: 12.5)),
-                          trailing: Icon(Icons.chevron_right_rounded, color: c.textSecondary),
-                          onTap: () {
-                            Navigator.push(context, MaterialPageRoute(builder: (_) => const CatalogEditorScreen()));
                           },
                         ),
                         Divider(indent: 16, endIndent: 16, height: 1, color: c.border),
@@ -995,24 +982,39 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             builder: (_) {
                               final int len = _inviteSmsTemplateController.text.length;
                               final int smsParts = len == 0 ? 1 : (len <= 70 ? 1 : ((len - 1) ~/ 67) + 1);
-                              return TextField(
-                                controller: _inviteSmsTemplateController,
-                                minLines: 2,
-                                maxLines: 4,
-                                onChanged: (_) => setState(() {}),
-                                style: TextStyle(color: c.textPrimary),
-                                decoration: InputDecoration(
-                                  labelText: 'Текст СМС-приглашения',
-                                  helperText:
-                                      'Используйте {amount} — вместо него подставится сумма бонусов. 1 СМС на кириллице = до 70 символов',
-                                  helperMaxLines: 3,
-                                  counterText: 'Символов: $len (≈ $smsParts СМС)',
-                                  counterStyle: TextStyle(
-                                    color: len > 70 ? c.warning : c.textSecondary,
-                                    fontWeight: len > 70 ? FontWeight.bold : FontWeight.normal,
+                              return Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  TextField(
+                                    controller: _inviteSmsTemplateController,
+                                    minLines: 2,
+                                    maxLines: 4,
+                                    onChanged: (_) => setState(() {}),
+                                    style: TextStyle(color: c.textPrimary),
+                                    decoration: InputDecoration(
+                                      labelText: 'Текст СМС-приглашения',
+                                      prefixIcon: Icon(Icons.sms_outlined, color: c.accentText),
+                                    ),
                                   ),
-                                  prefixIcon: Icon(Icons.sms_outlined, color: c.accentText),
-                                ),
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    'Используйте {amount} — вместо него подставится сумма бонусов. 1 СМС на кириллице = до 70 символов.',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: c.textSecondary,
+                                      height: 1.35,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    'Символов: $len (≈ $smsParts СМС)',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: len > 70 ? c.warning : c.textSecondary,
+                                      fontWeight: len > 70 ? FontWeight.bold : FontWeight.normal,
+                                    ),
+                                  ),
+                                ],
                               );
                             },
                           ),
@@ -1105,7 +1107,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             maxLines: 4,
                             style: TextStyle(color: c.textPrimary),
                             decoration: const InputDecoration(
-                              labelText: 'Доп. реквизиты (ИНН, р/с — для юрлиц)',
+                              labelText: 'Доп. реквизиты (ИНН, р/с)',
                               hintText: 'Оставьте пустым, если не нужно печатать в PDF',
                               alignLabelWithHint: true,
                               prefixIcon: Icon(Icons.description_outlined),

@@ -428,8 +428,10 @@ class _ContentManagerScreenState extends State<ContentManagerScreen> {
 
           final docs = snapshot.data!.docs;
 
-          return ListView.builder(
-            padding: EdgeInsets.only(top: 16, left: 16, right: 16, bottom: MediaQuery.of(context).padding.bottom + 80),
+          return SafeArea(
+            top: false,
+            child: ListView.builder(
+            padding: EdgeInsets.only(top: 16, left: 16, right: 16, bottom: MediaQuery.of(context).padding.bottom + 96),
             itemCount: docs.length,
             itemBuilder: (context, index) {
               final doc = docs[index];
@@ -573,6 +575,7 @@ class _ContentManagerScreenState extends State<ContentManagerScreen> {
                 ),
               );
             },
+          ),
           );
         },
       ),

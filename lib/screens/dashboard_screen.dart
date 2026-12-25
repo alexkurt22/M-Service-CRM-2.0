@@ -26,7 +26,6 @@ import 'admin_notes_screen.dart';
 import 'content_manager_screen.dart';
 import 'store_management_screen.dart';
 import 'cash_register_screen.dart';
-import 'marketing_screen.dart';
 import 'login_screen.dart';
 import 'company_editor_screen.dart';
 
@@ -38,7 +37,7 @@ class DashboardScreen extends StatefulWidget {
 }
 
 class _DashboardScreenState extends State<DashboardScreen> {
-  String _myPhone = 'admin';
+  String _myPhone = '';
   String _myRole = 'Сотрудник';
   List<dynamic> _myPermissions = [];
 
@@ -168,22 +167,25 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Future<void> _loadUserData() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final phone = prefs.getString('employee_phone') ?? 'admin';
+      final phone = (prefs.getString('employee_phone') ?? '').trim();
       if (mounted) {
         setState(() => _myPhone = phone);
       }
 
-      if (phone == 'admin') {
+      if (phone.isEmpty) {
+        if (_isLoggingOut) return;
+        _isLoggingOut = true;
+        _cancelAllSubscriptions();
         if (!kIsWeb && Platform.isWindows) {
-          windowsDesktopService.updateEmployeeContext(
-            phone: 'admin',
-            role: 'Владелец',
-            permissions: const [],
-          );
+          windowsDesktopService.stopEventListeners();
         }
-        if (!kIsWeb && !Platform.isWindows) {
-          await _initPushNotificationsOnce();
-          await _syncAdminTopicSubscription();
+        await _revokePushAccess('');
+        if (mounted) {
+          Navigator.pushAndRemoveUntil(
+            context,
+            MaterialPageRoute(builder: (_) => const LoginScreen()),
+            (route) => false,
+          );
         }
         return;
       }
@@ -203,6 +205,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
             if (!kIsWeb && Platform.isWindows) {
               windowsDesktopService.stopEventListeners();
             }
+            await _revokePushAccess(phone);
             await prefs.remove('employee_phone');
             if (mounted) {
               ScaffoldMessenger.of(context).showSnackBar(
@@ -277,7 +280,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       await messaging.requestPermission();
 
       String? token = await messaging.getToken();
-      if (token != null && _myPhone.isNotEmpty && _myPhone != 'admin') {
+      if (token != null && _myPhone.isNotEmpty) {
         await FirebaseFirestore.instance
             .collection('employees')
             .doc(_myPhone)
@@ -286,7 +289,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
       _tokenRefreshSub?.cancel();
       _tokenRefreshSub = messaging.onTokenRefresh.listen((newToken) async {
-        if (_myPhone.isNotEmpty && _myPhone != 'admin') {
+        if (_myPhone.isNotEmpty) {
           await FirebaseFirestore.instance
               .collection('employees')
               .doc(_myPhone)
@@ -326,6 +329,30 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
   }
 
+  Future<void> _revokePushAccess(String phone) async {
+    if (!kIsWeb && !Platform.isWindows) {
+      try {
+        await FirebaseMessaging.instance.unsubscribeFromTopic('admins');
+        _subscribedToAdminsTopic = false;
+      } catch (e, st) {
+        debugPrint('Ошибка отписки от топика admins: $e');
+        logWindowsError('DASHBOARD_UNSUBSCRIBE_TOPIC', e, st);
+      }
+    }
+    final cleanPhone = phone.trim();
+    if (cleanPhone.isNotEmpty) {
+      try {
+        await FirebaseFirestore.instance
+            .collection('employees')
+            .doc(cleanPhone)
+            .update({'fcm_token': FieldValue.delete()});
+      } catch (e) {
+        // Документ мог быть уже удалён при увольнении
+        debugPrint('Не удалось очистить fcm_token для $cleanPhone: $e');
+      }
+    }
+  }
+
   Future<void> _signOut() async {
     final bool? confirm = await showDialog<bool>(
       context: context,
@@ -356,6 +383,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
         windowsDesktopService.stopEventListeners();
       }
       final prefs = await SharedPreferences.getInstance();
+      final phoneToRevoke =
+          _myPhone.isNotEmpty ? _myPhone : (prefs.getString('employee_phone') ?? '');
+      await _revokePushAccess(phoneToRevoke);
       await prefs.remove('employee_phone');
 
       if (!mounted) return;
@@ -430,17 +460,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     onTap: () => _openFromSidebar(
                         context, isDrawer, const StatisticsScreen()),
                   ),
-                ListTile(
-                  leading: Icon(Icons.account_balance_wallet_outlined,
-                      color: c.success),
-                  title: Text('Касса и Долги',
-                      style: TextStyle(
-                          fontSize: 14.5,
-                          fontWeight: FontWeight.w600,
-                          color: c.textPrimary)),
-                  onTap: () => _openFromSidebar(
-                      context, isDrawer, const CashRegisterScreen()),
-                ),
+                if (_hasPermission('view_finance'))
+                  ListTile(
+                    leading: Icon(Icons.account_balance_wallet_outlined,
+                        color: c.success),
+                    title: Text('Касса и Долги',
+                        style: TextStyle(
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w600,
+                            color: c.textPrimary)),
+                    onTap: () => _openFromSidebar(
+                        context, isDrawer, const CashRegisterScreen()),
+                  ),
                 if (_hasPermission('send_push'))
                   ListTile(
                     leading:
@@ -453,16 +484,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     onTap: () => _openFromSidebar(
                         context, isDrawer, const BulkPushScreen()),
                   ),
-                ListTile(
-                  leading: Icon(Icons.campaign_outlined, color: c.accentText),
-                  title: Text('Рекламные кампании',
-                      style: TextStyle(
-                          fontSize: 14.5,
-                          fontWeight: FontWeight.w600,
-                          color: c.textPrimary)),
-                  onTap: () => _openFromSidebar(
-                      context, isDrawer, const MarketingScreen()),
-                ),
                 ListTile(
                   leading:
                       Icon(Icons.menu_book_outlined, color: c.textSecondary),
@@ -1030,7 +1051,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         MaterialPageRoute(
                           builder: (_) => const UsersScreen(
                             tabType: 3,
-                            title: 'Отклоненные',
+                            title: 'Отклонённые',
                           ),
                         ),
                       ),

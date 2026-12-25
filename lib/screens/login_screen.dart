@@ -128,7 +128,7 @@ class _LoginScreenState extends State<LoginScreen> {
         });
       }
     } finally {
-      if (mounted && !_isWaitingForApproval) {
+      if (mounted) {
         setState(() => _isLoading = false);
       }
     }
@@ -220,6 +220,7 @@ class _LoginScreenState extends State<LoginScreen> {
             variant: AppButtonVariant.outlined,
             onPressed: () => setState(() {
               _isWaitingForApproval = false;
+              _isLoading = false;
               _passController.clear();
             }),
           ),

@@ -70,7 +70,7 @@ class _BulkPushScreenState extends State<BulkPushScreen> {
 
     try {
       final prefs = await SharedPreferences.getInstance();
-      final createdBy = prefs.getString('employee_phone') ?? 'admin';
+      final createdBy = (prefs.getString('employee_phone') ?? '').trim();
       final count = _selectedClientIds.length;
 
       // Отправляем задание на сервер (Cloud Function onPushCampaignCreated)

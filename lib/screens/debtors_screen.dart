@@ -17,8 +17,8 @@ class DebtorsScreen extends StatefulWidget {
 class _DebtorsScreenState extends State<DebtorsScreen> {
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
-  String _myPhone = 'admin';
-  String _myName = 'Администратор';
+  String _myPhone = '';
+  String _myName = 'Сотрудник';
   String _myRole = 'Сотрудник';
   List<dynamic> _myPermissions = [];
   bool _loadingUser = true;
@@ -37,12 +37,12 @@ class _DebtorsScreenState extends State<DebtorsScreen> {
 
   Future<void> _loadUser() async {
     final prefs = await SharedPreferences.getInstance();
-    final phone = prefs.getString('employee_phone') ?? 'admin';
-    String name = 'Администратор';
+    final phone = (prefs.getString('employee_phone') ?? '').trim();
+    String name = 'Сотрудник';
     String role = 'Сотрудник';
     List<dynamic> perms = [];
 
-    if (phone != 'admin') {
+    if (phone.isNotEmpty) {
       try {
         final doc = await FirebaseFirestore.instance
             .collection('employees')
@@ -54,8 +54,6 @@ class _DebtorsScreenState extends State<DebtorsScreen> {
           perms = (doc.data()?['permissions'] as List<dynamic>?) ?? [];
         }
       } catch (_) {}
-    } else {
-      role = 'admin';
     }
 
     if (mounted) {

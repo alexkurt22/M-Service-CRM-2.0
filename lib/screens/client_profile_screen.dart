@@ -26,8 +26,8 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
   double _averageRating = 0.0;
   int _commentsCount = 0;
 
-  String _myPhone = 'admin';
-  String _myName = 'Администратор';
+  String _myPhone = '';
+  String _myName = 'Сотрудник';
   String _myRole = 'Сотрудник';
   List<dynamic> _myPermissions = [];
   int _punchCycle = 5;
@@ -58,12 +58,12 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
 
   Future<void> _loadStaffRole() async {
     final prefs = await SharedPreferences.getInstance();
-    final phone = prefs.getString('employee_phone') ?? 'admin';
-    String name = 'Администратор';
-    String role = phone == 'admin' ? 'admin' : 'Сотрудник';
+    final phone = (prefs.getString('employee_phone') ?? '').trim();
+    String name = 'Сотрудник';
+    String role = 'Сотрудник';
     List<dynamic> perms = [];
 
-    if (phone != 'admin') {
+    if (phone.isNotEmpty) {
       try {
         final doc = await FirebaseFirestore.instance
             .collection('employees')
@@ -228,7 +228,7 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
                     if (textController.text.trim().isEmpty) return;
                     
                     final prefs = await SharedPreferences.getInstance();
-                    final author = prefs.getString('employee_phone') ?? 'admin';
+                    final author = (prefs.getString('employee_phone') ?? '').trim();
 
                     await FirebaseFirestore.instance
                         .collection('clients')
@@ -343,18 +343,44 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
                         color: context.appColors.textPrimary,
                       ),
                     ),
-                    flexibleSpace: FlexibleSpaceBar(
-                      background: Container(
-                        decoration: BoxDecoration(
-                          color: context.appColors.surface,
-                          border: Border(
-                            bottom: BorderSide(color: context.appColors.border, width: 1),
-                          ),
-                        ),
-                        child: SafeArea(
-                          child: Padding(
-                            padding: const EdgeInsets.only(top: 44.0, left: 16, right: 16, bottom: 10),
-                            child: Column(
+                    flexibleSpace: LayoutBuilder(
+                      builder: (context, constraints) {
+                        final settings = context.dependOnInheritedWidgetOfExactType<
+                            FlexibleSpaceBarSettings>();
+                        final double minExtent =
+                            settings?.minExtent ?? kToolbarHeight;
+                        final double maxExtent =
+                            settings?.maxExtent ?? 248.0;
+                        final double currentExtent =
+                            settings?.currentExtent ?? constraints.maxHeight;
+                        final double delta = maxExtent - minExtent;
+                        final double rawT = delta > 0
+                            ? ((currentExtent - minExtent) / delta)
+                                .clamp(0.0, 1.0)
+                            : 1.0;
+                        final double contentOpacity =
+                            ((rawT - 0.28) / 0.72).clamp(0.0, 1.0);
+
+                        return FlexibleSpaceBar(
+                          collapseMode: CollapseMode.pin,
+                          background: Container(
+                            decoration: BoxDecoration(
+                              color: context.appColors.surface,
+                              border: Border(
+                                bottom: BorderSide(
+                                    color: context.appColors.border, width: 1),
+                              ),
+                            ),
+                            child: Opacity(
+                              opacity: contentOpacity,
+                              child: SafeArea(
+                                child: Padding(
+                                  padding: const EdgeInsets.only(
+                                      top: 44.0,
+                                      left: 16,
+                                      right: 16,
+                                      bottom: 10),
+                                  child: Column(
                               mainAxisAlignment: MainAxisAlignment.center,
                               children: [
                                 CircleAvatar(
@@ -473,6 +499,9 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
                           ),
                         ),
                       ),
+                    ),
+                  );
+                      },
                     ),
                   ),
                   

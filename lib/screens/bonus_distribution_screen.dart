@@ -29,10 +29,10 @@ class _BonusDistributionScreenState extends State<BonusDistributionScreen> {
   Future<void> _checkAccessAndLoad() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final phone = prefs.getString('employee_phone') ?? 'admin';
-      String role = phone == 'admin' ? 'admin' : 'Сотрудник';
+      final phone = (prefs.getString('employee_phone') ?? '').trim();
+      String role = 'Сотрудник';
       List<dynamic> perms = [];
-      if (phone != 'admin') {
+      if (phone.isNotEmpty) {
         final emp = await FirebaseFirestore.instance
             .collection('employees')
             .doc(phone)

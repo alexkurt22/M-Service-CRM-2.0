@@ -65,11 +65,11 @@ class _StoreManagementScreenState extends State<StoreManagementScreen> {
   Future<void> _loadEmployeeRole() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final phone = prefs.getString('employee_phone') ?? 'admin';
-      String role = phone == 'admin' ? 'admin' : 'Сотрудник';
+      final phone = (prefs.getString('employee_phone') ?? '').trim();
+      String role = 'Сотрудник';
       List<dynamic> perms = [];
 
-      if (phone != 'admin') {
+      if (phone.isNotEmpty) {
         final empDoc = await FirebaseFirestore.instance
             .collection('employees')
             .doc(phone)
@@ -610,7 +610,7 @@ class _StoreManagementScreenState extends State<StoreManagementScreen> {
                                     right: 12,
                                     bottom:
                                         MediaQuery.of(context).padding.bottom +
-                                            90,
+                                            96,
                                   );
                                   Widget buildItem(BuildContext context, int index) {
                                     final doc = docs[index];
@@ -1001,23 +1001,29 @@ class _StoreManagementScreenState extends State<StoreManagementScreen> {
                                   }
 
                                   if (useGrid) {
-                                    return GridView.builder(
-                                      padding: listPadding,
-                                      gridDelegate:
-                                          const SliverGridDelegateWithMaxCrossAxisExtent(
-                                        maxCrossAxisExtent: 460,
-                                        mainAxisExtent: 204,
-                                        crossAxisSpacing: 12,
-                                        mainAxisSpacing: 10,
+                                    return SafeArea(
+                                      top: false,
+                                      child: GridView.builder(
+                                        padding: listPadding,
+                                        gridDelegate:
+                                            const SliverGridDelegateWithMaxCrossAxisExtent(
+                                          maxCrossAxisExtent: 460,
+                                          mainAxisExtent: 204,
+                                          crossAxisSpacing: 12,
+                                          mainAxisSpacing: 10,
+                                        ),
+                                        itemCount: docs.length,
+                                        itemBuilder: buildItem,
                                       ),
-                                      itemCount: docs.length,
-                                      itemBuilder: buildItem,
                                     );
                                   }
-                                  return ListView.builder(
-                                    padding: listPadding,
-                                    itemCount: docs.length,
-                                    itemBuilder: buildItem,
+                                  return SafeArea(
+                                    top: false,
+                                    child: ListView.builder(
+                                      padding: listPadding,
+                                      itemCount: docs.length,
+                                      itemBuilder: buildItem,
+                                    ),
                                   );
                                 },
                               ),

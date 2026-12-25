@@ -91,6 +91,16 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
   bool get _canManageOrders =>
       canManageOrdersAndDebts(_myRole, _myPermissions);
 
+  bool get _canOpenStoreManagement =>
+      _myRole == 'Владелец' || _myPermissions.contains('manage_settings');
+
+  bool get _isAssignedMaster =>
+      _myPhone != null &&
+      _myPhone!.isNotEmpty &&
+      _orderData['assigned_to'] == _myPhone;
+
+  bool get _canActOnOrder => _canManageOrders || _isAssignedMaster;
+
   bool get _isStoreOrder => _orderData['is_from_store'] == true;
 
   int get _orderPrepaidBonuses =>
@@ -192,6 +202,9 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     required int warrantyDays,
     Map<int, int>? storeItemWarranties,
   }) async {
+    if (!_canActOnOrder) {
+      throw Exception('Недостаточно прав для изменения гарантии.');
+    }
     final orderRef =
         FirebaseFirestore.instance.collection('orders').doc(widget.orderId);
     final Map<String, dynamic> updates = {};
@@ -233,6 +246,15 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
   }
 
   Future<void> _showEditWarrantyDialog() async {
+    if (!_canActOnOrder) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text('Недостаточно прав для изменения гарантии'),
+          backgroundColor: context.appColors.danger,
+        ),
+      );
+      return;
+    }
     final c = context.appColors;
     final bool isStore = _isStoreOrder;
     final List<Map<String, dynamic>> storeItems =
@@ -512,18 +534,19 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                 ],
                               ),
                             ),
-                            TextButton(
-                              onPressed: () => setDlgState(
-                                () => showWarrantyEditor = !showWarrantyEditor,
+                            if (_canActOnOrder)
+                              TextButton(
+                                onPressed: () => setDlgState(
+                                  () => showWarrantyEditor = !showWarrantyEditor,
+                                ),
+                                child: Text(
+                                  showWarrantyEditor ? 'Скрыть' : 'Изменить',
+                                ),
                               ),
-                              child: Text(
-                                showWarrantyEditor ? 'Скрыть' : 'Изменить',
-                              ),
-                            ),
                           ],
                         ),
                       ),
-                      if (showWarrantyEditor) ...[
+                      if (_canActOnOrder && showWarrantyEditor) ...[
                         const SizedBox(height: 10),
                         if (isStore && storeItems.isNotEmpty)
                           ...storeItems.asMap().entries.map((entry) {
@@ -599,7 +622,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
         warrantyChanged = true;
       }
 
-      if (warrantyChanged) {
+      if (_canActOnOrder && warrantyChanged) {
         orderForPdf = await _saveOrderWarranty(
           warrantyDays: tempDays,
           storeItemWarranties:
@@ -819,12 +842,12 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
 
   Future<void> _loadUserData() async {
     final prefs = await SharedPreferences.getInstance();
-    final phone = prefs.getString('employee_phone') ?? 'admin';
-    String name = 'Администратор';
-    String role = phone == 'admin' ? 'admin' : 'Сотрудник';
+    final phone = (prefs.getString('employee_phone') ?? '').trim();
+    String name = 'Сотрудник';
+    String role = 'Сотрудник';
     List<dynamic> perms = [];
 
-    if (phone != 'admin') {
+    if (phone.isNotEmpty) {
       try {
         final doc = await FirebaseFirestore.instance
             .collection('employees')
@@ -1200,6 +1223,15 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
   }
 
   void _showAssignMasterSheet({bool isReassign = false}) {
+    if (!_canManageOrders) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text('Недостаточно прав для назначения мастера'),
+          backgroundColor: context.appColors.danger,
+        ),
+      );
+      return;
+    }
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final addrPart =
         _effectiveAddress.isNotEmpty ? '\n📍 Адрес: $_effectiveAddress' : '';
@@ -1378,6 +1410,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
   /// Назначение (или переназначение) мастера БЕЗ lock-экрана:
   /// заказ сразу переходит в `in_progress`, Render-воркер шлёт push мастеру и клиенту.
   Future<void> _assignMasterToOrder(String empPhone, String empName) async {
+    if (!_canManageOrders) return;
     setState(() => _isLoading = true);
     try {
       await FirebaseFirestore.instance
@@ -1419,6 +1452,15 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
 
   /// Отмена заказа из любого активного статуса (new / awaiting_approval / in_progress).
   void _showQuickCancelDialog() {
+    if (!_canActOnOrder) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text('Недостаточно прав для отмены заказа'),
+          backgroundColor: context.appColors.danger,
+        ),
+      );
+      return;
+    }
     final reasonCtrl = TextEditingController();
     final sumCtrl = TextEditingController();
     final bool isStore = _isStoreOrder;
@@ -1509,6 +1551,15 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
   }
 
   Future<void> _startStoreOrderDelivery() async {
+    if (!_canManageOrders) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text('Недостаточно прав для подтверждения заказа магазина'),
+          backgroundColor: context.appColors.danger,
+        ),
+      );
+      return;
+    }
     setState(() => _isLoading = true);
     try {
       await FirebaseFirestore.instance
@@ -1516,7 +1567,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
           .doc(widget.orderId)
           .update({
         'status': 'in_progress',
-        'handled_by': _myPhone ?? 'admin',
+        'handled_by': (_myPhone ?? '').trim(),
         'handled_by_name': _myName,
         'started_at': FieldValue.serverTimestamp(),
         'has_unread_update': true,
@@ -1587,6 +1638,20 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     String? cancelReason,
     String? cancelSum,
   }) async {
+    final bool canComplete =
+        _isStoreOrder ? _canManageOrders : _canActOnOrder;
+    if (!canComplete) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text('Недостаточно прав для выполнения этого действия'),
+            backgroundColor: context.appColors.danger,
+          ),
+        );
+      }
+      return;
+    }
+
     setState(() => _isLoading = true);
     try {
       final db = FirebaseFirestore.instance;
@@ -1602,6 +1667,11 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
         // 1. Все чтения строго ДО любых записей
         final freshOrderSnap = await tx.get(orderRef);
         final freshOrder = freshOrderSnap.data() ?? _orderData;
+        final String freshStatus =
+            (freshOrder['status'] ?? '').toString().trim();
+        if (freshStatus == 'completed' || freshStatus == 'canceled') {
+          throw Exception('Заказ уже завершён или отменён.');
+        }
 
         final int existingBonusesUsed =
             ((freshOrder['bonuses_used'] ?? 0) as num?)?.toInt() ?? 0;
@@ -1610,6 +1680,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
             freshOrder['bonuses_transferred'] == true;
         final bool orderHasPrepaid =
             existingBonusesUsed > 0 && !alreadyRefundedOrTransferred;
+        final bool transferStoreBonuses =
+            _isStoreOrder && isDelayed && orderHasPrepaid;
 
         final bool needClientRead = clientRef != null &&
             ((isCanceled && orderHasPrepaid) ||
@@ -1670,13 +1742,21 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
           double cashDue;
 
           if (orderHasPrepaid) {
-            // Бонусы уже были списаны ранее (в корзине магазина) — повторно НЕ списываем!
-            bonusesUsed = existingBonusesUsed;
-            cashDue = math.max(0.0, parseOrderAmount(priceStr));
-            final double storedTotal = parseOrderAmount(
-              freshOrder['total_price'] ?? freshOrder['subtotal'],
-            );
-            totalPrice = storedTotal > 0 ? storedTotal : (cashDue + bonusesUsed);
+            if (transferStoreBonuses) {
+              // При переносе заказа магазина бонусы переносятся в новый заказ,
+              // поэтому на закрываемой части они не дублируются
+              bonusesUsed = 0;
+              cashDue = math.max(0.0, parseOrderAmount(priceStr));
+              totalPrice = cashDue;
+            } else {
+              // Бонусы уже были списаны ранее (в корзине магазина) — повторно НЕ списываем!
+              bonusesUsed = existingBonusesUsed;
+              cashDue = math.max(0.0, parseOrderAmount(priceStr));
+              final double storedTotal = parseOrderAmount(
+                freshOrder['total_price'] ?? freshOrder['subtotal'],
+              );
+              totalPrice = storedTotal > 0 ? storedTotal : (cashDue + bonusesUsed);
+            }
           } else {
             // Обычный заказ на услуги: опциональное списание бонусов в CRM
             totalPrice = math.max(0.0, parseOrderAmount(priceStr));
@@ -1757,8 +1837,10 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
           }
 
           if (refillsAdded > 0) {
+            final int curRefills =
+                clientRef != null ? getClientRefills(clientData) : _clientRefills;
             final freeRefills = calcFreeRefills(
-              currentRefills: _clientRefills,
+              currentRefills: curRefills,
               added: refillsAdded,
               cycle: _punchCycle,
             );
@@ -1768,7 +1850,6 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
             }
 
             if (clientRef != null) {
-              final int curRefills = getClientRefills(clientData);
               final int nextRefills = curRefills + refillsAdded;
               tx.set(
                 clientRef,
@@ -1808,10 +1889,11 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
           updates['deferred_next_task'] = nextProblem;
           if (!isTimely) {
             updates['is_just_delayed'] = true;
-            if (_isStoreOrder && orderHasPrepaid) {
-              // Бонусы переходят в новый перенесённый заказ, чтобы не вернулись/не списались дважды
-              updates['bonuses_transferred'] = true;
-            }
+          }
+          if (transferStoreBonuses) {
+            // Бонусы переходят в новый перенесённый заказ (в т.ч. при _isTimely && _isDelayed),
+            // чтобы исключить их дублирование или повторный возврат
+            updates['bonuses_transferred'] = true;
           }
 
           final newOrderRef = db.collection('orders').doc();
@@ -1834,7 +1916,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                 'store_items': _orderData['store_items'],
               'subtotal': _orderTotalPrice,
               'total_price': _orderTotalPrice,
-              'bonuses_used': orderHasPrepaid ? existingBonusesUsed : 0,
+              'bonuses_used': transferStoreBonuses ? existingBonusesUsed : 0,
               'bonuses_refunded': false,
               'bonuses_transferred': false,
               'cash_due': _orderCashDue,
@@ -1952,7 +2034,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
           'due_date': Timestamp.fromDate(picked),
           'is_completed': false,
           'created_at': FieldValue.serverTimestamp(),
-          'assigned_to': _myPhone ?? 'admin',
+          'assigned_to': (_myPhone ?? '').trim(),
         });
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -1967,6 +2049,15 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
   }
 
   void _showTorgBottomSheet() {
+    if (!_canActOnOrder) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text('Недостаточно прав для согласования вариантов'),
+          backgroundColor: context.appColors.danger,
+        ),
+      );
+      return;
+    }
     setState(() {
       for (final opt in _options) {
         opt['description']?.dispose();
@@ -2300,19 +2391,21 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                   ),
                   child: InkWell(
                     borderRadius: BorderRadius.circular(10),
-                    onTap: () {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => StoreManagementScreen(
-                            focusProductId:
-                                productId.isNotEmpty ? productId : null,
-                            initialSearchQuery:
-                                barcode.isNotEmpty ? barcode : itemName,
-                          ),
-                        ),
-                      );
-                    },
+                    onTap: _canOpenStoreManagement
+                        ? () {
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => StoreManagementScreen(
+                                  focusProductId:
+                                      productId.isNotEmpty ? productId : null,
+                                  initialSearchQuery:
+                                      barcode.isNotEmpty ? barcode : itemName,
+                                ),
+                              ),
+                            );
+                          }
+                        : null,
                     child: Padding(
                       padding: const EdgeInsets.all(10),
                       child: Column(
@@ -2341,12 +2434,14 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                   color: c.success,
                                 ),
                               ),
-                              const SizedBox(width: 4),
-                              Icon(
-                                Icons.open_in_new,
-                                size: 15,
-                                color: context.appColors.accentText,
-                              ),
+                              if (_canOpenStoreManagement) ...[
+                                const SizedBox(width: 4),
+                                Icon(
+                                  Icons.open_in_new,
+                                  size: 15,
+                                  color: context.appColors.accentText,
+                                ),
+                              ],
                             ],
                           ),
                           const SizedBox(height: 3),
@@ -2637,7 +2732,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                   context: context,
                   orderId: widget.orderId,
                   orderData: _orderData,
-                  staffPhone: _myPhone ?? 'admin',
+                  staffPhone: (_myPhone ?? '').trim(),
                   staffName: _myName,
                 ),
                 icon: const Icon(Icons.check_circle_outline),
@@ -2949,8 +3044,11 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                               ),
                               child: Row(
                                 children: [
-                                  const Text('🛒',
-                                      style: TextStyle(fontSize: 18)),
+                                  Icon(
+                                    Icons.shopping_cart_outlined,
+                                    size: 20,
+                                    color: context.appColors.warning,
+                                  ),
                                   const SizedBox(width: 8),
                                   Expanded(
                                     child: Text(
@@ -3142,7 +3240,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                   // Для магазина: ТОЛЬКО подтверждение сборки в new (БЕЗ выбора мастера и БЕЗ Торга на ВСЕХ этапах!)
                   if (_isStoreOrder) ...[
                     const SizedBox(height: 16),
-                    if (status == 'new')
+                    if (status == 'new' && _canManageOrders)
                       ElevatedButton.icon(
                         style: ElevatedButton.styleFrom(
                           padding: const EdgeInsets.symmetric(vertical: 16),
@@ -3164,7 +3262,9 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                       ),
                   ] else ...[
                     // Для обычных заявок: Назначить мастера + Торг
-                    if (isActiveOrder && _orderData['assigned_to'] == null) ...[
+                    if (isActiveOrder &&
+                        _orderData['assigned_to'] == null &&
+                        _canManageOrders) ...[
                       const SizedBox(height: 16),
                       OutlinedButton.icon(
                         style: OutlinedButton.styleFrom(
@@ -3194,7 +3294,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                     ] else
                       const SizedBox(height: 16),
 
-                    if (status == 'new') ...[
+                    if (status == 'new' && _canActOnOrder) ...[
                       ElevatedButton.icon(
                         style: ElevatedButton.styleFrom(
                           padding: const EdgeInsets.symmetric(vertical: 16),
@@ -3240,33 +3340,36 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                         ],
                       ),
                     ),
-                    const SizedBox(height: 12),
-                    OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        side: BorderSide(color: context.appColors.warning),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
+                    if (!_isStoreOrder && _canActOnOrder) ...[
+                      const SizedBox(height: 12),
+                      OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                          side: BorderSide(color: context.appColors.warning),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        onPressed: _showTorgBottomSheet,
+                        icon: Icon(Icons.local_offer, color: context.appColors.warning),
+                        label: Text(
+                          'ПРЕДЛОЖИТЬ ДРУГИЕ ВАРИАНТЫ (НОВЫЙ РАУНД)',
+                          style: TextStyle(
+                            fontWeight: FontWeight.bold,
+                            color: context.appColors.warning,
+                          ),
                         ),
                       ),
-                      onPressed: _showTorgBottomSheet,
-                      icon: Icon(Icons.local_offer, color: context.appColors.warning),
-                      label: Text(
-                        'ПРЕДЛОЖИТЬ ДРУГИЕ ВАРИАНТЫ (НОВЫЙ РАУНД)',
-                        style: TextStyle(
-                          fontWeight: FontWeight.bold,
-                          color: context.appColors.warning,
-                        ),
-                      ),
-                    ),
+                    ],
                   ],
 
                   // --- БЫСТРАЯ ОТМЕНА ИЗ СТАТУСОВ new / awaiting_approval (или in_progress без мастера, кроме магазина где отмена в форме закрытия) ---
-                  if (status == 'new' ||
-                      status == 'awaiting_approval' ||
-                      (!_isStoreOrder &&
-                          status == 'in_progress' &&
-                          _orderData['assigned_to'] == null)) ...[
+                  if (_canActOnOrder &&
+                      (status == 'new' ||
+                          status == 'awaiting_approval' ||
+                          (!_isStoreOrder &&
+                              status == 'in_progress' &&
+                              _orderData['assigned_to'] == null))) ...[
                     const SizedBox(height: 12),
                     OutlinedButton.icon(
                       style: OutlinedButton.styleFrom(
@@ -3546,9 +3649,12 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                   ),
 
                   // ВСТРОЕННЫЕ ЧЕКБОКСЫ ЗАКРЫТИЯ ЗАКАЗА
-                  // Для магазина — доступно сразу в in_progress (без требования assigned_to)
+                  // Для магазина — доступно сразу в in_progress (без требования assigned_to, но с правами _canManageOrders)
                   if (status == 'in_progress' &&
-                      (_isStoreOrder || _orderData['assigned_to'] != null)) ...[
+                      (_isStoreOrder
+                          ? _canManageOrders
+                          : (_orderData['assigned_to'] != null &&
+                              _canActOnOrder))) ...[
                     const SizedBox(height: 32),
                     Container(
                       padding: const EdgeInsets.all(16),
