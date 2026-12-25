@@ -34,6 +34,9 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
 
   bool get _canManageDebts => canManageOrdersAndDebts(_myRole, _myPermissions);
 
+  bool get _canManageClients =>
+      _myRole == 'Владелец' || _myPermissions.contains('manage_clients');
+
   @override
   void initState() {
     super.initState();
@@ -85,6 +88,106 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
         _myPermissions = perms;
       });
     }
+  }
+
+  Future<void> _showEditClientNameDialog(String currentName) async {
+    if (!_canManageClients) return;
+    final c = context.appColors;
+    final ctrl = TextEditingController(
+      text: currentName == 'Без имени' ? '' : currentName,
+    );
+    String? errorText;
+    bool isSaving = false;
+
+    await showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (dialogCtx, setDlgState) => AlertDialog(
+          title: Text(
+            'Изменить имя клиента',
+            style: AppTheme.displayStyle(fontSize: 17.5, color: c.textPrimary),
+          ),
+          content: TextField(
+            controller: ctrl,
+            autofocus: true,
+            maxLength: 50,
+            textCapitalization: TextCapitalization.words,
+            style: TextStyle(color: c.textPrimary),
+            decoration: InputDecoration(
+              labelText: 'ФИО или никнейм',
+              prefixIcon: const Icon(Icons.person_outline_rounded),
+              errorText: errorText,
+            ),
+            onChanged: (_) {
+              if (errorText != null) setDlgState(() => errorText = null);
+            },
+          ),
+          actions: [
+            TextButton(
+              onPressed: isSaving ? null : () => Navigator.pop(ctx),
+              child: Text('Отмена', style: TextStyle(color: c.textSecondary)),
+            ),
+            ElevatedButton(
+              onPressed: isSaving
+                  ? null
+                  : () async {
+                      final trimmed =
+                          ctrl.text.trim().replaceAll(RegExp(r'\s+'), ' ');
+                      if (trimmed.length < 2) {
+                        setDlgState(
+                            () => errorText = 'Введите имя (от 2 символов)');
+                        return;
+                      }
+                      if (trimmed.length > 50) {
+                        setDlgState(
+                            () => errorText = 'Максимум 50 символов');
+                        return;
+                      }
+                      setDlgState(() => isSaving = true);
+                      try {
+                        await FirebaseFirestore.instance
+                            .collection('clients')
+                            .doc(widget.clientId)
+                            .set(
+                          {
+                            'name': trimmed,
+                            'updated_at': FieldValue.serverTimestamp(),
+                          },
+                          SetOptions(merge: true),
+                        );
+                        if (mounted) {
+                          Navigator.pop(ctx);
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: const Text('Имя клиента обновлено'),
+                              backgroundColor: c.success,
+                            ),
+                          );
+                        }
+                      } catch (e) {
+                        setDlgState(() {
+                          isSaving = false;
+                          errorText = 'Ошибка: $e';
+                        });
+                      }
+                    },
+              child: isSaving
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Text('Сохранить'),
+            ),
+          ],
+        ),
+      ),
+    );
+    Future.delayed(const Duration(milliseconds: 300), ctrl.dispose);
   }
 
   void _showEditClientAddressDialog(String currentAddress) {
@@ -142,6 +245,7 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
   }
 
   Future<void> _openPrivateChat(String targetPhone, String targetName) async {
+    if (!_canManageClients) return;
     final roomId = await getOrCreateClientChatRoom(targetPhone);
     if (mounted) {
       Navigator.push(context, MaterialPageRoute(builder: (_) => PrivateChatScreen(roomId: roomId, targetName: targetName)));
@@ -274,8 +378,8 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final name = widget.clientData['name'] ?? 'Без имени';
-    final phone = widget.clientData['phone'] ?? '';
+    final fallbackName = (widget.clientData['name'] ?? 'Без имени').toString().trim();
+    final phone = (widget.clientData['phone'] ?? '').toString().trim();
     final isOffline = widget.clientData['is_offline'] == true;
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
@@ -288,6 +392,7 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
         child: StreamBuilder<DocumentSnapshot>(
         stream: FirebaseFirestore.instance.collection('clients').doc(widget.clientId).snapshots(),
         builder: (context, clientSnap) {
+          String name = fallbackName.isNotEmpty ? fallbackName : 'Без имени';
           int currentRefills = 0;
           int currentBonuses = 0;
           bool isDeleted = false;
@@ -297,6 +402,8 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
           if (clientSnap.hasData && clientSnap.data!.exists) {
             final clientMap = clientSnap.data!.data() as Map<String, dynamic>?;
             if (clientMap != null) {
+              final liveName = (clientMap['name'] ?? '').toString().trim();
+              if (liveName.isNotEmpty) name = liveName;
               currentRefills = getClientRefills(clientMap);
               currentBonuses = ((clientMap['bonus_points'] ?? clientMap['points'] ?? 0) as num).toInt();
               lastActive = (clientMap['last_seen'] ?? clientMap['last_active']) as Timestamp?;
@@ -343,6 +450,17 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
                         color: context.appColors.textPrimary,
                       ),
                     ),
+                    actions: [
+                      if (_canManageClients)
+                        IconButton(
+                          tooltip: 'Изменить имя клиента',
+                          icon: Icon(
+                            Icons.edit_outlined,
+                            color: context.appColors.accentText,
+                          ),
+                          onPressed: () => _showEditClientNameDialog(name),
+                        ),
+                    ],
                     flexibleSpace: LayoutBuilder(
                       builder: (context, constraints) {
                         final settings = context.dependOnInheritedWidgetOfExactType<
@@ -571,7 +689,7 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
                                   label: const Text('Позвонить', style: TextStyle(color: Colors.white)),
                                 ),
                               ),
-                              if (!isOffline) ...[
+                              if (!isOffline && _canManageClients) ...[
                                 const SizedBox(width: 12),
                                 Expanded(
                                   child: ElevatedButton.icon(

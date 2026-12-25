@@ -74,6 +74,13 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
   final Map<int, int> _storeItemWarranties = {};
   bool _didInitWarrantyState = false;
 
+  // Опция «Напомнить позже» (сохраняется прямо в документе заказа)
+  bool _reminderEnabled = false;
+  DateTime? _reminderDateTime;
+  bool _didInitReminderState = false;
+  bool _isSavingReminder = false;
+  final TextEditingController _reminderNoteCtrl = TextEditingController();
+
   // Контроллеры и состояния для встроенных чекбоксов закрытия
   bool _isTimely = false;
   bool _isDelayed = false;
@@ -90,6 +97,9 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
 
   bool get _canManageOrders =>
       canManageOrdersAndDebts(_myRole, _myPermissions);
+
+  bool get _canManageClients =>
+      _myRole == 'Владелец' || _myPermissions.contains('manage_clients');
 
   bool get _canOpenStoreManagement =>
       _myRole == 'Владелец' || _myPermissions.contains('manage_settings');
@@ -134,6 +144,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     super.initState();
     _orderData = Map<String, dynamic>.from(widget.orderData);
     _syncWarrantyStateFromOrder(_orderData, force: true);
+    _syncReminderStateFromOrder(_orderData, force: true);
     _internalNotesCtrl =
         TextEditingController(text: _orderData['internal_notes'] ?? '');
     _loadUserData();
@@ -151,8 +162,552 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
         if (!_didInitWarrantyState) {
           _syncWarrantyStateFromOrder(fresh);
         }
+        if (!_didInitReminderState) {
+          _syncReminderStateFromOrder(fresh);
+        }
       });
     });
+  }
+
+  void _syncReminderStateFromOrder(
+    Map<String, dynamic> data, {
+    bool force = false,
+  }) {
+    if (!force && _didInitReminderState) return;
+    final ts = data['reminder_at'];
+    final bool isDone = data['reminder_done'] == true;
+    if (ts is Timestamp && !isDone) {
+      _reminderEnabled = true;
+      _reminderDateTime = ts.toDate();
+      _reminderNoteCtrl.text = (data['reminder_note'] ?? '').toString().trim();
+    } else if (force) {
+      _reminderEnabled = false;
+      _reminderDateTime = null;
+      _reminderNoteCtrl.text = '';
+    }
+    _didInitReminderState = true;
+  }
+
+  Future<void> _pickReminderDate() async {
+    final now = DateTime.now();
+    final initial = _reminderDateTime ??
+        DateTime(now.year, now.month, now.day + 1, 10, 0);
+    final first = DateTime(now.year, now.month, now.day);
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initial.isBefore(first) ? first : initial,
+      firstDate: first,
+      lastDate: DateTime(now.year + 2, 12, 31),
+    );
+    if (picked == null || !mounted) return;
+    final hour = _reminderDateTime?.hour ?? 10;
+    final minute = _reminderDateTime?.minute ?? 0;
+    setState(() {
+      _reminderEnabled = true;
+      _reminderDateTime =
+          DateTime(picked.year, picked.month, picked.day, hour, minute);
+    });
+  }
+
+  Future<void> _pickReminderTime() async {
+    final now = DateTime.now();
+    final base = _reminderDateTime ??
+        DateTime(now.year, now.month, now.day + 1, 10, 0);
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay(hour: base.hour, minute: base.minute),
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      _reminderEnabled = true;
+      _reminderDateTime = DateTime(
+        base.year,
+        base.month,
+        base.day,
+        picked.hour,
+        picked.minute,
+      );
+    });
+  }
+
+  Future<void> _saveReminder() async {
+    if (!_canActOnOrder) return;
+    final c = context.appColors;
+    if (_reminderDateTime == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text('Выберите дату и время напоминания'),
+          backgroundColor: c.warning,
+        ),
+      );
+      return;
+    }
+
+    FocusScope.of(context).unfocus();
+    setState(() => _isSavingReminder = true);
+    try {
+      final note = _reminderNoteCtrl.text.trim();
+      final ts = Timestamp.fromDate(_reminderDateTime!);
+      await FirebaseFirestore.instance
+          .collection('orders')
+          .doc(widget.orderId)
+          .update({
+        'reminder_at': ts,
+        'reminder_note': note,
+        'reminder_done': false,
+        'reminder_updated_by': _myName,
+      });
+      if (mounted) {
+        setState(() {
+          _orderData['reminder_at'] = ts;
+          _orderData['reminder_note'] = note;
+          _orderData['reminder_done'] = false;
+          _reminderEnabled = true;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Напоминание установлено на ${DateFormat('dd.MM.yyyy в HH:mm').format(_reminderDateTime!)}',
+            ),
+            backgroundColor: c.success,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Не удалось сохранить напоминание: $e'),
+            backgroundColor: c.danger,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isSavingReminder = false);
+    }
+  }
+
+  Future<void> _completeReminder() async {
+    if (!_canActOnOrder) return;
+    final c = context.appColors;
+    setState(() => _isSavingReminder = true);
+    try {
+      await FirebaseFirestore.instance
+          .collection('orders')
+          .doc(widget.orderId)
+          .update({
+        'reminder_done': true,
+        'reminder_completed_at': FieldValue.serverTimestamp(),
+        'reminder_completed_by': _myName,
+      });
+      if (mounted) {
+        setState(() {
+          _orderData['reminder_done'] = true;
+          _reminderEnabled = false;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text('Напоминание отмечено выполненным'),
+            backgroundColor: c.success,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Ошибка: $e'),
+            backgroundColor: c.danger,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isSavingReminder = false);
+    }
+  }
+
+  Future<void> _removeReminder() async {
+    if (!_canActOnOrder) return;
+    final c = context.appColors;
+    setState(() => _isSavingReminder = true);
+    try {
+      await FirebaseFirestore.instance
+          .collection('orders')
+          .doc(widget.orderId)
+          .update({
+        'reminder_at': FieldValue.delete(),
+        'reminder_note': FieldValue.delete(),
+        'reminder_done': FieldValue.delete(),
+        'reminder_updated_by': FieldValue.delete(),
+      });
+      if (mounted) {
+        setState(() {
+          _orderData.remove('reminder_at');
+          _orderData.remove('reminder_note');
+          _orderData.remove('reminder_done');
+          _reminderEnabled = false;
+          _reminderDateTime = null;
+          _reminderNoteCtrl.clear();
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Напоминание убрано')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Ошибка: $e'),
+            backgroundColor: c.danger,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isSavingReminder = false);
+    }
+  }
+
+  Widget _buildActiveReminderBanner() {
+    final ts = _orderData['reminder_at'];
+    if (ts is! Timestamp || _orderData['reminder_done'] == true) {
+      return const SizedBox.shrink();
+    }
+    final c = context.appColors;
+    final DateTime dt = ts.toDate();
+    final bool isOverdue = dt.isBefore(DateTime.now());
+    final String note = (_orderData['reminder_note'] ?? '').toString().trim();
+    final Color tone = isOverdue ? c.danger : c.warning;
+
+    return Container(
+      margin: const EdgeInsets.only(top: 12),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: tone.withOpacity(0.11),
+        borderRadius: BorderRadius.circular(AppTheme.radiusCard),
+        border: Border.all(color: tone.withOpacity(0.6), width: 1.3),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                isOverdue ? Icons.alarm_on_rounded : Icons.alarm_rounded,
+                color: tone,
+                size: 22,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      isOverdue
+                          ? 'ПРОСРОЧЕННОЕ НАПОМИНАНИЕ'
+                          : 'НАПОМИНАНИЕ ПО ЗАКАЗУ',
+                      style: AppTheme.displayStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.5,
+                        color: tone,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      DateFormat('dd.MM.yyyy в HH:mm').format(dt),
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        color: c.textPrimary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          if (note.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(
+              note,
+              style: TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w600,
+                color: c.textPrimary,
+              ),
+            ),
+          ],
+          if (_canActOnOrder) ...[
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: c.success,
+                    foregroundColor: Colors.white,
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                  ),
+                  onPressed: _isSavingReminder ? null : _completeReminder,
+                  icon: const Icon(Icons.check_circle_outline, size: 17),
+                  label: const Text(
+                    'Выполнено',
+                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                  ),
+                ),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: c.danger,
+                    side: BorderSide(color: c.danger.withOpacity(0.6)),
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                  ),
+                  onPressed: _isSavingReminder ? null : _removeReminder,
+                  icon: const Icon(Icons.close_rounded, size: 17),
+                  label: const Text(
+                    'Убрать',
+                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildReminderCard() {
+    if (!_canActOnOrder) return const SizedBox.shrink();
+    final c = context.appColors;
+    final bool hasSavedReminder =
+        _orderData['reminder_at'] is Timestamp &&
+            _orderData['reminder_done'] != true;
+    final now = DateTime.now();
+
+    final List<MapEntry<String, DateTime>> datePresets = [
+      MapEntry('Через 2 ч', now.add(const Duration(hours: 2))),
+      MapEntry(
+          'Завтра 10:00', DateTime(now.year, now.month, now.day + 1, 10, 0)),
+      MapEntry(
+          'Через 3 дня', DateTime(now.year, now.month, now.day + 3, 10, 0)),
+      MapEntry(
+          'Через неделю', DateTime(now.year, now.month, now.day + 7, 10, 0)),
+    ];
+
+    const List<String> notePresets = [
+      'Позвонить клиенту',
+      'Уточнить по запчасти',
+      'Проверить оплату',
+    ];
+
+    return Card(
+      elevation: 0,
+      margin: const EdgeInsets.only(top: 16),
+      color: c.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppTheme.radiusCard),
+        side: BorderSide(
+          color: _reminderEnabled ? c.warning.withOpacity(0.55) : c.border,
+          width: 1,
+        ),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(4, 4, 4, 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            CheckboxListTile(
+              value: _reminderEnabled,
+              activeColor: c.warning,
+              secondary: Icon(
+                Icons.alarm_add_outlined,
+                color: _reminderEnabled ? c.warning : c.textSecondary,
+              ),
+              title: Text(
+                'Напомнить позже',
+                style: AppTheme.displayStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                  color: c.textPrimary,
+                ),
+              ),
+              subtitle: Text(
+                _reminderDateTime != null
+                    ? 'На ${DateFormat('dd.MM.yyyy в HH:mm').format(_reminderDateTime!)}'
+                    : 'Выберите дату, время и короткую заметку',
+                style: TextStyle(fontSize: 12, color: c.textSecondary),
+              ),
+              onChanged: (val) async {
+                final checked = val ?? false;
+                if (checked) {
+                  setState(() {
+                    _reminderEnabled = true;
+                    _reminderDateTime ??= DateTime(
+                      now.year,
+                      now.month,
+                      now.day + 1,
+                      10,
+                      0,
+                    );
+                  });
+                } else {
+                  if (hasSavedReminder) {
+                    await _removeReminder();
+                  } else {
+                    setState(() => _reminderEnabled = false);
+                  }
+                }
+              },
+            ),
+            if (_reminderEnabled)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: datePresets.map((preset) {
+                        return ActionChip(
+                          label: Text(
+                            preset.key,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: c.textPrimary,
+                            ),
+                          ),
+                          backgroundColor: c.surfaceSubtle,
+                          side: BorderSide(color: c.border),
+                          onPressed: () {
+                            setState(() {
+                              _reminderEnabled = true;
+                              _reminderDateTime = preset.value;
+                            });
+                          },
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: _pickReminderDate,
+                            icon: const Icon(Icons.calendar_today_outlined,
+                                size: 17),
+                            label: Text(
+                              _reminderDateTime != null
+                                  ? DateFormat('dd.MM.yyyy')
+                                      .format(_reminderDateTime!)
+                                  : 'Выбрать дату',
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: _pickReminderTime,
+                            icon: const Icon(Icons.schedule_outlined, size: 17),
+                            label: Text(
+                              _reminderDateTime != null
+                                  ? DateFormat('HH:mm')
+                                      .format(_reminderDateTime!)
+                                  : 'Время',
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: _reminderNoteCtrl,
+                      maxLength: 140,
+                      maxLines: 2,
+                      minLines: 1,
+                      style: TextStyle(color: c.textPrimary),
+                      decoration: const InputDecoration(
+                        labelText: 'Текст напоминания',
+                        hintText: 'Например: Позвонить клиенту',
+                        prefixIcon: Icon(Icons.edit_note_rounded),
+                      ),
+                    ),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: notePresets.map((text) {
+                        return ActionChip(
+                          label: Text(
+                            text,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: c.textSecondary,
+                            ),
+                          ),
+                          backgroundColor: c.surfaceSubtle,
+                          side: BorderSide(color: c.border),
+                          onPressed: () {
+                            setState(() {
+                              _reminderNoteCtrl.text = text;
+                            });
+                          },
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: ElevatedButton.icon(
+                            onPressed:
+                                _isSavingReminder ? null : _saveReminder,
+                            icon: _isSavingReminder
+                                ? const SizedBox(
+                                    width: 18,
+                                    height: 18,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: Colors.white,
+                                    ),
+                                  )
+                                : const Icon(Icons.alarm_on_rounded, size: 18),
+                            label: Text(
+                              hasSavedReminder
+                                  ? 'Обновить напоминание'
+                                  : 'Сохранить напоминание',
+                            ),
+                          ),
+                        ),
+                        if (hasSavedReminder) ...[
+                          const SizedBox(width: 8),
+                          TextButton(
+                            onPressed:
+                                _isSavingReminder ? null : _removeReminder,
+                            child: Text(
+                              'Убрать',
+                              style: TextStyle(color: c.danger),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
   }
 
   List<Map<String, dynamic>> _extractStoreItemsList(Map<String, dynamic> data) {
@@ -635,6 +1190,11 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
         orderData: orderForPdf,
       );
       orderForPdf['doc_number'] = docNumber;
+      if (mounted) {
+        setState(() {
+          _orderData['doc_number'] = docNumber;
+        });
+      }
 
       final CompanyPdfRequisites requisites =
           await CompanyPdfRequisites.load();
@@ -948,6 +1508,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
       opt['price']?.dispose();
     }
     _internalNotesCtrl.dispose();
+    _reminderNoteCtrl.dispose();
     _jobDetailsCtrl.dispose();
     _priceCtrl.dispose();
     _paidCtrl.dispose();
@@ -2796,12 +3357,19 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     }
 
     final phone = (_orderData['phone'] ?? '').toString().trim();
+    final String rawDocNumber =
+        (_orderData['doc_number'] ?? '').toString().trim();
+    final String shortFallbackId = widget.orderId.trim().length > 6
+        ? '#${widget.orderId.trim().substring(0, 6).toUpperCase()}'
+        : '#${widget.orderId.trim().toUpperCase()}';
+    final String orderNumLabel =
+        rawDocNumber.isNotEmpty ? rawDocNumber : shortFallbackId;
 
     final c = context.appColors;
     return Scaffold(
       backgroundColor: c.background,
       appBar: AppBar(
-        title: const Text('Детали заказа'),
+        title: Text('Заказ $orderNumLabel'),
       ),
       body: _myPhone == null || _isLoading
           ? Center(child: CircularProgressIndicator(color: c.accent))
@@ -2830,6 +3398,71 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
+                          // 0. Компактный бейдж сквозного номера заказа (MS-... или короткий ID)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 10),
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(8),
+                              onTap: () {
+                                Clipboard.setData(
+                                  ClipboardData(text: orderNumLabel),
+                                );
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content:
+                                        Text('Номер $orderNumLabel скопирован'),
+                                    duration: const Duration(seconds: 2),
+                                  ),
+                                );
+                              },
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 5,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: rawDocNumber.isNotEmpty
+                                      ? c.accent.withOpacity(0.12)
+                                      : c.surfaceSubtle,
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(
+                                    color: rawDocNumber.isNotEmpty
+                                        ? c.accent.withOpacity(0.42)
+                                        : c.border,
+                                  ),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.confirmation_number_outlined,
+                                      size: 15,
+                                      color: rawDocNumber.isNotEmpty
+                                          ? c.accentText
+                                          : c.textSecondary,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      orderNumLabel,
+                                      style: AppTheme.displayStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w700,
+                                        color: rawDocNumber.isNotEmpty
+                                            ? c.accentText
+                                            : c.textSecondary,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Icon(
+                                      Icons.copy_rounded,
+                                      size: 13,
+                                      color: c.textSecondary,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
                           // 1. Кликабельный переход в профиль клиента (имя)
                           InkWell(
                             onTap:
@@ -2901,28 +3534,30 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                   onPressed: () =>
                                       launchUrl(Uri.parse('sms:$phone')),
                                 ),
-                                IconButton(
-                                  tooltip: 'Чат в приложении',
-                                  icon: Icon(Icons.chat,
-                                      color: context.appColors.accentText),
-                                  onPressed: () async {
-                                    final roomId =
-                                        await getOrCreateClientChatRoom(phone);
-                                    if (context.mounted) {
-                                      Navigator.push(
-                                        context,
-                                        MaterialPageRoute(
-                                          builder: (_) => PrivateChatScreen(
-                                            roomId: roomId,
-                                            targetName:
-                                                _orderData['client_name'] ??
-                                                    'Клиент',
+                                if (_canManageClients)
+                                  IconButton(
+                                    tooltip: 'Чат в приложении',
+                                    icon: Icon(Icons.chat,
+                                        color: context.appColors.accentText),
+                                    onPressed: () async {
+                                      final roomId =
+                                          await getOrCreateClientChatRoom(
+                                              phone);
+                                      if (context.mounted) {
+                                        Navigator.push(
+                                          context,
+                                          MaterialPageRoute(
+                                            builder: (_) => PrivateChatScreen(
+                                              roomId: roomId,
+                                              targetName:
+                                                  _orderData['client_name'] ??
+                                                      'Клиент',
+                                            ),
                                           ),
-                                        ),
-                                      );
-                                    }
-                                  },
-                                ),
+                                        );
+                                      }
+                                    },
+                                  ),
                               ],
                             ],
                           ),
@@ -3235,6 +3870,9 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                       ),
                     ),
                   ),
+
+                  // --- АКТИВНОЕ / ПРОСРОЧЕННОЕ НАПОМИНАНИЕ ---
+                  _buildActiveReminderBanner(),
 
                   // --- ДЕЙСТВИЯ В ЗАКАЗЕ ---
                   // Для магазина: ТОЛЬКО подтверждение сборки в new (БЕЗ выбора мастера и БЕЗ Торга на ВСЕХ этапах!)
@@ -3616,8 +4254,11 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                     ),
                   ],
 
+                  // ГАЛОЧКА «НАПОМНИТЬ ПОЗЖЕ»
+                  _buildReminderCard(),
+
                   // ВНУТРЕННИЕ ПОМЕТКИ
-                  const SizedBox(height: 32),
+                  const SizedBox(height: 24),
                   const Divider(),
                   const SizedBox(height: 16),
                   Text(

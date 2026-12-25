@@ -87,6 +87,17 @@ class _OrdersScreenState extends State<OrdersScreen> {
     }
   }
 
+  String _formatOrderNumberLabel(String orderId, Map<String, dynamic> data) {
+    final docNum = (data['doc_number'] ?? '').toString().trim();
+    if (docNum.isNotEmpty) return docNum;
+    final cleanId = orderId.trim();
+    if (cleanId.isEmpty) return '#—';
+    final shortId = cleanId.length > 6
+        ? cleanId.substring(0, 6).toUpperCase()
+        : cleanId.toUpperCase();
+    return '#$shortId';
+  }
+
   String _formatClientLine(Map<String, dynamic> data) {
     final phone = (data['phone'] ?? '').toString().trim();
     final name = (data['client_name'] ?? '').toString().trim();
@@ -222,12 +233,20 @@ class _OrdersScreenState extends State<OrdersScreen> {
             final device = (data['device_type'] ?? '').toString().toLowerCase();
             final problem = (data['problem'] ?? '').toString().toLowerCase();
             final address = (data['address'] ?? '').toString().toLowerCase();
+            final docNumber =
+                (data['doc_number'] ?? '').toString().toLowerCase();
+            final orderIdLower = doc.id.toLowerCase();
+            final reminderNote =
+                (data['reminder_note'] ?? '').toString().toLowerCase();
 
             return name.contains(queryText) ||
                 phone.contains(queryText) ||
                 device.contains(queryText) ||
                 problem.contains(queryText) ||
-                address.contains(queryText);
+                address.contains(queryText) ||
+                docNumber.contains(queryText) ||
+                orderIdLower.contains(queryText) ||
+                reminderNote.contains(queryText);
           }).toList();
         }
 
@@ -292,6 +311,18 @@ class _OrdersScreenState extends State<OrdersScreen> {
             final bool isJustDelayed = data['is_just_delayed'] == true;
             final double debtAmount = getOrderDebt(data);
             final typeMeta = _getOrderTypeMeta(data);
+            final String orderNumLabel = _formatOrderNumberLabel(doc.id, data);
+            final bool hasDocNumber =
+                (data['doc_number'] ?? '').toString().trim().isNotEmpty;
+            final Timestamp? reminderTs = data['reminder_at'] as Timestamp?;
+            final bool hasActiveReminder =
+                reminderTs != null && data['reminder_done'] != true;
+            final DateTime? reminderDt =
+                hasActiveReminder ? reminderTs.toDate() : null;
+            final bool isReminderOverdue =
+                reminderDt != null && reminderDt.isBefore(DateTime.now());
+            final String reminderNote =
+                (data['reminder_note'] ?? '').toString().trim();
 
             // 1-я строка (главная): чистая суть работы / причина заказа
             final rawProblem = (data['problem'] ?? '').toString().trim();
@@ -333,6 +364,10 @@ class _OrdersScreenState extends State<OrdersScreen> {
               borderSide = BorderSide(color: c.danger, width: 1.5);
             } else if (debtAmount > 0) {
               borderSide = BorderSide(color: c.danger.withOpacity(0.65), width: 1.4);
+            } else if (isReminderOverdue) {
+              borderSide = BorderSide(color: c.danger.withOpacity(0.55), width: 1.3);
+            } else if (hasActiveReminder) {
+              borderSide = BorderSide(color: c.warning.withOpacity(0.55), width: 1.2);
             } else if (currentStatus == 'completed') {
               borderSide = BorderSide(
                 color: (isJustDelayed ? c.warning : c.success).withOpacity(0.45),
@@ -458,12 +493,19 @@ class _OrdersScreenState extends State<OrdersScreen> {
                             ),
                             const SizedBox(height: 8),
 
-                            // 3-Я СТРОКА: ПЛАШКИ (ТИП ЗАКАЗА, ДАТА/ВРЕМЯ, СТАТУС/МАСТЕР, ДОЛГ)
+                            // 3-Я СТРОКА: ПЛАШКИ (НОМЕР, ТИП ЗАКАЗА, ДАТА/ВРЕМЯ, СТАТУС/МАСТЕР, ДОЛГ)
                             Wrap(
                               spacing: 6,
                               runSpacing: 6,
                               crossAxisAlignment: WrapCrossAlignment.center,
                               children: [
+                                _buildPill(
+                                  label: orderNumLabel,
+                                  color: hasDocNumber
+                                      ? c.accentText
+                                      : c.textSecondary,
+                                  icon: Icons.tag_rounded,
+                                ),
                                 _buildPill(
                                   label: typeMeta['label'] as String,
                                   color: typeMeta['color'] as Color,
@@ -561,6 +603,17 @@ class _OrdersScreenState extends State<OrdersScreen> {
                                     icon: Icons.warning_amber_rounded,
                                     filled: true,
                                   ),
+                                if (hasActiveReminder && reminderDt != null)
+                                  _buildPill(
+                                    label:
+                                        '${isReminderOverdue ? 'Просрочено' : 'Напомнить'}: ${DateFormat('dd.MM HH:mm').format(reminderDt)}',
+                                    color:
+                                        isReminderOverdue ? c.danger : c.warning,
+                                    icon: isReminderOverdue
+                                        ? Icons.alarm_on_rounded
+                                        : Icons.alarm_rounded,
+                                    filled: isReminderOverdue,
+                                  ),
                                 Text(
                                   _formatTime(createdAt),
                                   style: TextStyle(
@@ -570,6 +623,23 @@ class _OrdersScreenState extends State<OrdersScreen> {
                                 ),
                               ],
                             ),
+
+                            if (hasActiveReminder && reminderNote.isNotEmpty)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 6.0),
+                                child: Text(
+                                  'Напоминание: $reminderNote',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: isReminderOverdue
+                                        ? c.danger
+                                        : c.warning,
+                                    fontWeight: FontWeight.w600,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ),
 
                             if (isDelayedCopy && delayReason.isNotEmpty)
                               Padding(
@@ -729,7 +799,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                   });
                 },
                 decoration: InputDecoration(
-                  hintText: 'Поиск по задаче, номеру, имени или адресу...',
+                  hintText: 'Поиск по № MS-..., задаче, телефону, имени или адресу...',
                   prefixIcon: Icon(Icons.search_rounded, color: c.textSecondary),
                   suffixIcon: _searchQuery.isNotEmpty
                       ? IconButton(

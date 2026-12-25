@@ -771,7 +771,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
       }
       if (data['type'] == 'team' &&
           lastSender != _myPhone &&
-          participants.contains(_myPhone)) {
+          (doc.id == 'team_general' ||
+              data['is_general'] == true ||
+              participants.contains(_myPhone))) {
         unreadTeamChats += count;
       }
     }
