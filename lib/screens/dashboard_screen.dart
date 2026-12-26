@@ -249,6 +249,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
           if (!kIsWeb && !Platform.isWindows) {
             await _initPushNotificationsOnce();
             await _syncAdminTopicSubscription();
+            if (mounted) {
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (mounted) {
+                  CrmPushNavigationService.instance.markDashboardReady();
+                }
+              });
+            }
           }
         },
         onError: (e, st) {

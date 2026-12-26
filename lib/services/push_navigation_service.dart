@@ -34,6 +34,9 @@ class CrmPushNavigationService {
 
   String? _activeEmployeePhone;
   final Set<String> _handledMessageIds = <String>{};
+  RemoteMessage? _pendingInitialMessage;
+  bool _dashboardReady = false;
+  bool _isConsumingInitial = false;
 
   OverlayEntry? _activeBannerEntry;
   Timer? _bannerDismissTimer;
@@ -94,9 +97,55 @@ class CrmPushNavigationService {
   /// Очищает локальные подписки токена и закрывает активный баннер при выходе.
   Future<void> clearSession() async {
     _activeEmployeePhone = null;
+    _dashboardReady = false;
+    _pendingInitialMessage = null;
     await _tokenRefreshSub?.cancel();
     _tokenRefreshSub = null;
     _dismissActiveBanner();
+  }
+
+  /// Сообщает сервису, что `DashboardScreen` смонтирован и готов принимать Deep Link
+  /// при холодном старте (`getInitialMessage()`).
+  void markDashboardReady() {
+    _dashboardReady = true;
+    if (_pendingInitialMessage != null) {
+      unawaited(_consumePendingInitialMessage());
+    }
+  }
+
+  /// Ожидает готовности `navigatorKey.currentState` и стартового `DashboardScreen`
+  /// перед выполнением перехода по Deep Link.
+  Future<NavigatorState?> _waitForNavigatorReady({
+    bool waitForDashboard = false,
+  }) async {
+    const step = Duration(milliseconds: 100);
+    const maxAttempts = 60; // до 6 секунд
+    for (int i = 0; i < maxAttempts; i++) {
+      final nav = navigatorKey.currentState;
+      if (nav != null && nav.mounted) {
+        // Даём DashboardScreen до 2.5 сек на первичную инициализацию, дальше не блокируем
+        if (!waitForDashboard || _dashboardReady || i >= 25) {
+          return nav;
+        }
+      }
+      await Future.delayed(step);
+    }
+    final nav = navigatorKey.currentState;
+    return (nav != null && nav.mounted) ? nav : null;
+  }
+
+  Future<void> _consumePendingInitialMessage() async {
+    if (_isConsumingInitial || _pendingInitialMessage == null) return;
+    _isConsumingInitial = true;
+    try {
+      final nav = await _waitForNavigatorReady(waitForDashboard: true);
+      final msg = _pendingInitialMessage;
+      if (nav == null || msg == null) return;
+      _pendingInitialMessage = null;
+      await _handleRemoteMessageTap(msg, waitForDashboard: false);
+    } finally {
+      _isConsumingInitial = false;
+    }
   }
 
   /// Инициализирует обработку Deep Links во всех 3 состояниях приложения (Android/iOS).
@@ -109,17 +158,17 @@ class CrmPushNavigationService {
       final initialMessage =
           await FirebaseMessaging.instance.getInitialMessage();
       if (initialMessage != null) {
+        _pendingInitialMessage = initialMessage;
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          Future.delayed(const Duration(milliseconds: 350), () {
-            _handleRemoteMessageTap(initialMessage);
-          });
+          unawaited(_consumePendingInitialMessage());
         });
       }
 
       // 2. Background (приложение было свёрнуто)
       await _onMessageOpenedAppSub?.cancel();
-      _onMessageOpenedAppSub =
-          FirebaseMessaging.onMessageOpenedApp.listen(_handleRemoteMessageTap);
+      _onMessageOpenedAppSub = FirebaseMessaging.onMessageOpenedApp.listen(
+        (msg) => unawaited(_handleRemoteMessageTap(msg)),
+      );
 
       // 3. Foreground (приложение открыто) -> кликабельный верхний баннер
       await _onMessageSub?.cancel();
@@ -291,7 +340,13 @@ class CrmPushNavigationService {
     });
   }
 
-  Future<void> _handleRemoteMessageTap(RemoteMessage message) async {
+  Future<void> _handleRemoteMessageTap(
+    RemoteMessage message, {
+    bool waitForDashboard = false,
+  }) async {
+    final nav = await _waitForNavigatorReady(waitForDashboard: waitForDashboard);
+    if (nav == null) return;
+
     final msgId = message.messageId;
     if (msgId != null && msgId.isNotEmpty) {
       if (_handledMessageIds.contains(msgId)) return;
@@ -321,7 +376,7 @@ class CrmPushNavigationService {
 
   /// Выполняет переход по Deep Link с жёсткой проверкой авторизации и RBAC.
   Future<void> handlePushData(Map<String, dynamic> data) async {
-    if (navigatorKey.currentState == null) return;
+    if (await _waitForNavigatorReady() == null) return;
 
     final prefs = await SharedPreferences.getInstance();
     final rawPhone = (prefs.getString('employee_phone') ?? '').trim();
