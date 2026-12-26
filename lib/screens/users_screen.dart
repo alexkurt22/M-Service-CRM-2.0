@@ -1,13 +1,21 @@
+import 'dart:convert';
+import 'dart:io';
 import '../theme/app_theme.dart';
 import '../widgets/responsive_layout.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:open_filex/open_filex.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:url_launcher/url_launcher.dart'; 
-import 'private_chat_screen.dart'; 
+import 'package:url_launcher/url_launcher.dart';
+import 'private_chat_screen.dart';
 import 'import_clients_screen.dart';
 import 'client_profile_screen.dart';
 import '../utils/chat_helper.dart';
+import '../utils/loyalty_helper.dart';
 import '../utils/phone_helper.dart';
 import 'package:intl/intl.dart'; // Нужно для форматирования даты
 
@@ -26,8 +34,18 @@ class UsersScreen extends StatefulWidget {
 }
 
 class _UsersScreenState extends State<UsersScreen> {
+  static const int _pageSize = 40;
+
   final TextEditingController _searchController = TextEditingController();
+  final ScrollController _scrollController = ScrollController();
+
   String _searchQuery = '';
+  int _visibleLimit = _pageSize;
+  int _latestFilteredCount = 0;
+  List<QueryDocumentSnapshot> _latestAllDocs = const [];
+  List<QueryDocumentSnapshot> _latestFilteredDocs = const [];
+  bool _isExportingCsv = false;
+
   String _myRole = 'Сотрудник';
   List<dynamic> _myPermissions = [];
   late final Stream<QuerySnapshot> _clientsStream;
@@ -40,7 +58,28 @@ class _UsersScreenState extends State<UsersScreen> {
     super.initState();
     _clientsStream =
         FirebaseFirestore.instance.collection('clients').snapshots();
+    _scrollController.addListener(_onListScroll);
     _loadStaffRole();
+  }
+
+  void _onListScroll() {
+    if (!_scrollController.hasClients) return;
+    final pos = _scrollController.position;
+    if (pos.pixels >= pos.maxScrollExtent - 260 &&
+        _visibleLimit < _latestFilteredCount) {
+      setState(() {
+        _visibleLimit =
+            (_visibleLimit + _pageSize).clamp(0, _latestFilteredCount);
+      });
+    }
+  }
+
+  void _loadMoreClients() {
+    if (_visibleLimit >= _latestFilteredCount) return;
+    setState(() {
+      _visibleLimit =
+          (_visibleLimit + _pageSize).clamp(0, _latestFilteredCount);
+    });
   }
 
   Future<void> _loadStaffRole() async {
@@ -163,8 +202,205 @@ class _UsersScreenState extends State<UsersScreen> {
 
   @override
   void dispose() {
+    _scrollController.removeListener(_onListScroll);
+    _scrollController.dispose();
     _searchController.dispose();
     super.dispose();
+  }
+
+  String _csvEscape(String raw) {
+    final cleaned = raw.replaceAll('\r\n', ' ').replaceAll('\n', ' ').replaceAll('\r', ' ');
+    if (cleaned.contains(';') || cleaned.contains(',') || cleaned.contains('"')) {
+      return '"${cleaned.replaceAll('"', '""')}"';
+    }
+    return cleaned;
+  }
+
+  String _clientStatusLabel(Map<String, dynamic> data) {
+    final isOffline = data['is_offline'] == true;
+    final isApproved = data['is_approved'] == true;
+    final reason = data['rejection_reason']?.toString().trim();
+    final fcmToken = (data['fcm_token'] ?? '').toString().trim();
+
+    if (isOffline) return 'Оффлайн';
+    if (isApproved) {
+      return fcmToken.isEmpty ? 'С приложением (удалил App)' : 'С приложением';
+    }
+    if (reason != null && reason.isNotEmpty) {
+      return 'Отклонён ($reason)';
+    }
+    return 'Ждёт одобрения';
+  }
+
+  Future<void> _showCsvExportDialog() async {
+    if (!_canManageClients || _isExportingCsv) return;
+    if (_latestAllDocs.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('База клиентов пуста или ещё загружается')),
+      );
+      return;
+    }
+
+    final c = context.appColors;
+    final allSorted = List<QueryDocumentSnapshot>.from(_latestAllDocs)
+      ..sort((a, b) {
+        final aTime = (a.data() as Map<String, dynamic>)['created_at'] as Timestamp?;
+        final bTime = (b.data() as Map<String, dynamic>)['created_at'] as Timestamp?;
+        if (aTime == null && bTime == null) return 0;
+        if (aTime == null) return 1;
+        if (bTime == null) return -1;
+        return bTime.compareTo(aTime);
+      });
+
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(
+          'Экспорт клиентов в CSV',
+          style: AppTheme.displayStyle(fontSize: 17.5, color: c.textPrimary),
+        ),
+        content: Text(
+          'Файл сохраняется в UTF-8 с BOM — кириллица откроется корректно в Excel.\n\nПоля: Имя, ФИО, Телефон, Статус, Бонусы, Дата регистрации.',
+          style: TextStyle(color: c.textSecondary, fontSize: 13.5),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text('Отмена', style: TextStyle(color: c.textSecondary)),
+          ),
+          if (_latestFilteredDocs.isNotEmpty &&
+              _latestFilteredDocs.length != allSorted.length)
+            OutlinedButton(
+              onPressed: () => Navigator.pop(ctx, 'filtered'),
+              child: Text('Текущий список (${_latestFilteredDocs.length})'),
+            ),
+          ElevatedButton.icon(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: c.accent,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.pop(ctx, 'all'),
+            icon: const Icon(Icons.download_rounded, size: 18),
+            label: Text('Вся база (${allSorted.length})'),
+          ),
+        ],
+      ),
+    );
+
+    if (choice == null || !mounted) return;
+    if (choice == 'filtered') {
+      await _exportClientsToCsv(
+        _latestFilteredDocs,
+        scopeLabel: widget.title,
+      );
+    } else {
+      await _exportClientsToCsv(
+        allSorted,
+        scopeLabel: 'Вся база',
+      );
+    }
+  }
+
+  Future<void> _exportClientsToCsv(
+    List<QueryDocumentSnapshot> docs, {
+    required String scopeLabel,
+  }) async {
+    if (!_canManageClients || _isExportingCsv) return;
+    setState(() => _isExportingCsv = true);
+
+    try {
+      final buffer = StringBuffer();
+      buffer.write('Имя;ФИО;Телефон;Статус;Бонусы;Дата регистрации\r\n');
+
+      for (final doc in docs) {
+        final data = doc.data() as Map<String, dynamic>;
+        final rawName = (data['name'] ?? '').toString().trim();
+        final name = rawName.isNotEmpty ? rawName : 'Без имени';
+        final fullName = (data['full_name'] ?? '').toString().trim();
+        final rawPhone = (data['phone'] ?? '').toString().trim();
+        final phone = rawPhone.isNotEmpty ? rawPhone : doc.id;
+        final status = _clientStatusLabel(data);
+        final bonuses = getClientBonuses(data).toString();
+        final createdAt = data['created_at'] as Timestamp?;
+        final createdStr = createdAt != null
+            ? DateFormat('dd.MM.yyyy HH:mm').format(createdAt.toDate())
+            : '';
+
+        buffer.write([
+          _csvEscape(name),
+          _csvEscape(fullName),
+          _csvEscape(phone),
+          _csvEscape(status),
+          _csvEscape(bonuses),
+          _csvEscape(createdStr),
+        ].join(';'));
+        buffer.write('\r\n');
+      }
+
+      // UTF-8 BOM для корректного открытия кириллицы в Microsoft Excel
+      final List<int> bytes = <int>[
+        0xEF,
+        0xBB,
+        0xBF,
+        ...utf8.encode(buffer.toString()),
+      ];
+      final fileName =
+          'mservice_clients_${DateFormat('yyyyMMdd_HHmm').format(DateTime.now())}.csv';
+
+      if (!kIsWeb && Platform.isWindows) {
+        final String? selectedPath = await FilePicker.platform.saveFile(
+          dialogTitle: 'Сохранить базу клиентов (CSV)',
+          fileName: fileName,
+          type: FileType.custom,
+          allowedExtensions: ['csv'],
+        );
+        if (selectedPath == null || selectedPath.trim().isEmpty) {
+          return;
+        }
+        final String finalPath = selectedPath.toLowerCase().endsWith('.csv')
+            ? selectedPath
+            : '$selectedPath.csv';
+        final file = File(finalPath);
+        await file.writeAsBytes(bytes, flush: true);
+
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('CSV сохранён (${docs.length} зап.): $finalPath'),
+              backgroundColor: context.appColors.success,
+              action: SnackBarAction(
+                label: 'Открыть',
+                textColor: Colors.white,
+                onPressed: () => OpenFilex.open(finalPath),
+              ),
+            ),
+          );
+        }
+      } else {
+        final dir = await getTemporaryDirectory();
+        final file = File('${dir.path}${Platform.pathSeparator}$fileName');
+        await file.writeAsBytes(bytes, flush: true);
+
+        await SharePlus.instance.share(
+          ShareParams(
+            files: [XFile(file.path, mimeType: 'text/csv', name: fileName)],
+            subject: 'База клиентов MService (CSV)',
+            text: 'Экспорт базы клиентов MService ($scopeLabel: ${docs.length} зап.)',
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Ошибка экспорта CSV: $e'),
+            backgroundColor: context.appColors.danger,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isExportingCsv = false);
+    }
   }
 
   Future<void> _makePhoneCall(String phoneNumber) async {
@@ -463,10 +699,16 @@ class _UsersScreenState extends State<UsersScreen> {
           return const Center(child: CircularProgressIndicator());
         }
         if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
+          _latestAllDocs = const [];
+          _latestFilteredDocs = const [];
+          _latestFilteredCount = 0;
           return Center(child: Text('Пусто', style: TextStyle(color: context.appColors.textSecondary, fontSize: 16)));
         }
 
-        var docs = snapshot.data!.docs.where((doc) {
+        final allDocs = snapshot.data!.docs;
+        _latestAllDocs = allDocs;
+
+        var docs = allDocs.where((doc) {
           final data = doc.data() as Map<String, dynamic>;
           final reason = data['rejection_reason'];
           final isApproved = data['is_approved'] == true;
@@ -481,14 +723,17 @@ class _UsersScreenState extends State<UsersScreen> {
 
           if (!matchesTab) return false;
 
-          // УМНЫЙ ПОИСК
+          // УМНЫЙ ПОИСК ПО ВСЕЙ ЗАГРУЖЕННОЙ БАЗЕ (имя, ФИО, телефон)
           if (_searchQuery.isNotEmpty) {
             final query = _searchQuery.toLowerCase();
-            final phone = (data['phone'] ?? '').toLowerCase();
-            final name = (data['name'] ?? '').toLowerCase();
-            
-            if (!phone.contains(query) && !name.contains(query)) {
-              return false; 
+            final phone = (data['phone'] ?? doc.id).toString().toLowerCase();
+            final name = (data['name'] ?? '').toString().toLowerCase();
+            final fullName = (data['full_name'] ?? '').toString().toLowerCase();
+
+            if (!phone.contains(query) &&
+                !name.contains(query) &&
+                !fullName.contains(query)) {
+              return false;
             }
           }
 
@@ -498,9 +743,14 @@ class _UsersScreenState extends State<UsersScreen> {
         docs.sort((a, b) {
           final aTime = (a.data() as Map<String, dynamic>)['created_at'] as Timestamp?;
           final bTime = (b.data() as Map<String, dynamic>)['created_at'] as Timestamp?;
-          if (aTime == null || bTime == null) return 0;
+          if (aTime == null && bTime == null) return 0;
+          if (aTime == null) return 1;
+          if (bTime == null) return -1;
           return bTime.compareTo(aTime);
         });
+
+        _latestFilteredDocs = docs;
+        _latestFilteredCount = docs.length;
 
         if (docs.isEmpty) {
           return Center(
@@ -515,13 +765,69 @@ class _UsersScreenState extends State<UsersScreen> {
           );
         }
 
+        final int visibleCount =
+            _visibleLimit < docs.length ? _visibleLimit : docs.length;
+        final bool hasMore = visibleCount < docs.length;
+        final int remainingCount = docs.length - visibleCount;
+
         return SafeArea(
           top: false,
-          child: ListView.builder(
-          padding: EdgeInsets.only(bottom: MediaQuery.of(context).padding.bottom + 96, top: 12, left: 12, right: 12),
-          itemCount: docs.length,
-          itemBuilder: (context, index) {
-            final doc = docs[index];
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 2),
+                child: Row(
+                  children: [
+                    Text(
+                      _searchQuery.isNotEmpty
+                          ? 'Найдено: ${docs.length} (показано $visibleCount)'
+                          : 'Показано $visibleCount из ${docs.length}',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: context.appColors.textSecondary,
+                      ),
+                    ),
+                    const Spacer(),
+                    if (hasMore)
+                      TextButton(
+                        style: TextButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                        ),
+                        onPressed: _loadMoreClients,
+                        child: Text('Ещё +${remainingCount < _pageSize ? remainingCount : _pageSize}'),
+                      ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: ListView.builder(
+                  controller: _scrollController,
+                  padding: EdgeInsets.only(
+                    bottom: MediaQuery.of(context).padding.bottom + 96,
+                    top: 6,
+                    left: 12,
+                    right: 12,
+                  ),
+                  itemCount: visibleCount + (hasMore ? 1 : 0),
+                  itemBuilder: (context, index) {
+                    if (hasMore && index == visibleCount) {
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        child: Center(
+                          child: OutlinedButton.icon(
+                            icon: const Icon(Icons.expand_more_rounded),
+                            label: Text(
+                              'Показать ещё (осталось $remainingCount)',
+                              style: const TextStyle(fontWeight: FontWeight.w600),
+                            ),
+                            onPressed: _loadMoreClients,
+                          ),
+                        ),
+                      );
+                    }
+                    final doc = docs[index];
             final data = doc.data() as Map<String, dynamic>;
             
             final isPending = widget.tabType == 0;
@@ -735,6 +1041,9 @@ class _UsersScreenState extends State<UsersScreen> {
             );
           },
         ),
+              ),
+            ],
+          ),
         );
       },
     );
@@ -750,6 +1059,21 @@ class _UsersScreenState extends State<UsersScreen> {
       appBar: AppBar(
         title: Text(widget.title),
         actions: [
+          if (_canManageClients)
+            IconButton(
+              icon: _isExportingCsv
+                  ? SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: c.accent,
+                      ),
+                    )
+                  : const Icon(Icons.download_rounded),
+              tooltip: 'Экспорт CSV',
+              onPressed: _isExportingCsv ? null : _showCsvExportDialog,
+            ),
           if (widget.tabType == 1)
             IconButton(
               icon: const Icon(Icons.upload_file_outlined),
@@ -786,17 +1110,27 @@ class _UsersScreenState extends State<UsersScreen> {
               onChanged: (val) {
                 setState(() {
                   _searchQuery = val.trim();
+                  _visibleLimit = _pageSize;
                 });
+                if (_scrollController.hasClients) {
+                  _scrollController.jumpTo(0);
+                }
               },
               decoration: InputDecoration(
-                hintText: 'Поиск по имени или телефону...',
+                hintText: 'Поиск по имени, ФИО или телефону...',
                 prefixIcon: Icon(Icons.search, color: context.appColors.textSecondary),
                 suffixIcon: _searchQuery.isNotEmpty 
                     ? IconButton(
                         icon: const Icon(Icons.clear, color: Colors.red),
                         onPressed: () {
                           _searchController.clear();
-                          setState(() => _searchQuery = '');
+                          setState(() {
+                            _searchQuery = '';
+                            _visibleLimit = _pageSize;
+                          });
+                          if (_scrollController.hasClients) {
+                            _scrollController.jumpTo(0);
+                          }
                         },
                       )
                     : null,

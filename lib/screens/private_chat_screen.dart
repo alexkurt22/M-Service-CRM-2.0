@@ -44,6 +44,7 @@ class PrivateChatScreen extends StatefulWidget {
 class _PrivateChatScreenState extends State<PrivateChatScreen> {
   final TextEditingController _controller = TextEditingController();
   final TextEditingController _searchController = TextEditingController();
+  final ScrollController _scrollController = ScrollController();
   final ImagePicker _imagePicker = ImagePicker();
 
   String? _myPhone;
@@ -52,6 +53,14 @@ class _PrivateChatScreenState extends State<PrivateChatScreen> {
 
   bool _isSearching = false;
   String _searchQuery = '';
+  DateTime? _selectedDate;
+  int _currentMatchCursor = 0;
+  String? _focusedMessageId;
+  final GlobalKey _focusedMessageKey = GlobalKey();
+  int? _minBuiltIndex;
+  int? _maxBuiltIndex;
+  int _scrollJumpNonce = 0;
+
   bool _isSendingAction = false;
   _PendingAttachment? _pendingAttachment;
 
@@ -89,7 +98,292 @@ class _PrivateChatScreenState extends State<PrivateChatScreen> {
   void dispose() {
     _controller.dispose();
     _searchController.dispose();
+    _scrollController.dispose();
     super.dispose();
+  }
+
+  bool _isSameDay(DateTime a, DateTime b) =>
+      a.year == b.year && a.month == b.month && a.day == b.day;
+
+  bool _matchesQuery(Map<String, dynamic> data, String query) {
+    if (query.isEmpty) return false;
+    final text = (data['text'] ?? '').toString().toLowerCase();
+    final fileName = (data['file_name'] ?? '').toString().toLowerCase();
+    return text.contains(query) || fileName.contains(query);
+  }
+
+  DateTime? _findNearestDateWithMessages(
+    List<QueryDocumentSnapshot> allDocs,
+    DateTime targetDate,
+  ) {
+    DateTime? nearest;
+    int? bestDiffDays;
+    final targetDay = DateTime(targetDate.year, targetDate.month, targetDate.day);
+    for (final doc in allDocs) {
+      final ts = (doc.data() as Map<String, dynamic>)['created_at'] as Timestamp?;
+      if (ts == null) continue;
+      final dt = ts.toDate();
+      final day = DateTime(dt.year, dt.month, dt.day);
+      final diff = (day.difference(targetDay).inDays).abs();
+      if (bestDiffDays == null || diff < bestDiffDays) {
+        bestDiffDays = diff;
+        nearest = day;
+      }
+    }
+    return nearest;
+  }
+
+  Future<void> _pickSearchDate() async {
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _selectedDate ?? now,
+      firstDate: DateTime(2022, 1, 1),
+      lastDate: DateTime(now.year, now.month, now.day).add(const Duration(days: 1)),
+      helpText: 'Перейти к дате переписки',
+      cancelText: 'Отмена',
+      confirmText: 'Выбрать',
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      _isSearching = true;
+      _selectedDate = DateTime(picked.year, picked.month, picked.day);
+      _currentMatchCursor = 0;
+      _focusedMessageId = null;
+    });
+  }
+
+  void _closeSearch() {
+    setState(() {
+      _isSearching = false;
+      _searchController.clear();
+      _searchQuery = '';
+      _selectedDate = null;
+      _currentMatchCursor = 0;
+      _focusedMessageId = null;
+    });
+  }
+
+  void _scrollToMatchedMessage(int targetIndex, int totalCount, String messageId) {
+    final nonce = ++_scrollJumpNonce;
+    setState(() {
+      _focusedMessageId = messageId;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _ensureTargetVisible(targetIndex, totalCount, nonce, 0);
+    });
+  }
+
+  void _ensureTargetVisible(
+    int targetIndex,
+    int totalCount,
+    int nonce,
+    int attempt,
+  ) {
+    if (!mounted || nonce != _scrollJumpNonce) return;
+    final targetCtx = _focusedMessageKey.currentContext;
+    if (targetCtx != null) {
+      Scrollable.ensureVisible(
+        targetCtx,
+        duration: const Duration(milliseconds: 240),
+        curve: Curves.easeOutCubic,
+        alignment: 0.5,
+      );
+      return;
+    }
+    if (!_scrollController.hasClients || attempt >= 8) return;
+    final pos = _scrollController.position;
+    final maxExtent = pos.maxScrollExtent;
+    if (maxExtent <= 0) return;
+
+    double nextOffset;
+    if (attempt == 0) {
+      final ratio = totalCount <= 1 ? 0.0 : targetIndex / (totalCount - 1);
+      nextOffset = (ratio * maxExtent).clamp(0.0, maxExtent);
+    } else if (_minBuiltIndex != null && _maxBuiltIndex != null) {
+      final step = (pos.viewportDimension * 0.85).clamp(180.0, 900.0);
+      if (targetIndex > _maxBuiltIndex!) {
+        nextOffset = (pos.pixels + step).clamp(0.0, maxExtent);
+      } else if (targetIndex < _minBuiltIndex!) {
+        nextOffset = (pos.pixels - step).clamp(0.0, maxExtent);
+      } else {
+        return;
+      }
+      if ((nextOffset - pos.pixels).abs() < 1.0) return;
+    } else {
+      return;
+    }
+
+    _minBuiltIndex = null;
+    _maxBuiltIndex = null;
+    _scrollController.jumpTo(nextOffset);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _ensureTargetVisible(targetIndex, totalCount, nonce, attempt + 1);
+    });
+  }
+
+  Widget _buildHighlightedText(
+    String text,
+    String query,
+    TextStyle baseStyle,
+    bool isFocusedMatch,
+    bool isDark,
+  ) {
+    if (query.isEmpty) {
+      return Text(text, style: baseStyle);
+    }
+    final c = context.appColors;
+    final lowerText = text.toLowerCase();
+    final lowerQuery = query.toLowerCase();
+    final List<TextSpan> spans = [];
+    int start = 0;
+
+    while (true) {
+      final idx = lowerText.indexOf(lowerQuery, start);
+      if (idx < 0) {
+        if (start < text.length) {
+          spans.add(TextSpan(text: text.substring(start)));
+        }
+        break;
+      }
+      if (idx > start) {
+        spans.add(TextSpan(text: text.substring(start, idx)));
+      }
+      spans.add(
+        TextSpan(
+          text: text.substring(idx, idx + query.length),
+          style: TextStyle(
+            backgroundColor: isFocusedMatch
+                ? c.warning
+                : c.warning.withOpacity(isDark ? 0.45 : 0.35),
+            color: isFocusedMatch ? Colors.black87 : baseStyle.color,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      );
+      start = idx + query.length;
+    }
+
+    return Text.rich(TextSpan(style: baseStyle, children: spans));
+  }
+
+  Widget _buildSearchNavigationBar({
+    required List<int> matchIndices,
+    required List<QueryDocumentSnapshot> displayedMessages,
+    required int activeMatchPos,
+  }) {
+    final c = context.appColors;
+    final hasMatches = matchIndices.isNotEmpty;
+
+    void stepMatch(int delta) {
+      if (!hasMatches) return;
+      final nextPos = (activeMatchPos + delta) % matchIndices.length;
+      final normalizedPos = nextPos < 0 ? nextPos + matchIndices.length : nextPos;
+      final msgIdx = matchIndices[normalizedPos];
+      setState(() => _currentMatchCursor = normalizedPos);
+      _scrollToMatchedMessage(
+        msgIdx,
+        displayedMessages.length,
+        displayedMessages[msgIdx].id,
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: BoxDecoration(
+        color: c.surface,
+        border: Border(bottom: BorderSide(color: c.border, width: 1)),
+      ),
+      child: Row(
+        children: [
+          if (_selectedDate != null)
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(16),
+                onTap: _pickSearchDate,
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: c.accent.withOpacity(0.12),
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: c.accent.withOpacity(0.35)),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.calendar_today_rounded,
+                          size: 13, color: c.accentText),
+                      const SizedBox(width: 5),
+                      Text(
+                        DateFormat('dd.MM.yyyy').format(_selectedDate!),
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: c.accentText,
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      GestureDetector(
+                        onTap: () => setState(() {
+                          _selectedDate = null;
+                          _currentMatchCursor = 0;
+                          _focusedMessageId = null;
+                        }),
+                        child: Icon(Icons.close_rounded,
+                            size: 15, color: c.accentText),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          Expanded(
+            child: Text(
+              _searchQuery.isNotEmpty
+                  ? (hasMatches
+                      ? '${activeMatchPos + 1} из ${matchIndices.length}'
+                      : '0 из 0')
+                  : 'Сообщений за день: ${displayedMessages.length}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: _searchQuery.isNotEmpty && !hasMatches
+                    ? c.danger
+                    : c.textSecondary,
+              ),
+            ),
+          ),
+          if (_searchQuery.isNotEmpty) ...[
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+              tooltip: 'Предыдущее совпадение (старше)',
+              icon: Icon(
+                Icons.keyboard_arrow_up_rounded,
+                color: hasMatches ? c.textPrimary : c.textSecondary.withOpacity(0.4),
+              ),
+              onPressed: hasMatches ? () => stepMatch(1) : null,
+            ),
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+              tooltip: 'Следующее совпадение (новее)',
+              icon: Icon(
+                Icons.keyboard_arrow_down_rounded,
+                color: hasMatches ? c.textPrimary : c.textSecondary.withOpacity(0.4),
+              ),
+              onPressed: hasMatches ? () => stepMatch(-1) : null,
+            ),
+          ],
+        ],
+      ),
+    );
   }
 
   Future<void> _loadMyData() async {
@@ -550,8 +844,10 @@ class _PrivateChatScreenState extends State<PrivateChatScreen> {
     bool isExactMe,
     DateTime dt,
     bool isSending,
-    bool isDark,
-  ) {
+    bool isDark, {
+    bool isSearchMatch = false,
+    bool isFocusedMatch = false,
+  }) {
     final bool showSenderName = (!isRightSide && widget.roomId.contains('team_')) ||
         (_isClientChat && isRightSide && !isExactMe);
     final bool isEdited = data['is_edited'] == true;
@@ -576,6 +872,7 @@ class _PrivateChatScreenState extends State<PrivateChatScreen> {
       child: Align(
         alignment: isRightSide ? Alignment.centerRight : Alignment.centerLeft,
         child: Container(
+          key: isFocusedMatch ? _focusedMessageKey : null,
           margin: EdgeInsets.only(
             left: isRightSide ? 50 : 10,
             right: isRightSide ? 10 : 50,
@@ -590,6 +887,14 @@ class _PrivateChatScreenState extends State<PrivateChatScreen> {
             color: isRightSide
                 ? (isDark ? context.appColors.accent : context.appColors.accent.withOpacity(0.12))
                 : (context.appColors.surfaceSubtle),
+            border: isFocusedMatch
+                ? Border.all(color: context.appColors.warning, width: 2)
+                : isSearchMatch
+                    ? Border.all(
+                        color: context.appColors.warning.withOpacity(0.65),
+                        width: 1.2,
+                      )
+                    : null,
             borderRadius: BorderRadius.only(
               topLeft: const Radius.circular(16),
               topRight: const Radius.circular(16),
@@ -622,12 +927,15 @@ class _PrivateChatScreenState extends State<PrivateChatScreen> {
                 ),
               _buildMediaContent(data, isDark),
               if (showText)
-                Text(
+                _buildHighlightedText(
                   rawText,
-                  style: TextStyle(
+                  _searchQuery,
+                  TextStyle(
                     fontSize: 15,
                     color: context.appColors.textPrimary,
                   ),
+                  isFocusedMatch,
+                  isDark,
                 ),
               const SizedBox(height: 4),
               Row(
@@ -769,20 +1077,32 @@ class _PrivateChatScreenState extends State<PrivateChatScreen> {
                   focusedBorder: InputBorder.none,
                   contentPadding: EdgeInsets.zero,
                 ),
-                onChanged: (val) =>
-                    setState(() => _searchQuery = val.trim().toLowerCase()),
+                onChanged: (val) => setState(() {
+                  _searchQuery = val.trim().toLowerCase();
+                  _currentMatchCursor = 0;
+                  _focusedMessageId = null;
+                }),
               )
             : Text(widget.targetName),
         actions: [
           IconButton(
-            icon: Icon(_isSearching ? Icons.close : Icons.search),
-            onPressed: () => setState(() {
-              _isSearching = !_isSearching;
-              if (!_isSearching) {
-                _searchController.clear();
-                _searchQuery = '';
+            icon: Icon(
+              Icons.calendar_month_rounded,
+              color: _selectedDate != null ? c.accent : null,
+            ),
+            tooltip: 'Фильтр по дате',
+            onPressed: _pickSearchDate,
+          ),
+          IconButton(
+            icon: Icon(_isSearching ? Icons.close_rounded : Icons.search_rounded),
+            tooltip: _isSearching ? 'Закрыть поиск' : 'Поиск по чату',
+            onPressed: () {
+              if (_isSearching) {
+                _closeSearch();
+              } else {
+                setState(() => _isSearching = true);
               }
-            }),
+            },
           ),
         ],
       ),
@@ -797,127 +1117,238 @@ class _PrivateChatScreenState extends State<PrivateChatScreen> {
                 if (!snapshot.hasData) {
                   return const Center(child: CircularProgressIndicator());
                 }
-                var messages = snapshot.data!.docs.toList();
+                final allMessages = snapshot.data!.docs;
+                final displayedMessages = _selectedDate == null
+                    ? allMessages
+                    : allMessages.where((doc) {
+                        final ts = (doc.data()
+                                as Map<String, dynamic>)['created_at']
+                            as Timestamp?;
+                        if (ts == null) return false;
+                        return _isSameDay(ts.toDate(), _selectedDate!);
+                      }).toList();
+
+                final List<int> matchIndices = [];
                 if (_searchQuery.isNotEmpty) {
-                  messages = messages.where((doc) {
-                    final d = doc.data() as Map<String, dynamic>;
-                    final textMatch = (d['text'] ?? '')
-                        .toString()
-                        .toLowerCase()
-                        .contains(_searchQuery);
-                    final fileMatch = (d['file_name'] ?? '')
-                        .toString()
-                        .toLowerCase()
-                        .contains(_searchQuery);
-                    return textMatch || fileMatch;
-                  }).toList();
+                  for (int i = 0; i < displayedMessages.length; i++) {
+                    final d =
+                        displayedMessages[i].data() as Map<String, dynamic>;
+                    if (_matchesQuery(d, _searchQuery)) {
+                      matchIndices.add(i);
+                    }
+                  }
                 }
-                if (messages.isEmpty) {
+
+                final int activeMatchPos = matchIndices.isEmpty
+                    ? 0
+                    : _currentMatchCursor.clamp(0, matchIndices.length - 1);
+                final String? activeMatchId = matchIndices.isEmpty
+                    ? null
+                    : (_focusedMessageId != null &&
+                            matchIndices.any((idx) =>
+                                displayedMessages[idx].id == _focusedMessageId)
+                        ? _focusedMessageId
+                        : displayedMessages[matchIndices[activeMatchPos]].id);
+
+                final bool showSearchBar =
+                    _searchQuery.isNotEmpty || _selectedDate != null;
+
+                if (allMessages.isEmpty) {
                   return Center(
                     child: Text(
-                      _searchQuery.isNotEmpty
-                          ? 'Ничего не найдено'
-                          : 'Нет сообщений',
+                      'Нет сообщений',
                       style: TextStyle(color: context.appColors.textSecondary),
                     ),
                   );
                 }
 
-                return ListView.builder(
-                  reverse: true,
-                  padding: const EdgeInsets.only(top: 10, bottom: 20),
-                  itemCount: messages.length,
-                  itemBuilder: (ctx, i) {
-                    final data = messages[i].data() as Map<String, dynamic>;
-                    final senderPhone = data['sender_phone']?.toString();
-                    final bool isExactMe = senderPhone == _myPhone;
-                    final bool isIncoming = _isClientChat
-                        ? (_clientPhone != null
-                            ? senderPhone == _clientPhone
-                            : !isExactMe && senderPhone != 'admin')
-                        : !isExactMe;
-                    final bool isRightSide = !isIncoming;
-
-                    final Timestamp? ts = data['created_at'] as Timestamp?;
-                    final DateTime dt = ts?.toDate() ?? DateTime.now();
-                    final bool isSending = ts == null;
-
-                    _markMessageReadIfNeeded(
-                      messages[i].reference,
-                      messages[i].id,
-                      isIncoming,
-                      data,
-                      isSending,
-                    );
-
-                    bool showDate = false;
-                    if (i == messages.length - 1) {
-                      showDate = true;
-                    } else if (!isSending) {
-                      final prevTs = (messages[i + 1].data()
-                          as Map<String, dynamic>)['created_at'] as Timestamp?;
-                      if (prevTs != null && prevTs.toDate().day != dt.day) {
-                        showDate = true;
-                      }
-                    }
-
-                    return Column(
-                      children: [
-                        if (showDate && !_isSearching)
-                          Padding(
-                            padding: const EdgeInsets.symmetric(
-                              vertical: 16,
-                              horizontal: 24,
-                            ),
-                            child: Row(
+                if (displayedMessages.isEmpty && _selectedDate != null) {
+                  final nearestDate = _findNearestDateWithMessages(
+                      allMessages, _selectedDate!);
+                  return Column(
+                    children: [
+                      _buildSearchNavigationBar(
+                        matchIndices: matchIndices,
+                        displayedMessages: displayedMessages,
+                        activeMatchPos: activeMatchPos,
+                      ),
+                      Expanded(
+                        child: Center(
+                          child: Padding(
+                            padding: const EdgeInsets.all(24.0),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
                               children: [
-                                Expanded(
-                                  child: Divider(
-                                    color: context.appColors.border,
-                                    thickness: 1,
+                                Icon(Icons.event_busy_rounded,
+                                    size: 48, color: c.textSecondary),
+                                const SizedBox(height: 12),
+                                Text(
+                                  'Нет сообщений за ${DateFormat('dd.MM.yyyy').format(_selectedDate!)}',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    color: c.textPrimary,
+                                    fontWeight: FontWeight.w600,
                                   ),
                                 ),
-                                Container(
-                                  margin: const EdgeInsets.symmetric(
-                                      horizontal: 12),
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                    vertical: 4,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: context.appColors.surfaceSubtle,
-                                    borderRadius: BorderRadius.circular(12),
-                                  ),
-                                  child: Text(
-                                    _getFriendlyDate(dt),
-                                    style: TextStyle(
-                                      color: context.appColors.textSecondary,
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.bold,
+                                const SizedBox(height: 12),
+                                if (nearestDate != null)
+                                  OutlinedButton.icon(
+                                    icon: const Icon(Icons.history_rounded,
+                                        size: 18),
+                                    label: Text(
+                                      'Ближайший день: ${DateFormat('dd.MM.yyyy').format(nearestDate)}',
                                     ),
+                                    onPressed: () => setState(() {
+                                      _selectedDate = nearestDate;
+                                      _currentMatchCursor = 0;
+                                      _focusedMessageId = null;
+                                    }),
                                   ),
-                                ),
-                                Expanded(
-                                  child: Divider(
-                                    color: context.appColors.border,
-                                    thickness: 1,
-                                  ),
+                                TextButton(
+                                  onPressed: () => setState(() {
+                                    _selectedDate = null;
+                                    _currentMatchCursor = 0;
+                                    _focusedMessageId = null;
+                                  }),
+                                  child: const Text('Показать всю переписку'),
                                 ),
                               ],
                             ),
                           ),
-                        _buildMessageBubble(
-                          data,
-                          messages[i].id,
-                          isRightSide,
-                          isExactMe,
-                          dt,
-                          isSending,
-                          isDark,
                         ),
-                      ],
-                    );
-                  },
+                      ),
+                    ],
+                  );
+                }
+
+                return Column(
+                  children: [
+                    if (showSearchBar)
+                      _buildSearchNavigationBar(
+                        matchIndices: matchIndices,
+                        displayedMessages: displayedMessages,
+                        activeMatchPos: activeMatchPos,
+                      ),
+                    Expanded(
+                      child: ListView.builder(
+                        controller: _scrollController,
+                        reverse: true,
+                        cacheExtent: 1200,
+                        padding: const EdgeInsets.only(top: 10, bottom: 20),
+                        itemCount: displayedMessages.length,
+                        itemBuilder: (ctx, i) {
+                          if (_minBuiltIndex == null || i < _minBuiltIndex!) {
+                            _minBuiltIndex = i;
+                          }
+                          if (_maxBuiltIndex == null || i > _maxBuiltIndex!) {
+                            _maxBuiltIndex = i;
+                          }
+
+                          final data = displayedMessages[i].data()
+                              as Map<String, dynamic>;
+                          final senderPhone = data['sender_phone']?.toString();
+                          final bool isExactMe = senderPhone == _myPhone;
+                          final bool isIncoming = _isClientChat
+                              ? (_clientPhone != null
+                                  ? senderPhone == _clientPhone
+                                  : !isExactMe && senderPhone != 'admin')
+                              : !isExactMe;
+                          final bool isRightSide = !isIncoming;
+
+                          final Timestamp? ts = data['created_at'] as Timestamp?;
+                          final DateTime dt = ts?.toDate() ?? DateTime.now();
+                          final bool isSending = ts == null;
+
+                          _markMessageReadIfNeeded(
+                            displayedMessages[i].reference,
+                            displayedMessages[i].id,
+                            isIncoming,
+                            data,
+                            isSending,
+                          );
+
+                          bool showDate = false;
+                          if (i == displayedMessages.length - 1) {
+                            showDate = true;
+                          } else if (!isSending) {
+                            final prevTs = (displayedMessages[i + 1].data()
+                                    as Map<String, dynamic>)['created_at']
+                                as Timestamp?;
+                            if (prevTs != null &&
+                                !_isSameDay(prevTs.toDate(), dt)) {
+                              showDate = true;
+                            }
+                          }
+
+                          final bool isMatch = _searchQuery.isNotEmpty &&
+                              _matchesQuery(data, _searchQuery);
+                          final bool isFocused = isMatch &&
+                              activeMatchId == displayedMessages[i].id;
+
+                          return Column(
+                            children: [
+                              if (showDate)
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 16,
+                                    horizontal: 24,
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Expanded(
+                                        child: Divider(
+                                          color: context.appColors.border,
+                                          thickness: 1,
+                                        ),
+                                      ),
+                                      Container(
+                                        margin: const EdgeInsets.symmetric(
+                                            horizontal: 12),
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 12,
+                                          vertical: 4,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: context.appColors.surfaceSubtle,
+                                          borderRadius:
+                                              BorderRadius.circular(12),
+                                        ),
+                                        child: Text(
+                                          _getFriendlyDate(dt),
+                                          style: TextStyle(
+                                            color:
+                                                context.appColors.textSecondary,
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
+                                      ),
+                                      Expanded(
+                                        child: Divider(
+                                          color: context.appColors.border,
+                                          thickness: 1,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              _buildMessageBubble(
+                                data,
+                                displayedMessages[i].id,
+                                isRightSide,
+                                isExactMe,
+                                dt,
+                                isSending,
+                                isDark,
+                                isSearchMatch: isMatch,
+                                isFocusedMatch: isFocused,
+                              ),
+                            ],
+                          );
+                        },
+                      ),
+                    ),
+                  ],
                 );
               },
             ),
