@@ -10,6 +10,7 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import '../main.dart' show logWindowsError;
 import '../services/windows_desktop_service.dart';
 import '../theme/app_theme.dart';
+import '../utils/auth_helper.dart';
 import '../utils/chat_helper.dart';
 import '../utils/debt_helper.dart';
 import '../utils/phone_helper.dart';
@@ -207,7 +208,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               windowsDesktopService.stopEventListeners();
             }
             await _revokePushAccess(phone);
-            await prefs.remove('employee_phone');
+            await clearEmployeeSessionPrefs(prefs);
             if (mounted) {
               ScaffoldMessenger.of(context).showSnackBar(
                 const SnackBar(
@@ -215,8 +216,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   backgroundColor: Colors.red,
                 ),
               );
-              Navigator.pushAndRemoveUntil(
-                context,
+              Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
                 MaterialPageRoute(builder: (_) => const LoginScreen()),
                 (route) => false,
               );
@@ -331,72 +331,21 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Future<void> _revokePushAccess(String phone) async {
-    if (!kIsWeb && !Platform.isWindows) {
-      try {
-        await FirebaseMessaging.instance.unsubscribeFromTopic('admins');
-        _subscribedToAdminsTopic = false;
-      } catch (e, st) {
-        debugPrint('Ошибка отписки от топика admins: $e');
-        logWindowsError('DASHBOARD_UNSUBSCRIBE_TOPIC', e, st);
-      }
-    }
-    final cleanPhone = phone.trim();
-    if (cleanPhone.isNotEmpty) {
-      try {
-        await FirebaseFirestore.instance
-            .collection('employees')
-            .doc(cleanPhone)
-            .update({'fcm_token': FieldValue.delete()});
-      } catch (e) {
-        // Документ мог быть уже удалён при увольнении
-        debugPrint('Не удалось очистить fcm_token для $cleanPhone: $e');
-      }
-    }
+    _subscribedToAdminsTopic = false;
+    await revokeEmployeePushAccessSafely(phone);
   }
 
   Future<void> _signOut() async {
-    final bool? confirm = await showDialog<bool>(
-      context: context,
-      builder: (BuildContext context) {
-        return AlertDialog(
-          title: const Text('Выход из системы'),
-          content: const Text('Вы точно хотите выйти из аккаунта?'),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(false),
-              child: Text('Отмена', style: TextStyle(color: context.appColors.textSecondary)),
-            ),
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(true),
-              child: Text('Выйти',
-                  style: TextStyle(
-                      color: context.appColors.danger, fontWeight: FontWeight.bold)),
-            ),
-          ],
-        );
+    if (_isLoggingOut) return;
+    await confirmAndSignOutEmployee(
+      context,
+      currentPhone: _myPhone,
+      onConfirmedBeforeCleanup: () {
+        _isLoggingOut = true;
+        _subscribedToAdminsTopic = false;
+        _cancelAllSubscriptions();
       },
     );
-
-    if (confirm == true) {
-      _isLoggingOut = true;
-      _cancelAllSubscriptions();
-      if (!kIsWeb && Platform.isWindows) {
-        windowsDesktopService.stopEventListeners();
-      }
-      final prefs = await SharedPreferences.getInstance();
-      final phoneToRevoke =
-          _myPhone.isNotEmpty ? _myPhone : (prefs.getString('employee_phone') ?? '');
-      await _revokePushAccess(phoneToRevoke);
-      await prefs.remove('employee_phone');
-
-      if (!mounted) return;
-
-      Navigator.pushAndRemoveUntil(
-        context,
-        MaterialPageRoute(builder: (context) => const LoginScreen()),
-        (route) => false,
-      );
-    }
   }
 
   void _openFromSidebar(BuildContext context, bool isDrawer, Widget page) {
@@ -466,6 +415,19 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     leading: Icon(Icons.account_balance_wallet_outlined,
                         color: c.success),
                     title: Text('Касса и Долги',
+                        style: TextStyle(
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w600,
+                            color: c.textPrimary)),
+                    onTap: () => _openFromSidebar(
+                        context, isDrawer, const CashRegisterScreen()),
+                  )
+                else if (_hasPermission('view_own_orders') ||
+                    _hasPermission('view_all_orders'))
+                  ListTile(
+                    leading: Icon(Icons.account_balance_wallet_outlined,
+                        color: c.success),
+                    title: Text('Моя выездная касса',
                         style: TextStyle(
                             fontSize: 14.5,
                             fontWeight: FontWeight.w600,
@@ -563,7 +525,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ),
             ),
             onTap: () {
-              if (isDrawer) Navigator.pop(context);
+              if (isDrawer) Navigator.of(context).pop();
               _signOut();
             },
           ),

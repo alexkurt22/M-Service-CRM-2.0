@@ -11,11 +11,13 @@ class _MasterOption {
   final String phone;
   final String name;
   final double balance;
+  final FieldCashHandoverRequest? handoverRequest;
 
   const _MasterOption({
     required this.phone,
     required this.name,
     required this.balance,
+    this.handoverRequest,
   });
 }
 
@@ -41,6 +43,7 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
   String _cashlessPeriod = 'За 30 дней';
   String _cashlessMethodFilter = 'Все'; // 'Все' | 'Карта' | 'Перечисление'
   bool _showZeroFieldMasters = false;
+  bool _isSubmittingHandover = false;
 
   static const List<String> _cashlessPeriods = [
     'Сегодня',
@@ -91,7 +94,7 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
 
       if (mounted) {
         setState(() {
-          _myPhone = phone;
+          _myPhone = normalizeCashMasterPhone(phone);
           _myName = name.isNotEmpty ? name : 'Сотрудник';
           _myRole = role;
           _myPermissions = perms;
@@ -134,7 +137,10 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
     for (final doc in empDocs) {
       final data = doc.data();
       if (data['is_approved'] == false) continue;
-      final phone = doc.id.trim();
+      final rawPhone = (data['phone'] ?? doc.id).toString().trim();
+      final phone = normalizeCashMasterPhone(
+        rawPhone.isNotEmpty ? rawPhone : doc.id,
+      );
       if (phone.isEmpty) continue;
       final name = (data['name'] ?? '').toString().trim();
       if (name.isNotEmpty) {
@@ -145,7 +151,16 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
     }
 
     for (final phone in wallets.fieldCash.keys) {
-      namesByPhone.putIfAbsent(phone, () => phone);
+      final norm = normalizeCashMasterPhone(phone);
+      if (norm.isNotEmpty) {
+        namesByPhone.putIfAbsent(norm, () => norm);
+      }
+    }
+
+    for (final req in wallets.handoverRequests.values) {
+      if (req.masterPhone.isNotEmpty) {
+        namesByPhone.putIfAbsent(req.masterPhone, () => req.masterName);
+      }
     }
 
     final result = <_MasterOption>[];
@@ -154,10 +169,17 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
         phone: phone,
         name: name,
         balance: wallets.fieldBalanceOf(phone),
+        handoverRequest: wallets.handoverRequestOf(phone),
       ));
     });
 
     result.sort((a, b) {
+      final aReq = a.handoverRequest != null && a.balance > 0.009;
+      final bReq = b.handoverRequest != null && b.balance > 0.009;
+      if (aReq != bReq) return aReq ? -1 : 1;
+      final aPos = a.balance > 0.009;
+      final bPos = b.balance > 0.009;
+      if (aPos != bPos) return aPos ? -1 : 1;
       final aHas = a.balance.abs() > 0.009;
       final bHas = b.balance.abs() > 0.009;
       if (aHas != bHas) return aHas ? -1 : 1;
@@ -166,6 +188,110 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
       return a.name.toLowerCase().compareTo(b.name.toLowerCase());
     });
     return result;
+  }
+
+  Future<void> _submitMyFieldCashHandover(double myBalance) async {
+    if (_isSubmittingHandover || myBalance <= 0.009) return;
+    final c = context.appColors;
+
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Row(
+          children: [
+            Icon(Icons.handshake_outlined, color: c.success),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Сдать кассу Владельцу?',
+                style: AppTheme.displayStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w700,
+                  color: c.textPrimary,
+                ),
+              ),
+            ),
+          ],
+        ),
+        content: Text(
+          'Владельцу будет отправлена пометка, что вы готовы сдать ${formatCashAmount(myBalance)} TMT.\n\nВаш остаток обнулится только после того, как Владелец нажмёт «Принять кассу».',
+          style: TextStyle(color: c.textSecondary, fontSize: 13.5),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text('Отмена', style: TextStyle(color: c.textSecondary)),
+          ),
+          ElevatedButton.icon(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: c.success,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            icon: const Icon(Icons.check_rounded, size: 18),
+            label: const Text('Сдать кассу'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirm != true || !mounted) return;
+    setState(() => _isSubmittingHandover = true);
+    try {
+      final amt = await requestFieldCashHandover(
+        db: FirebaseFirestore.instance,
+        masterPhone: _myPhone,
+        masterName: _myName,
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Заявка на сдачу ${formatCashAmount(amt)} TMT отправлена Владельцу!',
+            ),
+            backgroundColor: c.success,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(_friendlyError(e)),
+            backgroundColor: c.danger,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isSubmittingHandover = false);
+    }
+  }
+
+  Future<void> _cancelMyFieldCashHandover() async {
+    if (_isSubmittingHandover) return;
+    setState(() => _isSubmittingHandover = true);
+    try {
+      await cancelFieldCashHandover(
+        db: FirebaseFirestore.instance,
+        masterPhone: _myPhone,
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Заявка на сдачу кассы отменена')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(_friendlyError(e)),
+            backgroundColor: context.appColors.danger,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isSubmittingHandover = false);
+    }
   }
 
   String _friendlyError(Object e) {
@@ -188,6 +314,7 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
   // ==================== ДИАЛОГ: ПРИХОД / РАСХОД ====================
   Future<void> _showManualOperationDialog({
     required bool isIncome,
+    required CashWalletsState wallets,
     required List<_MasterOption> masters,
     String? initialWallet,
     String? initialMasterPhone,
@@ -208,6 +335,21 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
     bool isSaving = false;
     String? errorText;
 
+    double resolveSelectedSourceBalance() {
+      if (selectedWallet == CashWalletType.dailyCash) {
+        return wallets.dailyCash > 0 ? wallets.dailyCash : 0.0;
+      }
+      if (selectedWallet == CashWalletType.safeCash) {
+        return wallets.safeCash > 0 ? wallets.safeCash : 0.0;
+      }
+      final p = lockToMyField
+          ? _myPhone
+          : (selectedMasterPhone ??
+              (masters.isNotEmpty ? masters.first.phone : ''));
+      final bal = wallets.fieldBalanceOf(p);
+      return bal > 0 ? bal : 0.0;
+    }
+
     await showDialog(
       context: context,
       barrierDismissible: false,
@@ -221,6 +363,12 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
                 : (lockToMyField
                     ? 'Расход по моей выездной кассе'
                     : 'Расход наличных');
+            final double availableBalance = resolveSelectedSourceBalance();
+            final double enteredAmount = parseOrderAmount(amountCtrl.text);
+            final bool isOverBalance =
+                !isIncome && enteredAmount > availableBalance + 0.009;
+            final bool isZeroExpenseSource =
+                !isIncome && availableBalance <= 0.009;
 
             return AlertDialog(
               title: Row(
@@ -261,16 +409,20 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
                             prefixIcon:
                                 Icon(Icons.account_balance_wallet_outlined),
                           ),
-                          items: const [
+                          items: [
                             DropdownMenuItem(
                               value: CashWalletType.dailyCash,
-                              child: Text('Дневная касса'),
+                              child: Text(
+                                'Дневная касса (${formatCashAmount(wallets.dailyCash)} TMT)',
+                              ),
                             ),
                             DropdownMenuItem(
                               value: CashWalletType.safeCash,
-                              child: Text('Сейф'),
+                              child: Text(
+                                'Сейф (${formatCashAmount(wallets.safeCash)} TMT)',
+                              ),
                             ),
-                            DropdownMenuItem(
+                            const DropdownMenuItem(
                               value: CashWalletType.fieldCash,
                               child: Text('Выездная касса'),
                             ),
@@ -317,9 +469,10 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
                                   .toList(),
                               onChanged: isSaving
                                   ? null
-                                  : (val) => setDlgState(
-                                        () => selectedMasterPhone = val,
-                                      ),
+                                  : (val) => setDlgState(() {
+                                        selectedMasterPhone = val;
+                                        errorText = null;
+                                      }),
                             ),
                         ],
                         const SizedBox(height: 12),
@@ -350,6 +503,62 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
                           ),
                         ),
                       ],
+                      if (!isIncome) ...[
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 8,
+                          ),
+                          margin: const EdgeInsets.only(bottom: 12),
+                          decoration: BoxDecoration(
+                            color: (isOverBalance || isZeroExpenseSource)
+                                ? c.danger.withOpacity(0.10)
+                                : c.surfaceSubtle,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: (isOverBalance || isZeroExpenseSource)
+                                  ? c.danger.withOpacity(0.5)
+                                  : c.border,
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  'Доступно: ${formatCashAmount(availableBalance)} TMT',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
+                                    color: (isOverBalance || isZeroExpenseSource)
+                                        ? c.danger
+                                        : c.textPrimary,
+                                  ),
+                                ),
+                              ),
+                              if (availableBalance > 0.009)
+                                TextButton(
+                                  style: TextButton.styleFrom(
+                                    visualDensity: VisualDensity.compact,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                    ),
+                                  ),
+                                  onPressed: isSaving
+                                      ? null
+                                      : () => setDlgState(() {
+                                            amountCtrl.text = formatCashAmount(
+                                                availableBalance);
+                                            errorText = null;
+                                          }),
+                                  child: const Text(
+                                    'Вся сумма',
+                                    style: TextStyle(fontWeight: FontWeight.w700),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ],
                       TextField(
                         controller: amountCtrl,
                         enabled: !isSaving,
@@ -357,15 +566,14 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
                           decimal: true,
                         ),
                         style: TextStyle(color: c.textPrimary),
-                        onChanged: (_) {
-                          if (errorText != null) {
-                            setDlgState(() => errorText = null);
-                          }
-                        },
+                        onChanged: (_) => setDlgState(() => errorText = null),
                         decoration: InputDecoration(
                           labelText: 'Сумма (TMT) *',
                           prefixIcon: Icon(Icons.payments_outlined,
                               color: accentColor),
+                          errorText: isOverBalance
+                              ? 'Недостаточно средств: доступно ${formatCashAmount(availableBalance)} TMT'
+                              : null,
                         ),
                       ),
                       const SizedBox(height: 12),
@@ -387,6 +595,17 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
                           prefixIcon: const Icon(Icons.edit_note_rounded),
                         ),
                       ),
+                      if (isZeroExpenseSource && errorText == null) ...[
+                        const SizedBox(height: 10),
+                        Text(
+                          'Недостаточно средств: доступно 0 TMT',
+                          style: TextStyle(
+                            color: c.danger,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
                       if (errorText != null) ...[
                         const SizedBox(height: 10),
                         Text(
@@ -413,7 +632,7 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
                     backgroundColor: accentColor,
                     foregroundColor: Colors.white,
                   ),
-                  onPressed: isSaving
+                  onPressed: (isSaving || isOverBalance || isZeroExpenseSource)
                       ? null
                       : () async {
                           final amount = parseOrderAmount(amountCtrl.text);
@@ -421,6 +640,11 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
                           if (amount <= 0) {
                             setDlgState(() => errorText =
                                 'Введите корректную сумму больше 0 TMT');
+                            return;
+                          }
+                          if (!isIncome && amount > availableBalance + 0.009) {
+                            setDlgState(() => errorText =
+                                'Недостаточно средств: доступно ${formatCashAmount(availableBalance)} TMT');
                             return;
                           }
                           if (comment.isEmpty) {
@@ -674,6 +898,7 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
 
   // ==================== ДИАЛОГ: ПЕРЕВОД МЕЖДУ КОШЕЛЬКАМИ ====================
   Future<void> _showTransferDialog({
+    required CashWalletsState wallets,
     required List<_MasterOption> masters,
     String initialFromKey = CashWalletType.safeCash,
     String initialToKey = CashWalletType.dailyCash,
@@ -684,8 +909,14 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
 
     // Строим список вариантов вида 'daily_cash', 'safe_cash', 'field:<phone>'
     final List<MapEntry<String, String>> walletChoices = [
-      const MapEntry(CashWalletType.dailyCash, 'Дневная касса'),
-      const MapEntry(CashWalletType.safeCash, 'Сейф'),
+      MapEntry(
+        CashWalletType.dailyCash,
+        'Дневная касса (${formatCashAmount(wallets.dailyCash)} TMT)',
+      ),
+      MapEntry(
+        CashWalletType.safeCash,
+        'Сейф (${formatCashAmount(wallets.safeCash)} TMT)',
+      ),
       ...masters.map(
         (m) => MapEntry(
           'field:${m.phone}',
@@ -693,6 +924,20 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
         ),
       ),
     ];
+
+    double resolveBalanceForKey(String key) {
+      if (key == CashWalletType.dailyCash) {
+        return wallets.dailyCash > 0 ? wallets.dailyCash : 0.0;
+      }
+      if (key == CashWalletType.safeCash) {
+        return wallets.safeCash > 0 ? wallets.safeCash : 0.0;
+      }
+      if (key.startsWith('field:')) {
+        final bal = wallets.fieldBalanceOf(key.substring('field:'.length));
+        return bal > 0 ? bal : 0.0;
+      }
+      return 0.0;
+    }
 
     String fromKey = walletChoices.any((e) => e.key == initialFromKey)
         ? initialFromKey
@@ -722,6 +967,11 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
         child: StatefulBuilder(
           builder: (dCtx, setDlgState) {
             final c = dCtx.appColors;
+            final double availableFrom = resolveBalanceForKey(fromKey);
+            final double enteredAmount = parseOrderAmount(amountCtrl.text);
+            final bool isOverBalance = enteredAmount > availableFrom + 0.009;
+            final bool isZeroSource = availableFrom <= 0.009;
+
             return AlertDialog(
               title: Row(
                 children: [
@@ -798,6 +1048,60 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
                               },
                       ),
                       const SizedBox(height: 12),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 8,
+                        ),
+                        decoration: BoxDecoration(
+                          color: (isOverBalance || isZeroSource)
+                              ? c.danger.withOpacity(0.10)
+                              : c.surfaceSubtle,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: (isOverBalance || isZeroSource)
+                                ? c.danger.withOpacity(0.5)
+                                : c.border,
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                'Доступно: ${formatCashAmount(availableFrom)} TMT',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
+                                  color: (isOverBalance || isZeroSource)
+                                      ? c.danger
+                                      : c.textPrimary,
+                                ),
+                              ),
+                            ),
+                            if (availableFrom > 0.009)
+                              TextButton(
+                                style: TextButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                  ),
+                                ),
+                                onPressed: isSaving
+                                    ? null
+                                    : () => setDlgState(() {
+                                          amountCtrl.text = formatCashAmount(
+                                              availableFrom);
+                                          errorText = null;
+                                        }),
+                                child: const Text(
+                                  'Вся сумма',
+                                  style: TextStyle(fontWeight: FontWeight.w700),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 12),
                       TextField(
                         controller: amountCtrl,
                         enabled: !isSaving,
@@ -805,9 +1109,13 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
                           decimal: true,
                         ),
                         style: TextStyle(color: c.textPrimary),
-                        decoration: const InputDecoration(
+                        onChanged: (_) => setDlgState(() => errorText = null),
+                        decoration: InputDecoration(
                           labelText: 'Сумма перевода (TMT) *',
-                          prefixIcon: Icon(Icons.payments_outlined),
+                          prefixIcon: const Icon(Icons.payments_outlined),
+                          errorText: isOverBalance
+                              ? 'Недостаточно средств: доступно ${formatCashAmount(availableFrom)} TMT'
+                              : null,
                         ),
                       ),
                       const SizedBox(height: 12),
@@ -821,6 +1129,17 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
                           prefixIcon: Icon(Icons.edit_note_rounded),
                         ),
                       ),
+                      if (isZeroSource && errorText == null) ...[
+                        const SizedBox(height: 10),
+                        Text(
+                          'Недостаточно средств: доступно 0 TMT',
+                          style: TextStyle(
+                            color: c.danger,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
                       if (errorText != null) ...[
                         const SizedBox(height: 10),
                         Text(
@@ -843,13 +1162,18 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
                       style: TextStyle(color: c.textSecondary)),
                 ),
                 ElevatedButton.icon(
-                  onPressed: isSaving
+                  onPressed: (isSaving || isOverBalance || isZeroSource)
                       ? null
                       : () async {
                           final amount = parseOrderAmount(amountCtrl.text);
                           if (amount <= 0) {
                             setDlgState(() => errorText =
                                 'Введите корректную сумму больше 0 TMT');
+                            return;
+                          }
+                          if (amount > availableFrom + 0.009) {
+                            setDlgState(() => errorText =
+                                'Недостаточно средств: доступно ${formatCashAmount(availableFrom)} TMT');
                             return;
                           }
                           if (fromKey == toKey) {
@@ -997,7 +1321,7 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
                             Text(
-                              'На руках у мастера:',
+                              'Доступно у мастера:',
                               style: TextStyle(
                                 fontWeight: FontWeight.w600,
                                 color: c.textPrimary,
@@ -1014,7 +1338,35 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
                           ],
                         ),
                       ),
-                      const SizedBox(height: 14),
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: [
+                          ActionChip(
+                            label: const Text('Вся сумма в Дневную'),
+                            onPressed: isSaving
+                                ? null
+                                : () => setDlgState(() {
+                                      toSafeCtrl.text = '0';
+                                      salaryCtrl.text = '0';
+                                      errorText = null;
+                                    }),
+                          ),
+                          ActionChip(
+                            label: const Text('Вся сумма в Сейф'),
+                            onPressed: isSaving
+                                ? null
+                                : () => setDlgState(() {
+                                      toSafeCtrl.text =
+                                          formatCashAmount(master.balance);
+                                      salaryCtrl.text = '0';
+                                      errorText = null;
+                                    }),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
                       TextField(
                         controller: toSafeCtrl,
                         enabled: !isSaving,
@@ -1023,10 +1375,23 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
                         ),
                         style: TextStyle(color: c.textPrimary),
                         onChanged: (_) => setDlgState(() => errorText = null),
-                        decoration: const InputDecoration(
+                        decoration: InputDecoration(
                           labelText: 'Вернуть в Сейф (TMT)',
                           helperText: 'Например, за купленные запчасти / аванс',
-                          prefixIcon: Icon(Icons.savings_outlined),
+                          prefixIcon: const Icon(Icons.savings_outlined),
+                          suffixIcon: TextButton(
+                            onPressed: isSaving
+                                ? null
+                                : () => setDlgState(() {
+                                      final rem = roundCashAmount(
+                                          master.balance - salary);
+                                      toSafeCtrl.text = formatCashAmount(
+                                          rem > 0 ? rem : master.balance);
+                                      if (rem <= 0) salaryCtrl.text = '0';
+                                      errorText = null;
+                                    }),
+                            child: const Text('Вся сумма'),
+                          ),
                         ),
                       ),
                       const SizedBox(height: 12),
@@ -1038,10 +1403,23 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
                         ),
                         style: TextStyle(color: c.textPrimary),
                         onChanged: (_) => setDlgState(() => errorText = null),
-                        decoration: const InputDecoration(
+                        decoration: InputDecoration(
                           labelText: 'Зарплата / % мастера (TMT)',
                           helperText: 'Вычитается сразу при расчёте',
-                          prefixIcon: Icon(Icons.person_outline_rounded),
+                          prefixIcon: const Icon(Icons.person_outline_rounded),
+                          suffixIcon: TextButton(
+                            onPressed: isSaving
+                                ? null
+                                : () => setDlgState(() {
+                                      final rem = roundCashAmount(
+                                          master.balance - toSafe);
+                                      salaryCtrl.text = formatCashAmount(
+                                          rem > 0 ? rem : master.balance);
+                                      if (rem <= 0) toSafeCtrl.text = '0';
+                                      errorText = null;
+                                    }),
+                            child: const Text('Вся сумма'),
+                          ),
                         ),
                       ),
                       const SizedBox(height: 14),
@@ -1064,7 +1442,7 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
                             Expanded(
                               child: Text(
                                 isOver
-                                    ? 'Превышение остатка!'
+                                    ? 'Недостаточно средств: доступно ${formatCashAmount(master.balance)} TMT'
                                     : 'Остаток упадёт в Дневную кассу:',
                                 style: TextStyle(
                                   fontWeight: FontWeight.w700,
@@ -1073,14 +1451,15 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
                                 ),
                               ),
                             ),
-                            Text(
-                              '${formatCashAmount(toDaily)} TMT',
-                              style: AppTheme.displayStyle(
-                                fontSize: 17,
-                                fontWeight: FontWeight.w800,
-                                color: isOver ? c.danger : c.accentText,
+                            if (!isOver)
+                              Text(
+                                '${formatCashAmount(toDaily)} TMT',
+                                style: AppTheme.displayStyle(
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.w800,
+                                  color: c.accentText,
+                                ),
                               ),
-                            ),
                           ],
                         ),
                       ),
@@ -1283,7 +1662,7 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
                         runSpacing: 6,
                         children: [
                           ActionChip(
-                            label: const Text('Всё в Сейф'),
+                            label: const Text('Вся сумма в Сейф'),
                             onPressed: isSaving
                                 ? null
                                 : () => setDlgState(() {
@@ -1294,7 +1673,7 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
                                     }),
                           ),
                           ActionChip(
-                            label: const Text('Всё на изъятие'),
+                            label: const Text('Вся сумма на изъятие'),
                             onPressed: isSaving
                                 ? null
                                 : () => setDlgState(() {
@@ -1324,9 +1703,12 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
                             }
                           });
                         },
-                        decoration: const InputDecoration(
+                        decoration: InputDecoration(
                           labelText: 'Перенести в Сейф (TMT)',
-                          prefixIcon: Icon(Icons.savings_outlined),
+                          prefixIcon: const Icon(Icons.savings_outlined),
+                          errorText: toSafe > currentDailyCash + 0.009
+                              ? 'Недостаточно средств: доступно ${formatCashAmount(currentDailyCash)} TMT'
+                              : null,
                         ),
                       ),
                       const SizedBox(height: 12),
@@ -1347,9 +1729,12 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
                             }
                           });
                         },
-                        decoration: const InputDecoration(
+                        decoration: InputDecoration(
                           labelText: 'Изъятие / Инкассация (TMT)',
-                          prefixIcon: Icon(Icons.outbox_rounded),
+                          prefixIcon: const Icon(Icons.outbox_rounded),
+                          errorText: withdrawn > currentDailyCash + 0.009
+                              ? 'Недостаточно средств: доступно ${formatCashAmount(currentDailyCash)} TMT'
+                              : null,
                         ),
                       ),
                       const SizedBox(height: 12),
@@ -1369,7 +1754,9 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
                         child: Text(
                           isExact
                               ? 'Дневная касса обнулится: ${formatCashAmount(currentDailyCash)} → 0 TMT'
-                              : 'Несовпадение на ${formatCashAmount(diff)} TMT (сумма в Сейф + изъятие должна равняться ${formatCashAmount(currentDailyCash)} TMT)',
+                              : (sum > currentDailyCash + 0.009
+                                  ? 'Недостаточно средств: доступно ${formatCashAmount(currentDailyCash)} TMT'
+                                  : 'Несовпадение на ${formatCashAmount(diff)} TMT (сумма в Сейф + изъятие должна равняться ${formatCashAmount(currentDailyCash)} TMT)'),
                           style: TextStyle(
                             fontSize: 12.5,
                             fontWeight: FontWeight.w600,
@@ -1948,6 +2335,7 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
               ),
               onPressed: () => _showManualOperationDialog(
                 isIncome: true,
+                wallets: wallets,
                 masters: masters,
               ),
               icon: const Icon(Icons.add_rounded, size: 19),
@@ -1963,6 +2351,7 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
               ),
               onPressed: () => _showManualOperationDialog(
                 isIncome: false,
+                wallets: wallets,
                 masters: masters,
               ),
               icon: const Icon(Icons.remove_rounded, size: 19),
@@ -1976,7 +2365,10 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
                 padding:
                     const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
               ),
-              onPressed: () => _showTransferDialog(masters: masters),
+              onPressed: () => _showTransferDialog(
+                wallets: wallets,
+                masters: masters,
+              ),
               icon: const Icon(Icons.swap_horiz_rounded, size: 19),
               label: const Text('Перевод между кошельками',
                   style: TextStyle(fontWeight: FontWeight.w700)),
@@ -2061,124 +2453,182 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
           ...visibleMasters.map((m) {
             final bool hasPositive = m.balance > 0.009;
             final bool hasNegative = m.balance < -0.009;
+            final FieldCashHandoverRequest? handover =
+                hasPositive ? m.handoverRequest : null;
+            final bool hasHandoverRequest = handover != null;
             final Color balColor = hasPositive
                 ? c.success
                 : (hasNegative ? c.danger : c.textSecondary);
+            final String? reqTimeStr = handover?.requestedAt != null
+                ? DateFormat('dd.MM HH:mm')
+                    .format(handover!.requestedAt!.toDate())
+                : null;
+
             return Card(
               elevation: 0,
-              margin: const EdgeInsets.only(bottom: 8),
-              color: c.surface,
+              margin: const EdgeInsets.only(bottom: 10),
+              color: hasHandoverRequest
+                  ? Color.alphaBlend(c.warning.withOpacity(0.08), c.surface)
+                  : c.surface,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(12),
                 side: BorderSide(
-                  color: hasPositive
-                      ? c.success.withOpacity(0.45)
-                      : (hasNegative ? c.danger.withOpacity(0.45) : c.border),
+                  width: hasHandoverRequest ? 1.6 : 1.0,
+                  color: hasHandoverRequest
+                      ? c.warning
+                      : (hasPositive
+                          ? c.success.withOpacity(0.55)
+                          : (hasNegative
+                              ? c.danger.withOpacity(0.45)
+                              : c.border)),
                 ),
               ),
               child: Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                child: Row(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    CircleAvatar(
-                      backgroundColor: balColor.withOpacity(0.14),
-                      child: Icon(Icons.engineering_outlined,
-                          color: balColor, size: 20),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            m.name,
-                            style: TextStyle(
-                              fontWeight: FontWeight.w700,
-                              fontSize: 14.5,
-                              color: c.textPrimary,
-                            ),
+                    if (hasHandoverRequest)
+                      Container(
+                        margin: const EdgeInsets.only(bottom: 10),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: c.warning.withOpacity(0.16),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(
+                            color: c.warning.withOpacity(0.55),
                           ),
-                          Text(
-                            m.phone,
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              color: c.textSecondary,
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.notifications_active_rounded,
+                              size: 16,
+                              color: c.warning,
                             ),
-                          ),
-                        ],
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                'Мастер готов сдать кассу (${formatCashAmount(handover.amount > 0 ? handover.amount : m.balance)} TMT)${reqTimeStr != null ? ' • $reqTimeStr' : ''}',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: c.textPrimary,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.end,
+                    Row(
                       children: [
+                        CircleAvatar(
+                          backgroundColor: balColor.withOpacity(0.14),
+                          child: Icon(Icons.engineering_outlined,
+                              color: balColor, size: 20),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                m.name,
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 15,
+                                  color: c.textPrimary,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                m.phone,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: c.textSecondary,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
                         Text(
                           '${formatCashAmount(m.balance)} TMT',
                           style: AppTheme.displayStyle(
-                            fontSize: 16,
+                            fontSize: 18,
                             fontWeight: FontWeight.w800,
                             color: balColor,
                           ),
                         ),
-                        const SizedBox(height: 6),
-                        if (hasPositive)
-                          ElevatedButton(
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: c.success,
-                              foregroundColor: Colors.white,
-                              visualDensity: VisualDensity.compact,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 6,
-                              ),
-                            ),
-                            onPressed: () => _showSettleMasterDialog(m),
-                            child: const Text(
-                              'Принять кассу',
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          )
-                        else if (hasNegative)
-                          OutlinedButton(
-                            style: OutlinedButton.styleFrom(
-                              foregroundColor: c.accentText,
-                              side: BorderSide(color: c.accent),
-                              visualDensity: VisualDensity.compact,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 6,
-                              ),
-                            ),
-                            onPressed: () => _showTransferDialog(
-                              masters: masters,
-                              initialFromKey: CashWalletType.dailyCash,
-                              initialToKey: 'field:${m.phone}',
-                              initialAmount: m.balance.abs(),
-                              initialComment:
-                                  'Возмещение расходов мастеру ${m.name}',
-                            ),
-                            child: const Text(
-                              'Возместить',
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          )
-                        else
-                          Text(
-                            'Сдано',
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              color: c.textSecondary,
-                            ),
-                          ),
                       ],
                     ),
+                    if (hasPositive) ...[
+                      const SizedBox(height: 12),
+                      SizedBox(
+                        width: double.infinity,
+                        child: ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor:
+                                hasHandoverRequest ? c.warning : c.success,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                          ),
+                          onPressed: () => _showSettleMasterDialog(m),
+                          icon: const Icon(Icons.handshake_outlined, size: 19),
+                          label: Text(
+                            'Принять кассу (${formatCashAmount(m.balance)} TMT)',
+                            style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ] else if (hasNegative) ...[
+                      const SizedBox(height: 10),
+                      SizedBox(
+                        width: double.infinity,
+                        child: OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: c.accentText,
+                            side: BorderSide(color: c.accent),
+                            padding: const EdgeInsets.symmetric(vertical: 10),
+                          ),
+                          onPressed: () => _showTransferDialog(
+                            wallets: wallets,
+                            masters: masters,
+                            initialFromKey: CashWalletType.dailyCash,
+                            initialToKey: 'field:${m.phone}',
+                            initialAmount: m.balance.abs(),
+                            initialComment:
+                                'Возмещение расходов мастеру ${m.name}',
+                          ),
+                          icon: const Icon(Icons.swap_horiz_rounded, size: 18),
+                          label: const Text(
+                            'Возместить перерасход',
+                            style: TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                      ),
+                    ] else ...[
+                      const SizedBox(height: 6),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: Text(
+                          'Касса сдана (0 TMT)',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: c.textSecondary,
+                          ),
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -2507,10 +2957,14 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
     required List<Map<String, dynamic>> sortedOps,
   }) {
     final c = context.appColors;
-    final double myBalance = wallets.fieldBalanceOf(_myPhone);
+    final String myNormPhone = normalizeCashMasterPhone(_myPhone);
+    final double myBalance = wallets.fieldBalanceOf(myNormPhone);
+    final FieldCashHandoverRequest? myHandover =
+        myBalance > 0.009 ? wallets.handoverRequestOf(myNormPhone) : null;
     final myOps = sortedOps.where((op) {
       return (op['wallet'] ?? '').toString() == CashWalletType.fieldCash &&
-          (op['master_phone'] ?? '').toString().trim() == _myPhone;
+          normalizeCashMasterPhone((op['master_phone'] ?? '').toString()) ==
+              myNormPhone;
     }).toList();
 
     return ListView(
@@ -2527,24 +2981,132 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
           balance: myBalance,
           icon: Icons.engineering_outlined,
           tone: myBalance < 0 ? c.danger : c.success,
-          footerAction: SizedBox(
-            width: double.infinity,
-            child: ElevatedButton.icon(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: c.danger,
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(vertical: 12),
+          footerAction: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (myHandover != null) ...[
+                Container(
+                  margin: const EdgeInsets.only(bottom: 10),
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: c.warning.withOpacity(0.14),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: c.warning.withOpacity(0.55)),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(Icons.hourglass_top_rounded,
+                          size: 18, color: c.warning),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Заявка на сдачу ${formatCashAmount(myHandover.amount > 0 ? myHandover.amount : myBalance)} TMT отправлена. Ожидайте, пока Владелец примет кассу.',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: c.textPrimary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Row(
+                  children: [
+                    if ((myHandover.amount - myBalance).abs() > 0.01)
+                      Expanded(
+                        child: ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: c.success,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(vertical: 11),
+                          ),
+                          onPressed: _isSubmittingHandover
+                              ? null
+                              : () => _submitMyFieldCashHandover(myBalance),
+                          icon: const Icon(Icons.refresh_rounded, size: 18),
+                          label: Text(
+                            'Обновить (${formatCashAmount(myBalance)} TMT)',
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                      ),
+                    if ((myHandover.amount - myBalance).abs() > 0.01)
+                      const SizedBox(width: 8),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: c.textSecondary,
+                          side: BorderSide(color: c.border),
+                          padding: const EdgeInsets.symmetric(vertical: 11),
+                        ),
+                        onPressed: _isSubmittingHandover
+                            ? null
+                            : _cancelMyFieldCashHandover,
+                        icon: const Icon(Icons.close_rounded, size: 18),
+                        label: const Text(
+                          'Отозвать заявку',
+                          style: TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+              ] else if (myBalance > 0.009) ...[
+                ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: c.success,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 13),
+                  ),
+                  onPressed: _isSubmittingHandover
+                      ? null
+                      : () => _submitMyFieldCashHandover(myBalance),
+                  icon: _isSubmittingHandover
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Icon(Icons.handshake_outlined, size: 19),
+                  label: Text(
+                    'Сдать кассу (${formatCashAmount(myBalance)} TMT)',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 14.5,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+              ],
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: c.danger,
+                  side: BorderSide(
+                    color: myBalance > 0.009
+                        ? c.danger.withOpacity(0.7)
+                        : c.border,
+                  ),
+                  padding: const EdgeInsets.symmetric(vertical: 11),
+                ),
+                onPressed: myBalance > 0.009
+                    ? () => _showManualOperationDialog(
+                          isIncome: false,
+                          wallets: wallets,
+                          masters: const [],
+                        )
+                    : null,
+                icon: const Icon(Icons.remove_circle_outline_rounded, size: 19),
+                label: const Text(
+                  'Добавить расход по моей кассе',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
               ),
-              onPressed: () => _showManualOperationDialog(
-                isIncome: false,
-                masters: const [],
-              ),
-              icon: const Icon(Icons.remove_circle_outline_rounded, size: 19),
-              label: const Text(
-                'Добавить расход по моей кассе',
-                style: TextStyle(fontWeight: FontWeight.w700),
-              ),
-            ),
+            ],
           ),
         ),
         const SizedBox(height: 22),

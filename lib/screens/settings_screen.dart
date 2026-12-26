@@ -1,7 +1,6 @@
 import 'dart:io' show File, Platform;
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:file_picker/file_picker.dart';
-import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -9,12 +8,12 @@ import '../main.dart' show crmThemeNotifier;
 import '../services/windows_desktop_service.dart';
 import '../theme/app_theme.dart';
 import '../theme/brand_config.dart';
+import '../utils/auth_helper.dart';
 import '../widgets/responsive_layout.dart';
 import 'admin_notes_screen.dart';
 import 'bonus_distribution_screen.dart';
 import 'categories_management_screen.dart';
 import 'employees_management_screen.dart';
-import 'login_screen.dart';
 import 'reviews_management_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -188,86 +187,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Future<void> _safeSignOut() async {
     if (_isLoggingOut) return;
-    final c = context.appColors;
-    final bool? confirm = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Row(
-          children: [
-            Icon(Icons.logout_rounded, color: c.danger),
-            const SizedBox(width: 8),
-            Text(
-              'Выход из аккаунта',
-              style: AppTheme.displayStyle(fontSize: 18, color: c.textPrimary),
-            ),
-          ],
-        ),
-        content: Text(
-          'Вы точно хотите выйти из CRM? Push-уведомления на этом устройстве будут отключены.',
-          style: TextStyle(color: c.textSecondary),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: Text('Отмена', style: TextStyle(color: c.textSecondary)),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: c.danger,
-              foregroundColor: Colors.white,
-            ),
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Выйти'),
-          ),
-        ],
-      ),
+    await confirmAndSignOutEmployee(
+      context,
+      currentPhone: _myPhone,
+      onConfirmedBeforeCleanup: () {
+        if (mounted) setState(() => _isLoggingOut = true);
+      },
     );
-
-    if (confirm != true) return;
-    setState(() => _isLoggingOut = true);
-
-    try {
-      if (!kIsWeb && Platform.isWindows) {
-        windowsDesktopService.stopEventListeners();
-      }
-      if (!kIsWeb && !Platform.isWindows) {
-        try {
-          await FirebaseMessaging.instance.unsubscribeFromTopic('admins');
-        } catch (_) {}
-      }
-
-      final prefs = await SharedPreferences.getInstance();
-      final phone = _myPhone.isNotEmpty
-          ? _myPhone
-          : (prefs.getString('employee_phone') ?? '').trim();
-
-      if (phone.isNotEmpty) {
-        try {
-          await FirebaseFirestore.instance
-              .collection('employees')
-              .doc(phone)
-              .update({'fcm_token': FieldValue.delete()});
-        } catch (_) {}
-      }
-
-      await prefs.remove('employee_phone');
-
-      if (!mounted) return;
-      Navigator.pushAndRemoveUntil(
-        context,
-        MaterialPageRoute(builder: (_) => const LoginScreen()),
-        (route) => false,
-      );
-    } catch (e) {
-      if (mounted) {
-        setState(() => _isLoggingOut = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Ошибка выхода: $e'),
-            backgroundColor: c.danger,
-          ),
-        );
-      }
+    if (mounted) {
+      setState(() => _isLoggingOut = false);
     }
   }
 

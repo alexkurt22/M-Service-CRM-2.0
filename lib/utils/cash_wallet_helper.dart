@@ -1,5 +1,14 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'debt_helper.dart';
+import 'phone_helper.dart';
+
+/// Единая нормализация ключа телефона мастера в `settings/cash_wallets`
+/// (`field_cash`, `field_names`, `handover_requests`) для точного совпадения с `employees`.
+String normalizeCashMasterPhone(String raw) {
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty) return '';
+  return normalizeTmPhone(trimmed) ?? trimmed;
+}
 
 /// Доступные способы оплаты для заказов, долгов и кассы.
 class CashPaymentMethod {
@@ -141,12 +150,37 @@ CollectionReference<Map<String, dynamic>> cashOperationsColRef(
 ) =>
     db.collection('cash_operations');
 
+/// Заявка мастера на сдачу своей Выездной кассы (хранится в `settings/cash_wallets.handover_requests`).
+class FieldCashHandoverRequest {
+  final String masterPhone;
+  final String masterName;
+  final double amount;
+  final Timestamp? requestedAt;
+
+  const FieldCashHandoverRequest({
+    required this.masterPhone,
+    required this.masterName,
+    required this.amount,
+    this.requestedAt,
+  });
+
+  Map<String, dynamic> toFirestoreMap() {
+    return {
+      'master_phone': masterPhone,
+      'master_name': masterName,
+      'amount': roundCashAmount(amount),
+      if (requestedAt != null) 'requested_at': requestedAt,
+    };
+  }
+}
+
 /// Текущее состояние живых наличных кошельков из `settings/cash_wallets`.
 class CashWalletsState {
   final double dailyCash;
   final double safeCash;
   final Map<String, double> fieldCash;
   final Map<String, String> fieldNames;
+  final Map<String, FieldCashHandoverRequest> handoverRequests;
   final bool safeInitialized;
 
   const CashWalletsState({
@@ -154,6 +188,7 @@ class CashWalletsState {
     required this.safeCash,
     required this.fieldCash,
     required this.fieldNames,
+    required this.handoverRequests,
     required this.safeInitialized,
   });
 
@@ -162,6 +197,7 @@ class CashWalletsState {
         safeCash: 0.0,
         fieldCash: <String, double>{},
         fieldNames: <String, String>{},
+        handoverRequests: <String, FieldCashHandoverRequest>{},
         safeInitialized: false,
       );
 
@@ -175,9 +211,10 @@ class CashWalletsState {
     final rawField = data['field_cash'];
     if (rawField is Map) {
       rawField.forEach((key, val) {
-        final phone = key.toString().trim();
+        final phone = normalizeCashMasterPhone(key.toString());
         if (phone.isNotEmpty) {
-          field[phone] = roundCashAmount(parseOrderAmount(val));
+          final parsed = roundCashAmount(parseOrderAmount(val));
+          field[phone] = roundCashAmount((field[phone] ?? 0.0) + parsed);
         }
       });
     }
@@ -186,11 +223,34 @@ class CashWalletsState {
     final rawNames = data['field_names'];
     if (rawNames is Map) {
       rawNames.forEach((key, val) {
-        final phone = key.toString().trim();
+        final phone = normalizeCashMasterPhone(key.toString());
         final name = val?.toString().trim() ?? '';
         if (phone.isNotEmpty && name.isNotEmpty) {
           names[phone] = name;
         }
+      });
+    }
+
+    final Map<String, FieldCashHandoverRequest> handovers = {};
+    final rawHandovers = data['handover_requests'];
+    if (rawHandovers is Map) {
+      rawHandovers.forEach((key, val) {
+        final phone = normalizeCashMasterPhone(key.toString());
+        if (phone.isEmpty || val is! Map) return;
+        final map = Map<String, dynamic>.from(val);
+        final amt = roundCashAmount(parseOrderAmount(map['amount']));
+        final mName = (map['master_name'] ?? names[phone] ?? phone)
+            .toString()
+            .trim();
+        final reqAt = map['requested_at'] is Timestamp
+            ? map['requested_at'] as Timestamp
+            : null;
+        handovers[phone] = FieldCashHandoverRequest(
+          masterPhone: phone,
+          masterName: mName.isNotEmpty ? mName : phone,
+          amount: amt,
+          requestedAt: reqAt,
+        );
       });
     }
 
@@ -199,11 +259,22 @@ class CashWalletsState {
       safeCash: safe,
       fieldCash: field,
       fieldNames: names,
+      handoverRequests: handovers,
       safeInitialized: data['safe_initialized'] == true,
     );
   }
 
-  double fieldBalanceOf(String phone) => fieldCash[phone.trim()] ?? 0.0;
+  double fieldBalanceOf(String phone) {
+    final key = normalizeCashMasterPhone(phone);
+    if (key.isEmpty) return 0.0;
+    return fieldCash[key] ?? 0.0;
+  }
+
+  FieldCashHandoverRequest? handoverRequestOf(String phone) {
+    final key = normalizeCashMasterPhone(phone);
+    if (key.isEmpty) return null;
+    return handoverRequests[key];
+  }
 
   double get totalFieldCash {
     double sum = 0.0;
@@ -221,6 +292,7 @@ class CashWalletsState {
     double? safeCash,
     Map<String, double>? fieldCash,
     Map<String, String>? fieldNames,
+    Map<String, FieldCashHandoverRequest>? handoverRequests,
     bool? safeInitialized,
   }) {
     return CashWalletsState(
@@ -228,6 +300,8 @@ class CashWalletsState {
       safeCash: roundCashAmount(safeCash ?? this.safeCash),
       fieldCash: fieldCash ?? Map<String, double>.from(this.fieldCash),
       fieldNames: fieldNames ?? Map<String, String>.from(this.fieldNames),
+      handoverRequests: handoverRequests ??
+          Map<String, FieldCashHandoverRequest>.from(this.handoverRequests),
       safeInitialized: safeInitialized ?? this.safeInitialized,
     );
   }
@@ -238,6 +312,8 @@ class CashWalletsState {
       'safe_cash': roundCashAmount(safeCash),
       'field_cash': fieldCash.map((k, v) => MapEntry(k, roundCashAmount(v))),
       'field_names': fieldNames,
+      'handover_requests': handoverRequests
+          .map((k, v) => MapEntry(k, v.toFirestoreMap())),
       'safe_initialized': safeInitialized,
       'updated_by': updatedBy,
       'updated_at': FieldValue.serverTimestamp(),
@@ -366,7 +442,8 @@ CashCreditResult applyPaymentInTransaction({
   // 2. Наличные — определяем целевой кошелёк по правилу ролей.
   final CashWalletsState state = CashWalletsState.fromDoc(walletsRawData);
   final bool isOffice = isOfficeCashRole(staffRole, staffPermissions);
-  final String cleanAssignedPhone = (assignedMasterPhone ?? '').trim();
+  final String cleanAssignedPhone =
+      normalizeCashMasterPhone(assignedMasterPhone ?? '');
   final String cleanAssignedName = (assignedMasterName ?? '').trim();
 
   late final String targetWallet;
@@ -401,8 +478,9 @@ CashCreditResult applyPaymentInTransaction({
     }
   } else {
     // Обычный мастер — всегда строго в его Выездную кассу.
-    final String mPhone =
-        cleanStaffPhone.isNotEmpty ? cleanStaffPhone : cleanAssignedPhone;
+    final String mPhone = normalizeCashMasterPhone(
+      cleanStaffPhone.isNotEmpty ? cleanStaffPhone : cleanAssignedPhone,
+    );
     final String mName = cleanStaffName;
     if (mPhone.isEmpty) {
       throw const CashWalletException(
@@ -432,7 +510,6 @@ CashCreditResult applyPaymentInTransaction({
   tx.set(
     cashWalletsDocRef(db),
     nextState.toFirestoreMap(updatedBy: cleanStaffPhone),
-    SetOptions(merge: true),
   );
 
   tx.set(opRef, {
@@ -507,14 +584,32 @@ Future<void> recordManualCashOperation({
 
     if (wallet == CashWalletType.dailyCash) {
       before = state.dailyCash;
-      after = roundCashAmount(before + delta);
+      if (!isIncome) {
+        final double available = before > 0 ? before : 0.0;
+        if (safeAmount > available + 0.009) {
+          throw CashWalletException(
+            'Недостаточно средств: доступно ${formatCashAmount(available)} TMT',
+          );
+        }
+      }
+      final double calcAfter = roundCashAmount(before + delta);
+      after = (!isIncome && calcAfter < 0) ? 0.0 : calcAfter;
       nextState = state.copyWith(dailyCash: after);
     } else if (wallet == CashWalletType.safeCash) {
       before = state.safeCash;
-      after = roundCashAmount(before + delta);
+      if (!isIncome) {
+        final double available = before > 0 ? before : 0.0;
+        if (safeAmount > available + 0.009) {
+          throw CashWalletException(
+            'Недостаточно средств: доступно ${formatCashAmount(available)} TMT',
+          );
+        }
+      }
+      final double calcAfter = roundCashAmount(before + delta);
+      after = (!isIncome && calcAfter < 0) ? 0.0 : calcAfter;
       nextState = state.copyWith(safeCash: after);
     } else if (wallet == CashWalletType.fieldCash) {
-      final mPhone = (masterPhone ?? '').trim();
+      final mPhone = normalizeCashMasterPhone(masterPhone ?? '');
       if (mPhone.isEmpty) {
         throw const CashWalletException('Выберите мастера для Выездной кассы.');
       }
@@ -523,14 +618,29 @@ Future<void> recordManualCashOperation({
           ? masterName!.trim()
           : (state.fieldNames[mPhone] ?? mPhone);
       before = state.fieldBalanceOf(mPhone);
-      after = roundCashAmount(before + delta);
+      if (!isIncome) {
+        final double available = before > 0 ? before : 0.0;
+        if (safeAmount > available + 0.009) {
+          throw CashWalletException(
+            'Недостаточно средств: доступно ${formatCashAmount(available)} TMT',
+          );
+        }
+      }
+      final double calcAfter = roundCashAmount(before + delta);
+      after = (!isIncome && calcAfter < 0) ? 0.0 : calcAfter;
       final updatedField = Map<String, double>.from(state.fieldCash)
         ..[mPhone] = after;
       final updatedNames = Map<String, String>.from(state.fieldNames)
         ..[mPhone] = resolvedMasterName;
+      final updatedHandovers =
+          Map<String, FieldCashHandoverRequest>.from(state.handoverRequests);
+      if (after <= 0.009) {
+        updatedHandovers.remove(mPhone);
+      }
       nextState = state.copyWith(
         fieldCash: updatedField,
         fieldNames: updatedNames,
+        handoverRequests: updatedHandovers,
       );
     } else {
       throw const CashWalletException('Неизвестный кошелёк.');
@@ -544,7 +654,6 @@ Future<void> recordManualCashOperation({
     tx.set(
       walletsRef,
       nextState.toFirestoreMap(updatedBy: staffPhone.trim()),
-      SetOptions(merge: true),
     );
     tx.set(opRef, {
       'type': isIncome ? CashOperationType.income : CashOperationType.expense,
@@ -595,7 +704,6 @@ Future<void> setSafeStartingBalance({
     tx.set(
       walletsRef,
       nextState.toFirestoreMap(updatedBy: staffPhone.trim()),
-      SetOptions(merge: true),
     );
     tx.set(opRef, {
       'type': CashOperationType.safeInit,
@@ -636,8 +744,9 @@ Future<void> transferBetweenWallets({
     throw const CashWalletException('Введите сумму перевода больше 0 TMT.');
   }
   final String fromKey =
-      '$fromWallet:${(fromMasterPhone ?? '').trim()}';
-  final String toKey = '$toWallet:${(toMasterPhone ?? '').trim()}';
+      '$fromWallet:${normalizeCashMasterPhone(fromMasterPhone ?? '')}';
+  final String toKey =
+      '$toWallet:${normalizeCashMasterPhone(toMasterPhone ?? '')}';
   if (fromKey == toKey) {
     throw const CashWalletException(
       'Кошелёк списания и кошелёк зачисления должны отличаться.',
@@ -659,7 +768,7 @@ Future<void> transferBetweenWallets({
       if (w == CashWalletType.dailyCash) return s.dailyCash;
       if (w == CashWalletType.safeCash) return s.safeCash;
       if (w == CashWalletType.fieldCash) {
-        final p = (mPhone ?? '').trim();
+        final p = normalizeCashMasterPhone(mPhone ?? '');
         if (p.isEmpty) {
           throw const CashWalletException('Не выбран мастер для Выездной кассы.');
         }
@@ -681,17 +790,26 @@ Future<void> transferBetweenWallets({
       if (w == CashWalletType.safeCash) {
         return s.copyWith(safeCash: nextVal);
       }
-      final p = (mPhone ?? '').trim();
+      final p = normalizeCashMasterPhone(mPhone ?? '');
       final name = (mName ?? '').trim().isNotEmpty
           ? mName!.trim()
           : (s.fieldNames[p] ?? p);
       final updatedField = Map<String, double>.from(s.fieldCash)..[p] = nextVal;
       final updatedNames = Map<String, String>.from(s.fieldNames)..[p] = name;
-      return s.copyWith(fieldCash: updatedField, fieldNames: updatedNames);
+      final updatedHandovers =
+          Map<String, FieldCashHandoverRequest>.from(s.handoverRequests);
+      if (nextVal <= 0.009) {
+        updatedHandovers.remove(p);
+      }
+      return s.copyWith(
+        fieldCash: updatedField,
+        fieldNames: updatedNames,
+        handoverRequests: updatedHandovers,
+      );
     }
 
     final String? cleanFromPhone = fromWallet == CashWalletType.fieldCash
-        ? (fromMasterPhone ?? '').trim()
+        ? normalizeCashMasterPhone(fromMasterPhone ?? '')
         : null;
     final String? cleanFromName = cleanFromPhone != null
         ? ((fromMasterName ?? '').trim().isNotEmpty
@@ -699,7 +817,7 @@ Future<void> transferBetweenWallets({
             : (state.fieldNames[cleanFromPhone] ?? cleanFromPhone))
         : null;
     final String? cleanToPhone = toWallet == CashWalletType.fieldCash
-        ? (toMasterPhone ?? '').trim()
+        ? normalizeCashMasterPhone(toMasterPhone ?? '')
         : null;
     final String? cleanToName = cleanToPhone != null
         ? ((toMasterName ?? '').trim().isNotEmpty
@@ -708,7 +826,14 @@ Future<void> transferBetweenWallets({
         : null;
 
     final double fromBefore = readWallet(state, fromWallet, cleanFromPhone);
-    final double fromAfter = roundCashAmount(fromBefore - safeAmount);
+    final double available = fromBefore > 0 ? fromBefore : 0.0;
+    if (safeAmount > available + 0.009) {
+      throw CashWalletException(
+        'Недостаточно средств: доступно ${formatCashAmount(available)} TMT',
+      );
+    }
+    double fromAfter = roundCashAmount(fromBefore - safeAmount);
+    if (fromAfter < 0) fromAfter = 0.0;
     state = writeWallet(state, fromWallet, cleanFromPhone, cleanFromName, fromAfter);
 
     final double toBefore = readWallet(state, toWallet, cleanToPhone);
@@ -725,7 +850,6 @@ Future<void> transferBetweenWallets({
     tx.set(
       walletsRef,
       state.toFirestoreMap(updatedBy: staffPhone.trim()),
-      SetOptions(merge: true),
     );
 
     tx.set(outOpRef, {
@@ -783,7 +907,7 @@ Future<void> settleMasterFieldCash({
   required String staffPhone,
   required String staffName,
 }) async {
-  final String cleanMasterPhone = masterPhone.trim();
+  final String cleanMasterPhone = normalizeCashMasterPhone(masterPhone);
   if (cleanMasterPhone.isEmpty) {
     throw const CashWalletException('Не выбран мастер.');
   }
@@ -805,12 +929,12 @@ Future<void> settleMasterFieldCash({
     final double fieldBefore = state.fieldBalanceOf(cleanMasterPhone);
     if (fieldBefore <= 0.009) {
       throw const CashWalletException(
-        'В Выездной кассе этого мастера нет положительного остатка для принятия.',
+        'Недостаточно средств: доступно 0 TMT',
       );
     }
     if (safeToSafe + safeSalary > fieldBefore + 0.009) {
       throw CashWalletException(
-        'Сумма в Сейф и на зарплату (${formatCashAmount(safeToSafe + safeSalary)} TMT) превышает остаток у мастера (${formatCashAmount(fieldBefore)} TMT).',
+        'Недостаточно средств: доступно ${formatCashAmount(fieldBefore)} TMT',
       );
     }
 
@@ -830,12 +954,16 @@ Future<void> settleMasterFieldCash({
       ..[cleanMasterPhone] = 0.0;
     final updatedNames = Map<String, String>.from(state.fieldNames)
       ..[cleanMasterPhone] = cleanMasterName;
+    final updatedHandovers =
+        Map<String, FieldCashHandoverRequest>.from(state.handoverRequests)
+          ..remove(cleanMasterPhone);
 
     final nextState = state.copyWith(
       dailyCash: dailyAfter,
       safeCash: safeAfter,
       fieldCash: updatedField,
       fieldNames: updatedNames,
+      handoverRequests: updatedHandovers,
     );
 
     final breakdown = <String, dynamic>{
@@ -861,7 +989,6 @@ Future<void> settleMasterFieldCash({
     tx.set(
       walletsRef,
       nextState.toFirestoreMap(updatedBy: actorPhone),
-      SetOptions(merge: true),
     );
 
     // 1. Обнуление Выездной кассы мастера
@@ -967,11 +1094,16 @@ Future<void> performDailyEncashment({
     final double dailyBefore = state.dailyCash;
     if (dailyBefore <= 0.009) {
       throw const CashWalletException(
-        'Дневная касса пуста (0 TMT) — инкассация не требуется.',
+        'Недостаточно средств: доступно 0 TMT',
       );
     }
 
     final double requestedTotal = roundCashAmount(safeToSafe + safeWithdrawn);
+    if (requestedTotal > dailyBefore + 0.009) {
+      throw CashWalletException(
+        'Недостаточно средств: доступно ${formatCashAmount(dailyBefore)} TMT',
+      );
+    }
     if ((requestedTotal - dailyBefore).abs() > 0.01) {
       throw CashWalletException(
         'Сумма в Сейф и изъятия (${formatCashAmount(requestedTotal)} TMT) должна совпадать с остатком Дневной кассы (${formatCashAmount(dailyBefore)} TMT).',
@@ -1008,7 +1140,6 @@ Future<void> performDailyEncashment({
     tx.set(
       walletsRef,
       nextState.toFirestoreMap(updatedBy: actorPhone),
-      SetOptions(merge: true),
     );
 
     // 1. Обнуление Дневной кассы
@@ -1051,5 +1182,88 @@ Future<void> performDailyEncashment({
         'created_at': FieldValue.serverTimestamp(),
       });
     }
+  });
+}
+
+
+/// Помечает в `settings/cash_wallets.handover_requests`, что мастер готов сдать свою Выездную кассу.
+/// Сам баланс НЕ обнуляется — его обнуляет только Владелец кнопкой «Принять кассу».
+Future<double> requestFieldCashHandover({
+  required FirebaseFirestore db,
+  required String masterPhone,
+  required String masterName,
+}) async {
+  final String normPhone = normalizeCashMasterPhone(masterPhone);
+  if (normPhone.isEmpty) {
+    throw const CashWalletException('Не удалось определить телефон мастера.');
+  }
+
+  final walletsRef = cashWalletsDocRef(db);
+  double requestedAmount = 0.0;
+
+  await db.runTransaction((tx) async {
+    final snap = await tx.get(walletsRef);
+    final state = CashWalletsState.fromDoc(snap.data());
+    final double balance = state.fieldBalanceOf(normPhone);
+
+    if (balance <= 0.009) {
+      throw const CashWalletException(
+        'В вашей Выездной кассе 0 TMT — сдавать нечего.',
+      );
+    }
+
+    final String cleanName = masterName.trim().isNotEmpty
+        ? masterName.trim()
+        : (state.fieldNames[normPhone] ?? normPhone);
+
+    requestedAmount = balance;
+
+    final updatedNames = Map<String, String>.from(state.fieldNames)
+      ..[normPhone] = cleanName;
+    final updatedHandovers =
+        Map<String, FieldCashHandoverRequest>.from(state.handoverRequests)
+          ..[normPhone] = FieldCashHandoverRequest(
+            masterPhone: normPhone,
+            masterName: cleanName,
+            amount: balance,
+            requestedAt: Timestamp.now(),
+          );
+
+    final nextState = state.copyWith(
+      fieldNames: updatedNames,
+      handoverRequests: updatedHandovers,
+    );
+
+    tx.set(
+      walletsRef,
+      nextState.toFirestoreMap(updatedBy: normPhone),
+    );
+  });
+
+  return requestedAmount;
+}
+
+/// Отменяет активную заявку мастера на сдачу кассы.
+Future<void> cancelFieldCashHandover({
+  required FirebaseFirestore db,
+  required String masterPhone,
+}) async {
+  final String normPhone = normalizeCashMasterPhone(masterPhone);
+  if (normPhone.isEmpty) return;
+
+  final walletsRef = cashWalletsDocRef(db);
+  await db.runTransaction((tx) async {
+    final snap = await tx.get(walletsRef);
+    final state = CashWalletsState.fromDoc(snap.data());
+    if (!state.handoverRequests.containsKey(normPhone)) return;
+
+    final updatedHandovers =
+        Map<String, FieldCashHandoverRequest>.from(state.handoverRequests)
+          ..remove(normPhone);
+    final nextState = state.copyWith(handoverRequests: updatedHandovers);
+    tx.set(
+      walletsRef,
+      nextState.toFirestoreMap(updatedBy: normPhone),
+    );
   });
 }
