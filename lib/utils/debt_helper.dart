@@ -111,12 +111,13 @@ double getOrderPaidCash(Map<String, dynamic> data) {
 }
 
 /// Возвращает актуальную сумму долга по заказу строго от денежного остатка (cash_due - paid_cash).
-/// - Перенесённые заказы (is_just_delayed == true) и отменённые не дают долг.
+/// - Долг может существовать ТОЛЬКО у завершённого заказа (status == 'completed').
+/// - Активные (new, awaiting_approval, in_progress), отменённые и перенесённые заказы всегда возвращают 0.
 /// - Заказы, оплаченные бонусами на 100% (cash_due == 0), никогда не попадают в должники.
 /// - При явном закрытии долга (has_debt == false) возвращает 0.
 double getOrderDebt(Map<String, dynamic> data) {
+  if (data['status'] != 'completed') return 0.0;
   if (isOrderJustDelayed(data)) return 0.0;
-  if (data['status'] == 'canceled') return 0.0;
   if (data['has_debt'] == false) return 0.0;
 
   final double cashDue = getOrderCashDue(data);

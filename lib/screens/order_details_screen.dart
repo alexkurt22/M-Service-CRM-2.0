@@ -87,6 +87,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
   bool _isTimely = false;
   bool _isDelayed = false;
   bool _isCanceled = false;
+  bool _remindAfterClose = false;
 
   // Способ оплаты и целевой кошелёк при закрытии заказа
   String _closingPaymentMethod = CashPaymentMethod.cash;
@@ -2224,6 +2225,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     Map<int, int>? storeItemWarranties,
     String paymentMethod = CashPaymentMethod.cash,
     bool creditToAssignedMaster = false,
+    bool createFollowUpReminder = false,
     String? delayNextTask,
     String? delayReason,
     String? cancelReason,
@@ -2654,8 +2656,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
           ),
         );
 
-        if (!isCanceled && isTimely && !_isStoreOrder) {
-          await _askForFollowUp();
+        if (!isCanceled && isTimely && createFollowUpReminder) {
+          await _createFollowUpReminderTask();
         }
 
         if (mounted) {
@@ -2673,60 +2675,36 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     }
   }
 
-  Future<void> _askForFollowUp() async {
-    bool wantsReminder = await showDialog(
-          context: context,
-          barrierDismissible: false,
-          builder: (ctx) => AlertDialog(
-            title: Row(
-              children: [
-                Icon(Icons.notifications_active, color: context.appColors.warning),
-                SizedBox(width: 8),
-                Text('Напоминание'),
-              ],
-            ),
-            content: const Text(
-              'Создать напоминание для связи с клиентом по этому ремонту?',
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx, false),
-                child: Text('Не надо', style: TextStyle(color: context.appColors.textSecondary)),
-              ),
-              ElevatedButton(
-                onPressed: () => Navigator.pop(ctx, true),
-                child: const Text('Выбрать дату'),
-              ),
-            ],
+  Future<void> _createFollowUpReminderTask() async {
+    if (!mounted) return;
+    final DateTime? picked = await showDatePicker(
+      context: context,
+      initialDate: DateTime.now().add(const Duration(days: 30)),
+      firstDate: DateTime.now(),
+      lastDate: DateTime.now().add(const Duration(days: 1000)),
+      helpText: 'Дата напоминания для связи с клиентом',
+      cancelText: 'Отмена',
+      confirmText: 'Создать',
+    );
+    if (picked != null) {
+      final String targetDesc = _isStoreOrder
+          ? 'Связаться по заказу из магазина. Телефон: ${_orderData['phone']}'
+          : 'Узнать как работает ${_orderData['device_type']} после ремонта. Телефон: ${_orderData['phone']}';
+      await FirebaseFirestore.instance.collection('tasks').add({
+        'title': 'Связь с клиентом: ${_orderData['client_name']}',
+        'description': targetDesc,
+        'due_date': Timestamp.fromDate(picked),
+        'is_completed': false,
+        'created_at': FieldValue.serverTimestamp(),
+        'assigned_to': (_myPhone ?? '').trim(),
+      });
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Напоминание создано!'),
+            backgroundColor: Colors.green,
           ),
-        ) ??
-        false;
-
-    if (wantsReminder && mounted) {
-      DateTime? picked = await showDatePicker(
-        context: context,
-        initialDate: DateTime.now().add(const Duration(days: 30)),
-        firstDate: DateTime.now(),
-        lastDate: DateTime.now().add(const Duration(days: 1000)),
-      );
-      if (picked != null) {
-        await FirebaseFirestore.instance.collection('tasks').add({
-          'title': 'Связь с клиентом: ${_orderData['client_name']}',
-          'description':
-              'Узнать как работает ${_orderData['device_type']} после ремонта. Телефон: ${_orderData['phone']}',
-          'due_date': Timestamp.fromDate(picked),
-          'is_completed': false,
-          'created_at': FieldValue.serverTimestamp(),
-          'assigned_to': (_myPhone ?? '').trim(),
-        });
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Напоминание создано!'),
-              backgroundColor: Colors.green,
-            ),
-          );
-        }
+        );
       }
     }
   }
@@ -3500,6 +3478,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
         final debtOrders = snapshot.data!.docs.where((doc) {
           if (doc.id == widget.orderId) return false;
           final data = doc.data() as Map<String, dynamic>;
+          if (data['status'] != 'completed') return false;
           return getOrderDebt(data) > 0.009;
         }).toList()
           ..sort((a, b) {
@@ -4734,6 +4713,9 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                     final checked = val ?? false;
                                     setState(() {
                                       _isTimely = checked;
+                                      if (!checked) {
+                                        _remindAfterClose = false;
+                                      }
                                       if (checked && !_didPrefillStoreClosing) {
                                         if (_isStoreOrder ||
                                             _hasPrepaidBonuses) {
@@ -5590,6 +5572,38 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                         );
                                       },
                                     ),
+                                  const SizedBox(height: 8),
+                                  CheckboxListTile(
+                                    contentPadding: EdgeInsets.zero,
+                                    secondary: Icon(
+                                      Icons.notifications_active_outlined,
+                                      color: _remindAfterClose
+                                          ? context.appColors.warning
+                                          : context.appColors.textSecondary,
+                                    ),
+                                    title: Text(
+                                      'Напомнить позже',
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.w600,
+                                        color: context.appColors.textPrimary,
+                                      ),
+                                    ),
+                                    subtitle: Text(
+                                      'Открыть выбор даты напоминания после закрытия заказа',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: context.appColors.textSecondary,
+                                      ),
+                                    ),
+                                    value: _remindAfterClose,
+                                    activeColor: context.appColors.warning,
+                                    onChanged: _isCanceled
+                                        ? null
+                                        : (val) => setState(
+                                            () => _remindAfterClose =
+                                                val ?? false,
+                                          ),
+                                  ),
                                 ],
                               ),
                             ),
@@ -5688,6 +5702,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                 if (_isCanceled) {
                                   _isTimely = false;
                                   _isDelayed = false;
+                                  _remindAfterClose = false;
                                 }
                               });
                             },
@@ -5888,6 +5903,9 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                     paymentMethod: _closingPaymentMethod,
                                     creditToAssignedMaster:
                                         _closingCreditToMaster,
+                                    createFollowUpReminder: _isTimely &&
+                                        !_isCanceled &&
+                                        _remindAfterClose,
                                     delayNextTask:
                                         _delayNextTaskCtrl.text.trim(),
                                     delayReason: _delayReasonCtrl.text.trim(),
