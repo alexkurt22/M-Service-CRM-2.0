@@ -1,10 +1,12 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../theme/app_theme.dart';
+import '../utils/analytics_helper.dart';
 import '../utils/chat_helper.dart';
 import '../utils/debt_helper.dart';
 import '../utils/loyalty_helper.dart';
@@ -522,6 +524,594 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
       default:
         return status;
     }
+  }
+
+  String _formatDaysSinceLabel(int? days) {
+    if (days == null) return 'Нет данных';
+    if (days == 0) return 'Сегодня';
+    if (days == 1) return 'Вчера (1 дн.)';
+    return '$days дн. назад';
+  }
+
+  Future<void> _showClientSeasonalitySheet({
+    required ClientSeasonalityAnalytics analytics,
+    required String clientName,
+    required String clientPhone,
+    required bool isOffline,
+  }) async {
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (sheetCtx) {
+        final c = sheetCtx.appColors;
+        final isDark = Theme.of(sheetCtx).brightness == Brightness.dark;
+        final Color tooltipBg =
+            isDark ? const Color(0xFF282D36) : const Color(0xFF1E2229);
+
+        final double maxY = computeNiceMaxY(
+          analytics.maxMonthlyCount.toDouble(),
+          isCount: true,
+        );
+        final double yInterval = maxY <= 4 ? 1.0 : (maxY / 4.0);
+        final hint = analytics.followUpHint;
+        final bool canChat =
+            !isOffline && _canManageClients && clientPhone.isNotEmpty;
+        final bool canCall = clientPhone.isNotEmpty;
+
+        final String peakMonthsText = analytics.peakMonths.isNotEmpty
+            ? analytics.peakMonths
+                .map((m) => kMonthFullRu[m - 1])
+                .join(', ')
+            : 'Не выявлен';
+
+        final String avgIntervalText = analytics.averageIntervalDays != null
+            ? 'Раз в ~${analytics.averageIntervalDays!.round()} дн.'
+            : 'Мало данных';
+        final String avgIntervalSub = analytics.averageIntervalDays != null
+            ? 'По ${analytics.uniqueVisitDays} дн. визитов (${analytics.totalVisits} зак.)'
+            : (analytics.totalVisits > 0
+                ? 'Визитов: ${analytics.totalVisits} (нужно от 2 в разные дни)'
+                : 'Заказов пока нет');
+
+        final String lastVisitDateStr = analytics.lastVisitDate != null
+            ? DateFormat('dd.MM.yyyy').format(analytics.lastVisitDate!)
+            : 'Визитов не было';
+
+        return SafeArea(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(sheetCtx).height * 0.86,
+            ),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 40,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: c.border,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: c.accent.withOpacity(isDark ? 0.20 : 0.12),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Icon(
+                          Icons.bar_chart_rounded,
+                          color: c.accentText,
+                          size: 22,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Сезонность и частота',
+                              style: AppTheme.displayStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w800,
+                                color: c.textPrimary,
+                              ),
+                            ),
+                            Text(
+                              '$clientName • визитов: ${analytics.totalVisits}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: c.textSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        icon: Icon(Icons.close_rounded, color: c.textSecondary),
+                        onPressed: () => Navigator.pop(sheetCtx),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+
+                  // 3. Умная подсказка «Повод написать» (показываем сразу сверху, если сработала)
+                  if (hint != null) ...[
+                    Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: (hint.isUrgent ? c.warning : c.accent)
+                            .withOpacity(isDark ? 0.18 : 0.10),
+                        borderRadius:
+                            BorderRadius.circular(AppTheme.radiusCard),
+                        border: Border.all(
+                          color: (hint.isUrgent ? c.warning : c.accent)
+                              .withOpacity(0.55),
+                          width: 1.2,
+                        ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            children: [
+                              Icon(
+                                Icons.tips_and_updates_outlined,
+                                size: 20,
+                                color: hint.isUrgent ? c.warning : c.accentText,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  hint.title,
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w800,
+                                    color: c.textPrimary,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            hint.message,
+                            style: TextStyle(
+                              fontSize: 13,
+                              height: 1.35,
+                              color: c.textPrimary,
+                            ),
+                          ),
+                          if (canChat || canCall) ...[
+                            const SizedBox(height: 12),
+                            Row(
+                              children: [
+                                if (canChat)
+                                  Expanded(
+                                    child: ElevatedButton.icon(
+                                      style: ElevatedButton.styleFrom(
+                                        backgroundColor: c.accent,
+                                        foregroundColor: Colors.white,
+                                        padding: const EdgeInsets.symmetric(
+                                          vertical: 10,
+                                        ),
+                                      ),
+                                      onPressed: () {
+                                        Navigator.pop(sheetCtx);
+                                        _openPrivateChat(
+                                          clientPhone,
+                                          clientName,
+                                        );
+                                      },
+                                      icon: const Icon(
+                                        Icons.chat_outlined,
+                                        size: 17,
+                                      ),
+                                      label: const Text(
+                                        'Написать в чат',
+                                        style: TextStyle(fontSize: 13),
+                                      ),
+                                    ),
+                                  ),
+                                if (canChat && canCall)
+                                  const SizedBox(width: 10),
+                                if (canCall)
+                                  Expanded(
+                                    child: OutlinedButton.icon(
+                                      style: OutlinedButton.styleFrom(
+                                        foregroundColor: c.accentText,
+                                        side: BorderSide(color: c.accent),
+                                        padding: const EdgeInsets.symmetric(
+                                          vertical: 10,
+                                        ),
+                                      ),
+                                      onPressed: () {
+                                        Navigator.pop(sheetCtx);
+                                        _makePhoneCall(clientPhone);
+                                      },
+                                      icon: const Icon(
+                                        Icons.phone_outlined,
+                                        size: 17,
+                                      ),
+                                      label: const Text(
+                                        'Позвонить',
+                                        style: TextStyle(fontSize: 13),
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                  ],
+
+                  // 2. Периодичность визитов
+                  IntrinsicHeight(
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Expanded(
+                          child: _buildLtvTile(
+                            context: sheetCtx,
+                            icon: Icons.repeat_rounded,
+                            label: 'Периодичность',
+                            value: avgIntervalText,
+                            subtitle: avgIntervalSub,
+                            accentColor: c.accentText,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: _buildLtvTile(
+                            context: sheetCtx,
+                            icon: Icons.history_rounded,
+                            label: 'Последний визит',
+                            value: _formatDaysSinceLabel(
+                              analytics.daysSinceLastVisit,
+                            ),
+                            subtitle: lastVisitDateStr,
+                            accentColor: hint != null ? c.warning : c.success,
+                            highlightBorder: hint != null,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  const SizedBox(height: 18),
+
+                  // 1. График активности по месяцам (Янв – Дек)
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        'АКТИВНОСТЬ ПО МЕСЯЦАМ (ЯНВ – ДЕК)',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.bold,
+                          color: c.textSecondary,
+                          letterSpacing: 0.9,
+                        ),
+                      ),
+                      if (analytics.maxMonthlyCount > 0)
+                        Flexible(
+                          child: Text(
+                            'Пик: $peakMonthsText',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              color: c.accentText,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Container(
+                    padding: const EdgeInsets.fromLTRB(12, 16, 12, 10),
+                    decoration: BoxDecoration(
+                      color: c.surfaceSubtle,
+                      borderRadius: BorderRadius.circular(AppTheme.radiusCard),
+                      border: Border.all(color: c.border),
+                    ),
+                    child: analytics.totalVisits == 0
+                        ? Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 28),
+                            child: Text(
+                              'У клиента пока нет заказов для построения графика по месяцам',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: c.textSecondary,
+                              ),
+                            ),
+                          )
+                        : SizedBox(
+                            height: 190,
+                            child: BarChart(
+                              BarChartData(
+                                maxY: maxY,
+                                alignment: BarChartAlignment.spaceAround,
+                                gridData: FlGridData(
+                                  show: true,
+                                  drawVerticalLine: false,
+                                  horizontalInterval: yInterval,
+                                  getDrawingHorizontalLine: (_) => FlLine(
+                                    color: c.border.withOpacity(0.75),
+                                    strokeWidth: 1,
+                                    dashArray: [4, 4],
+                                  ),
+                                ),
+                                borderData: FlBorderData(
+                                  show: true,
+                                  border: Border(
+                                    bottom: BorderSide(color: c.border),
+                                    left: BorderSide(color: c.border),
+                                    top: BorderSide.none,
+                                    right: BorderSide.none,
+                                  ),
+                                ),
+                                titlesData: FlTitlesData(
+                                  topTitles: AxisTitles(
+                                    sideTitles: SideTitles(showTitles: false),
+                                  ),
+                                  rightTitles: AxisTitles(
+                                    sideTitles: SideTitles(showTitles: false),
+                                  ),
+                                  leftTitles: AxisTitles(
+                                    sideTitles: SideTitles(
+                                      showTitles: true,
+                                      reservedSize: 28,
+                                      interval: yInterval,
+                                      getTitlesWidget: (value, meta) {
+                                        if (value < 0 ||
+                                            (value - value.round()).abs() >
+                                                0.01) {
+                                          return const SizedBox.shrink();
+                                        }
+                                        return SideTitleWidget(
+                                          meta: meta,
+                                          space: 4,
+                                          child: Text(
+                                            '${value.round()}',
+                                            style: TextStyle(
+                                              fontSize: 10.5,
+                                              color: c.textSecondary,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                  ),
+                                  bottomTitles: AxisTitles(
+                                    sideTitles: SideTitles(
+                                      showTitles: true,
+                                      reservedSize: 24,
+                                      getTitlesWidget: (value, meta) {
+                                        final idx = value.toInt();
+                                        if (idx < 0 || idx >= 12) {
+                                          return const SizedBox.shrink();
+                                        }
+                                        final isPeak = analytics.peakMonths
+                                            .contains(idx + 1);
+                                        return SideTitleWidget(
+                                          meta: meta,
+                                          space: 5,
+                                          child: Text(
+                                            kMonthShortRu[idx],
+                                            style: TextStyle(
+                                              fontSize: 10,
+                                              fontWeight: isPeak
+                                                  ? FontWeight.w800
+                                                  : FontWeight.w600,
+                                              color: isPeak
+                                                  ? c.accentText
+                                                  : c.textSecondary,
+                                            ),
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                  ),
+                                ),
+                                barTouchData: BarTouchData(
+                                  enabled: true,
+                                  handleBuiltInTouches: true,
+                                  touchTooltipData: BarTouchTooltipData(
+                                    getTooltipColor: (_) => tooltipBg,
+                                    tooltipBorderRadius:
+                                        BorderRadius.circular(10),
+                                    tooltipPadding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 7,
+                                    ),
+                                    fitInsideHorizontally: true,
+                                    fitInsideVertically: true,
+                                    getTooltipItem:
+                                        (group, groupIndex, rod, rodIndex) {
+                                      final mIdx = group.x.clamp(0, 11);
+                                      final cnt =
+                                          analytics.monthlyCounts[mIdx];
+                                      final rev =
+                                          analytics.monthlyRevenue[mIdx];
+                                      return BarTooltipItem(
+                                        '${kMonthFullRu[mIdx]}\n',
+                                        const TextStyle(
+                                          color: Colors.white70,
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                        children: [
+                                          TextSpan(
+                                            text: 'Обращений: $cnt',
+                                            style: const TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                          if (rev > 0)
+                                            TextSpan(
+                                              text:
+                                                  '\nСумма: ${formatOrderAmount(rev)} TMT',
+                                              style: TextStyle(
+                                                color: AppColors.dark.success,
+                                                fontSize: 11,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                        ],
+                                      );
+                                    },
+                                  ),
+                                ),
+                                barGroups: List<BarChartGroupData>.generate(
+                                  12,
+                                  (mIdx) {
+                                    final int count =
+                                        analytics.monthlyCounts[mIdx];
+                                    final bool isPeak =
+                                        analytics.peakMonths.contains(mIdx + 1);
+                                    return BarChartGroupData(
+                                      x: mIdx,
+                                      barRods: [
+                                        BarChartRodData(
+                                          toY: count.toDouble(),
+                                          color: isPeak
+                                              ? c.accent
+                                              : c.accent.withOpacity(
+                                                  isDark ? 0.45 : 0.35,
+                                                ),
+                                          width: 14,
+                                          borderRadius:
+                                              const BorderRadius.vertical(
+                                            top: Radius.circular(4),
+                                          ),
+                                        ),
+                                      ],
+                                    );
+                                  },
+                                ),
+                              ),
+                            ),
+                          ),
+                  ),
+
+                  // 4. Частые услуги клиента
+                  const SizedBox(height: 18),
+                  Text(
+                    'ЧАСТЫЕ УСЛУГИ КЛИЕНТА',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.bold,
+                      color: c.textSecondary,
+                      letterSpacing: 0.9,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  if (analytics.topServices.isEmpty)
+                    Text(
+                      'Пока нет истории обращений.',
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: c.textSecondary,
+                        fontStyle: FontStyle.italic,
+                      ),
+                    )
+                  else
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: c.surface,
+                        borderRadius:
+                            BorderRadius.circular(AppTheme.radiusCard),
+                        border: Border.all(color: c.border),
+                      ),
+                      child: Column(
+                        children: List<Widget>.generate(
+                          analytics.topServices.length,
+                          (i) {
+                            final srv = analytics.topServices[i];
+                            final double progress =
+                                (srv.sharePercent / 100.0).clamp(0.0, 1.0);
+                            return Padding(
+                              padding: EdgeInsets.only(
+                                bottom: i == analytics.topServices.length - 1
+                                    ? 0
+                                    : 10,
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          srv.name,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w700,
+                                            color: c.textPrimary,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Text(
+                                        '${srv.count} раз (${srv.sharePercent.toStringAsFixed(0)}%)',
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600,
+                                          color: c.textSecondary,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 4),
+                                  ClipRRect(
+                                    borderRadius: BorderRadius.circular(4),
+                                    child: LinearProgressIndicator(
+                                      value: progress,
+                                      minHeight: 6,
+                                      backgroundColor: c.surfaceSubtle,
+                                      valueColor: AlwaysStoppedAnimation<Color>(
+                                        i == 0 ? c.accent : c.success,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
   }
 
   Widget _buildLtvTile({
@@ -1153,6 +1743,9 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
                                     lastVisitSource = 'Последний заказ';
                                   }
 
+                                  final clientSeasonality =
+                                      buildClientSeasonalityAnalytics(orders);
+
                                   orders.sort((a, b) {
                                     final aTime = (a.data()
                                             as Map<String, dynamic>)[
@@ -1335,6 +1928,86 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
                                                     : 'Нет визитов и заказов',
                                                 accentColor: c.textSecondary,
                                               ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+
+                                      // Компактная кнопка «Сезонность и частота» (локальный расчёт, 0 запросов)
+                                      const SizedBox(height: 10),
+                                      OutlinedButton(
+                                        style: OutlinedButton.styleFrom(
+                                          backgroundColor:
+                                              clientSeasonality.followUpHint !=
+                                                      null
+                                                  ? c.warning.withOpacity(
+                                                      isDark ? 0.14 : 0.08,
+                                                    )
+                                                  : c.surface,
+                                          side: BorderSide(
+                                            color:
+                                                clientSeasonality.followUpHint !=
+                                                        null
+                                                    ? c.warning.withOpacity(0.6)
+                                                    : c.border,
+                                          ),
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 14,
+                                            vertical: 11,
+                                          ),
+                                        ),
+                                        onPressed: () =>
+                                            _showClientSeasonalitySheet(
+                                          analytics: clientSeasonality,
+                                          clientName: name,
+                                          clientPhone: phone,
+                                          isOffline: isOffline,
+                                        ),
+                                        child: Row(
+                                          children: [
+                                            Icon(
+                                              Icons.bar_chart_rounded,
+                                              size: 19,
+                                              color: clientSeasonality
+                                                          .followUpHint !=
+                                                      null
+                                                  ? c.warning
+                                                  : c.accentText,
+                                            ),
+                                            const SizedBox(width: 8),
+                                            Expanded(
+                                              child: Text(
+                                                clientSeasonality
+                                                            .followUpHint !=
+                                                        null
+                                                    ? 'Сезонность и частота • Повод написать'
+                                                    : 'Сезонность и частота',
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontSize: 13.5,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: c.textPrimary,
+                                                ),
+                                              ),
+                                            ),
+                                            if (clientSeasonality
+                                                    .averageIntervalDays !=
+                                                null) ...[
+                                              Text(
+                                                '~${clientSeasonality.averageIntervalDays!.round()} дн.',
+                                                style: TextStyle(
+                                                  fontSize: 12,
+                                                  fontWeight: FontWeight.w600,
+                                                  color: c.textSecondary,
+                                                ),
+                                              ),
+                                              const SizedBox(width: 4),
+                                            ],
+                                            Icon(
+                                              Icons.chevron_right_rounded,
+                                              size: 20,
+                                              color: c.textSecondary,
                                             ),
                                           ],
                                         ),
