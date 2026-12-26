@@ -1441,6 +1441,9 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
                                                             staffPhone:
                                                                 _myPhone,
                                                             staffName: _myName,
+                                                            staffRole: _myRole,
+                                                            staffPermissions:
+                                                                _myPermissions,
                                                           ),
                                                           child: const Text(
                                                             'Оплатил долг',

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../theme/app_theme.dart';
+import 'cash_wallet_helper.dart';
 
 class _DebtValidationException implements Exception {
   final String message;
@@ -144,6 +145,9 @@ String _friendlyFirebaseError(Object error) {
   if (error is _DebtValidationException) {
     return error.message;
   }
+  if (error is CashWalletException) {
+    return error.message;
+  }
   if (error is FirebaseException) {
     switch (error.code) {
       case 'unavailable':
@@ -163,14 +167,16 @@ String _friendlyFirebaseError(Object error) {
   return 'Не удалось сохранить оплату. Проверьте данные и попробуйте снова.';
 }
 
-/// Диалог полного или частичного погашения долга с проверкой суммы ДО обращения к Firestore
-/// и атомарной транзакцией.
+/// Диалог полного или частичного погашения долга с выбором способа оплаты,
+/// проверкой суммы ДО обращения к Firestore и атомарным зачислением в живую Кассу.
 Future<bool> showPayDebtDialog({
   required BuildContext context,
   required String orderId,
   required Map<String, dynamic> orderData,
   required String staffPhone,
   required String staffName,
+  String staffRole = 'Сотрудник',
+  List<dynamic> staffPermissions = const [],
 }) async {
   final double initialDebt = getOrderDebt(orderData);
   if (initialDebt <= 0) return false;
@@ -179,209 +185,431 @@ Future<bool> showPayDebtDialog({
   bool isSaving = false;
   bool paidSuccess = false;
   String? validationError;
+  String selectedPaymentMethod = CashPaymentMethod.cash;
+  bool creditToAssignedMaster = false;
+
+  final bool isOffice = isOfficeCashRole(staffRole, staffPermissions);
+  final String assignedPhone =
+      (orderData['assigned_to'] ?? '').toString().trim();
+  final String assignedName =
+      (orderData['assigned_name'] ?? 'Мастер').toString().trim();
 
   await showDialog(
     context: context,
     barrierDismissible: false,
-    builder: (ctx) => StatefulBuilder(
-      builder: (dialogCtx, setDialogState) {
-        final c = dialogCtx.appColors;
-        return AlertDialog(
-          title: Row(
-            children: [
-              Icon(Icons.payments_outlined, color: c.success),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  'Принять оплату долга',
-                  style: AppTheme.displayStyle(
-                    fontWeight: FontWeight.w700,
-                    fontSize: 18,
-                    color: c.textPrimary,
+    builder: (ctx) => SafeArea(
+      child: StatefulBuilder(
+        builder: (dialogCtx, setDialogState) {
+          final c = dialogCtx.appColors;
+          final bool isCash = CashPaymentMethod.isCash(selectedPaymentMethod);
+          final bool canToggleMasterWallet = isOffice &&
+              isCash &&
+              assignedPhone.isNotEmpty &&
+              assignedPhone != staffPhone.trim();
+
+          String destinationHint;
+          if (!isCash) {
+            destinationHint =
+                'Запишется справочно в «Безнал ($selectedPaymentMethod)» — наличные кошельки не изменятся.';
+          } else if (isOffice) {
+            destinationHint = (canToggleMasterWallet && creditToAssignedMaster)
+                ? 'Наличные поступят в Выездную кассу ($assignedName).'
+                : 'Наличные поступят в Дневную кассу.';
+          } else {
+            destinationHint = 'Наличные поступят в вашу Выездную кассу.';
+          }
+
+          return AlertDialog(
+            title: Row(
+              children: [
+                Icon(Icons.payments_outlined, color: c.success),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Принять оплату долга',
+                    style: AppTheme.displayStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 18,
+                      color: c.textPrimary,
+                    ),
                   ),
                 ),
-              ),
-            ],
-          ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Текущий остаток долга: ${formatOrderAmount(initialDebt)} TMT',
-                style: AppTheme.displayStyle(
-                  fontWeight: FontWeight.w700,
-                  color: c.danger,
-                  fontSize: 15,
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: amountCtrl,
-                enabled: !isSaving,
-                keyboardType:
-                    const TextInputType.numberWithOptions(decimal: true),
-                style: TextStyle(color: c.textPrimary),
-                onChanged: (_) {
-                  if (validationError != null) {
-                    setDialogState(() => validationError = null);
-                  }
-                },
-                decoration: InputDecoration(
-                  labelText: 'Сумма оплаты (TMT)',
-                  helperText:
-                      'Введите сумму до ${formatOrderAmount(initialDebt)} TMT (полная или частичная)',
-                  helperMaxLines: 2,
-                  errorText: validationError,
-                  errorMaxLines: 3,
-                  prefixIcon: Icon(
-                    Icons.account_balance_wallet_outlined,
-                    color: c.success,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: isSaving ? null : () => Navigator.pop(ctx),
-              child: Text('Отмена', style: TextStyle(color: c.textSecondary)),
+              ],
             ),
-            ElevatedButton.icon(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: c.success,
-                foregroundColor: Colors.white,
-              ),
-              onPressed: isSaving
-                  ? null
-                  : () async {
-                      final rawText = amountCtrl.text.trim();
-                      final payValue = parseOrderAmount(rawText);
-
-                      // Жёсткая проверка суммы ДО любого обращения к Firestore
-                      if (rawText.isEmpty || payValue <= 0) {
-                        setDialogState(() {
-                          validationError =
-                              'Введите корректную сумму больше 0 TMT';
-                        });
-                        return;
-                      }
-                      if (payValue > initialDebt + 0.009) {
-                        setDialogState(() {
-                          validationError =
-                              'Сумма не может превышать остаток долга (${formatOrderAmount(initialDebt)} TMT)';
-                        });
-                        return;
-                      }
-
-                      setDialogState(() {
-                        validationError = null;
-                        isSaving = true;
-                      });
-
-                      try {
-                        final orderRef = FirebaseFirestore.instance
-                            .collection('orders')
-                            .doc(orderId);
-
-                        double remainingDebtAfter = 0;
-
-                        await FirebaseFirestore.instance
-                            .runTransaction((tx) async {
-                          final snap = await tx.get(orderRef);
-                          if (!snap.exists || snap.data() == null) {
-                            throw const _DebtValidationException(
-                              'Заказ не найден в базе данных.',
-                            );
-                          }
-                          final current = snap.data()!;
-                          final currentDebt = getOrderDebt(current);
-                          if (currentDebt <= 0) {
-                            throw const _DebtValidationException(
-                              'Долг по этому заказу уже погашен.',
-                            );
-                          }
-                          if (payValue > currentDebt + 0.009) {
-                            throw _DebtValidationException(
-                              'Сумма не может превышать остаток долга (${formatOrderAmount(currentDebt)} TMT)',
-                            );
-                          }
-
-                          final double currentPaid = getOrderPaidCash(current);
-                          final double newPaid =
-                              ((currentPaid + payValue) * 100).round() / 100.0;
-                          double newDebt =
-                              ((currentDebt - payValue) * 100).round() / 100.0;
-                          if (newDebt < 0.01) newDebt = 0.0;
-                          remainingDebtAfter = newDebt;
-
-                          final bool stillHasDebt = newDebt > 0.009;
-
-                          final List<dynamic> existingHistory =
-                              current['debt_payments_history'] is List
-                                  ? List<dynamic>.from(
-                                      current['debt_payments_history'] as List,
-                                    )
-                                  : <dynamic>[];
-                          existingHistory.add({
-                            'amount': payValue,
-                            'by_phone': staffPhone,
-                            'by_name': staffName,
-                            'paid_at': Timestamp.now(),
-                          });
-
-                          tx.update(orderRef, {
-                            'paid_cash': newPaid,
-                            'paid_amount': formatOrderAmount(newPaid),
-                            'paid_amount_num': newPaid,
-                            'debt_amount': formatOrderAmount(newDebt),
-                            'debt_amount_num': newDebt,
-                            'has_debt': stillHasDebt,
-                            'debt_paid_by': staffPhone,
-                            'debt_paid_by_name': staffName,
-                            'debt_paid_at': FieldValue.serverTimestamp(),
-                            'debt_payments_history': existingHistory,
-                          });
-                        });
-
-                        paidSuccess = true;
-                        if (ctx.mounted) Navigator.pop(ctx);
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text(
-                                remainingDebtAfter > 0
-                                    ? 'Частичная оплата принята! Остаток долга: ${formatOrderAmount(remainingDebtAfter)} TMT'
-                                    : 'Долг полностью погашен!',
-                              ),
-                              backgroundColor: Colors.green,
-                            ),
-                          );
-                        }
-                      } catch (e) {
-                        debugPrint('Ошибка погашения долга ($orderId): $e');
-                        final friendly = _friendlyFirebaseError(e);
-                        setDialogState(() {
-                          isSaving = false;
-                          validationError = friendly;
-                        });
-                      }
-                    },
-              icon: isSaving
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(
-                        color: Colors.white,
-                        strokeWidth: 2,
+            content: SizedBox(
+              width: 440,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Текущий остаток долга: ${formatOrderAmount(initialDebt)} TMT',
+                      style: AppTheme.displayStyle(
+                        fontWeight: FontWeight.w700,
+                        color: c.danger,
+                        fontSize: 15,
                       ),
-                    )
-                  : const Icon(Icons.check_circle_outline),
-              label: const Text('ОПЛАТИЛ ДОЛГ'),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: amountCtrl,
+                      enabled: !isSaving,
+                      keyboardType:
+                          const TextInputType.numberWithOptions(decimal: true),
+                      style: TextStyle(color: c.textPrimary),
+                      onChanged: (_) {
+                        if (validationError != null) {
+                          setDialogState(() => validationError = null);
+                        }
+                      },
+                      decoration: InputDecoration(
+                        labelText: 'Сумма оплаты (TMT)',
+                        helperText:
+                            'Введите сумму до ${formatOrderAmount(initialDebt)} TMT (полная или частичная)',
+                        helperMaxLines: 2,
+                        errorText: validationError,
+                        errorMaxLines: 3,
+                        prefixIcon: Icon(
+                          Icons.account_balance_wallet_outlined,
+                          color: c.success,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    Text(
+                      'Способ оплаты',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: c.textSecondary,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: CashPaymentMethod.all.map((method) {
+                        final selected = selectedPaymentMethod == method;
+                        return ChoiceChip(
+                          showCheckmark: false,
+                          selected: selected,
+                          selectedColor: c.accent,
+                          backgroundColor: c.surfaceSubtle,
+                          side: BorderSide(
+                            color: selected ? c.accent : c.border,
+                          ),
+                          label: Text(
+                            method,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: selected ? Colors.white : c.textPrimary,
+                            ),
+                          ),
+                          onSelected: isSaving
+                              ? null
+                              : (_) => setDialogState(() {
+                                    selectedPaymentMethod = method;
+                                    if (!CashPaymentMethod.isCash(method)) {
+                                      creditToAssignedMaster = false;
+                                    }
+                                  }),
+                        );
+                      }).toList(),
+                    ),
+                    if (canToggleMasterWallet) ...[
+                      const SizedBox(height: 12),
+                      Text(
+                        'Деньги у:',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                          color: c.textSecondary,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          ChoiceChip(
+                            showCheckmark: false,
+                            selected: !creditToAssignedMaster,
+                            selectedColor: c.success,
+                            backgroundColor: c.surfaceSubtle,
+                            side: BorderSide(
+                              color:
+                                  !creditToAssignedMaster ? c.success : c.border,
+                            ),
+                            label: Text(
+                              'Дневная касса',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: !creditToAssignedMaster
+                                    ? Colors.white
+                                    : c.textPrimary,
+                              ),
+                            ),
+                            onSelected: isSaving
+                                ? null
+                                : (_) => setDialogState(
+                                      () => creditToAssignedMaster = false,
+                                    ),
+                          ),
+                          ChoiceChip(
+                            showCheckmark: false,
+                            selected: creditToAssignedMaster,
+                            selectedColor: c.warning,
+                            backgroundColor: c.surfaceSubtle,
+                            side: BorderSide(
+                              color:
+                                  creditToAssignedMaster ? c.warning : c.border,
+                            ),
+                            label: Text(
+                              'Выездная касса ($assignedName)',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: creditToAssignedMaster
+                                    ? Colors.white
+                                    : c.textPrimary,
+                              ),
+                            ),
+                            onSelected: isSaving
+                                ? null
+                                : (_) => setDialogState(
+                                      () => creditToAssignedMaster = true,
+                                    ),
+                          ),
+                        ],
+                      ),
+                    ],
+                    const SizedBox(height: 10),
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: c.surfaceSubtle,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: c.border),
+                      ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Icon(
+                            isCash
+                                ? Icons.account_balance_wallet_outlined
+                                : Icons.credit_card_outlined,
+                            size: 16,
+                            color: isCash ? c.success : c.accentText,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              destinationHint,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: c.textSecondary,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ),
-          ],
-        );
-      },
+            actions: [
+              TextButton(
+                onPressed: isSaving ? null : () => Navigator.pop(ctx),
+                child: Text('Отмена', style: TextStyle(color: c.textSecondary)),
+              ),
+              ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: c.success,
+                  foregroundColor: Colors.white,
+                ),
+                onPressed: isSaving
+                    ? null
+                    : () async {
+                        final rawText = amountCtrl.text.trim();
+                        final payValue = parseOrderAmount(rawText);
+
+                        // Жёсткая проверка суммы ДО любого обращения к Firestore
+                        if (rawText.isEmpty || payValue <= 0) {
+                          setDialogState(() {
+                            validationError =
+                                'Введите корректную сумму больше 0 TMT';
+                          });
+                          return;
+                        }
+                        if (payValue > initialDebt + 0.009) {
+                          setDialogState(() {
+                            validationError =
+                                'Сумма не может превышать остаток долга (${formatOrderAmount(initialDebt)} TMT)';
+                          });
+                          return;
+                        }
+
+                        setDialogState(() {
+                          validationError = null;
+                          isSaving = true;
+                        });
+
+                        try {
+                          final db = FirebaseFirestore.instance;
+                          final orderRef = db.collection('orders').doc(orderId);
+                          final walletsRef = cashWalletsDocRef(db);
+
+                          double remainingDebtAfter = 0;
+
+                          await db.runTransaction((tx) async {
+                            // 1. Все чтения строго ДО любых записей
+                            final snap = await tx.get(orderRef);
+                            final walletsSnap = await tx.get(walletsRef);
+
+                            if (!snap.exists || snap.data() == null) {
+                              throw const _DebtValidationException(
+                                'Заказ не найден в базе данных.',
+                              );
+                            }
+                            final current = snap.data()!;
+                            final currentDebt = getOrderDebt(current);
+                            if (currentDebt <= 0) {
+                              throw const _DebtValidationException(
+                                'Долг по этому заказу уже погашен.',
+                              );
+                            }
+                            if (payValue > currentDebt + 0.009) {
+                              throw _DebtValidationException(
+                                'Сумма не может превышать остаток долга (${formatOrderAmount(currentDebt)} TMT)',
+                              );
+                            }
+
+                            final double currentPaid =
+                                getOrderPaidCash(current);
+                            final double newPaid =
+                                ((currentPaid + payValue) * 100).round() /
+                                    100.0;
+                            double newDebt =
+                                ((currentDebt - payValue) * 100).round() /
+                                    100.0;
+                            if (newDebt < 0.01) newDebt = 0.0;
+                            remainingDebtAfter = newDebt;
+
+                            final bool stillHasDebt = newDebt > 0.009;
+                            final String rawDocNum =
+                                (current['doc_number'] ?? '').toString().trim();
+                            final String shortId = orderId.trim().length > 6
+                                ? '#${orderId.trim().substring(0, 6).toUpperCase()}'
+                                : '#${orderId.trim().toUpperCase()}';
+                            final String orderNumLabel =
+                                rawDocNum.isNotEmpty ? rawDocNum : shortId;
+
+                            // 2. Атомарное зачисление в живую Кассу / справочный Безнал
+                            final creditRes = applyPaymentInTransaction(
+                              tx: tx,
+                              db: db,
+                              walletsRawData: walletsSnap.data(),
+                              amount: payValue,
+                              paymentMethod: selectedPaymentMethod,
+                              operationType: CashOperationType.debtPayment,
+                              staffPhone: staffPhone,
+                              staffName: staffName,
+                              staffRole: staffRole,
+                              staffPermissions: staffPermissions,
+                              creditToAssignedMaster: creditToAssignedMaster,
+                              assignedMasterPhone:
+                                  (current['assigned_to'] ?? '')
+                                      .toString()
+                                      .trim(),
+                              assignedMasterName:
+                                  (current['assigned_name'] ?? '')
+                                      .toString()
+                                      .trim(),
+                              orderId: orderId,
+                              orderNumberLabel: orderNumLabel,
+                              clientName: (current['client_name'] ?? '')
+                                  .toString()
+                                  .trim(),
+                              clientPhone:
+                                  (current['phone'] ?? '').toString().trim(),
+                            );
+
+                            final List<dynamic> existingHistory =
+                                current['debt_payments_history'] is List
+                                    ? List<dynamic>.from(
+                                        current['debt_payments_history']
+                                            as List,
+                                      )
+                                    : <dynamic>[];
+                            existingHistory.add({
+                              'amount': payValue,
+                              'payment_method': selectedPaymentMethod,
+                              'wallet': creditRes.wallet,
+                              if (creditRes.operationId != null)
+                                'cash_operation_id': creditRes.operationId,
+                              'by_phone': staffPhone,
+                              'by_name': staffName,
+                              'paid_at': Timestamp.now(),
+                            });
+
+                            tx.update(orderRef, {
+                              'paid_cash': newPaid,
+                              'paid_amount': formatOrderAmount(newPaid),
+                              'paid_amount_num': newPaid,
+                              'debt_amount': formatOrderAmount(newDebt),
+                              'debt_amount_num': newDebt,
+                              'has_debt': stillHasDebt,
+                              'debt_paid_by': staffPhone,
+                              'debt_paid_by_name': staffName,
+                              'debt_payment_method': selectedPaymentMethod,
+                              'debt_paid_at': FieldValue.serverTimestamp(),
+                              'debt_payments_history': existingHistory,
+                            });
+                          });
+
+                          paidSuccess = true;
+                          if (ctx.mounted) Navigator.pop(ctx);
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  remainingDebtAfter > 0
+                                      ? 'Частичная оплата ($selectedPaymentMethod) принята! Остаток долга: ${formatOrderAmount(remainingDebtAfter)} TMT'
+                                      : 'Долг полностью погашен ($selectedPaymentMethod)!',
+                                ),
+                                backgroundColor: Colors.green,
+                              ),
+                            );
+                          }
+                        } catch (e) {
+                          debugPrint('Ошибка погашения долга ($orderId): $e');
+                          final friendly = _friendlyFirebaseError(e);
+                          setDialogState(() {
+                            isSaving = false;
+                            validationError = friendly;
+                          });
+                        }
+                      },
+                icon: isSaving
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(
+                          color: Colors.white,
+                          strokeWidth: 2,
+                        ),
+                      )
+                    : const Icon(Icons.check_circle_outline),
+                label: const Text('ОПЛАТИЛ ДОЛГ'),
+              ),
+            ],
+          );
+        },
+      ),
     ),
   );
 

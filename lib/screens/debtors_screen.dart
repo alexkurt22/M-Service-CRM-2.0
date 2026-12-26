@@ -526,6 +526,9 @@ class _DebtorsScreenState extends State<DebtorsScreen> {
                                                         orderData: data,
                                                         staffPhone: _myPhone,
                                                         staffName: _myName,
+                                                        staffRole: _myRole,
+                                                        staffPermissions:
+                                                            _myPermissions,
                                                       ),
                                                       icon: const Icon(
                                                         Icons.check,

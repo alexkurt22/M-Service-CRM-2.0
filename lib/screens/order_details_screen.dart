@@ -13,6 +13,7 @@ import 'client_profile_screen.dart';
 import 'private_chat_screen.dart';
 import 'store_management_screen.dart';
 import '../services/pdf_document_service.dart';
+import '../utils/cash_wallet_helper.dart';
 import '../utils/chat_helper.dart';
 import '../utils/debt_helper.dart';
 import '../utils/loyalty_helper.dart';
@@ -87,6 +88,13 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
   bool _isDelayed = false;
   bool _isCanceled = false;
 
+  // Способ оплаты и целевой кошелёк при закрытии заказа
+  String _closingPaymentMethod = CashPaymentMethod.cash;
+  bool _closingCreditToMaster = false;
+
+  // Стрим других заказов клиента для проверки старых долгов (строго в initState, 0 составных индексов)
+  Stream<QuerySnapshot>? _clientOtherOrdersStream;
+
   final TextEditingController _jobDetailsCtrl = TextEditingController();
   final TextEditingController _priceCtrl = TextEditingController();
   final TextEditingController _paidCtrl = TextEditingController();
@@ -121,6 +129,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
       _orderData['assigned_to'] == _myPhone;
 
   bool get _canActOnOrder => _canManageOrders || _isAssignedMaster;
+
+  bool get _isOfficeCash => isOfficeCashRole(_myRole, _myPermissions);
 
   bool get _isStoreOrder => _orderData['is_from_store'] == true;
 
@@ -161,6 +171,13 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     _loadUserData();
     _loadClientAddressFallback();
     _loadLoyaltySettings();
+    final initialPhone = (_orderData['phone'] ?? '').toString().trim();
+    if (initialPhone.isNotEmpty) {
+      _clientOtherOrdersStream = FirebaseFirestore.instance
+          .collection('orders')
+          .where('phone', isEqualTo: initialPhone)
+          .snapshots();
+    }
     _orderSub = FirebaseFirestore.instance
         .collection('orders')
         .doc(widget.orderId)
@@ -2205,6 +2222,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     int crmBonusesRequested = 0,
     int warrantyDays = 0,
     Map<int, int>? storeItemWarranties,
+    String paymentMethod = CashPaymentMethod.cash,
+    bool creditToAssignedMaster = false,
     String? delayNextTask,
     String? delayReason,
     String? cancelReason,
@@ -2229,6 +2248,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
       final db = FirebaseFirestore.instance;
       final orderRef = db.collection('orders').doc(widget.orderId);
       final counterRef = db.collection('settings').doc('counters');
+      final walletsRef = cashWalletsDocRef(db);
       final phone = (_orderData['phone'] ?? '').toString().trim();
       final DocumentReference? clientRef =
           phone.isNotEmpty ? db.collection('clients').doc(phone) : null;
@@ -2251,6 +2271,11 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
         DocumentSnapshot<Map<String, dynamic>>? counterSnap;
         if (!isCanceled && isDelayed) {
           counterSnap = await tx.get(counterRef);
+        }
+
+        DocumentSnapshot<Map<String, dynamic>>? walletsSnap;
+        if (!isCanceled && isTimely) {
+          walletsSnap = await tx.get(walletsRef);
         }
 
         final int existingBonusesUsed =
@@ -2402,6 +2427,57 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
           updates['debt_amount_num'] = debt;
           updates['has_debt'] = hasDebt;
           updates['is_just_delayed'] = false;
+
+          final String normalizedMethod =
+              CashPaymentMethod.normalize(paymentMethod);
+          updates['payment_method'] = normalizedMethod;
+
+          // Автозачисление в живую Кассу / справочный Безнал (защита от двойного зачисления)
+          final bool alreadyCashCredited = freshOrder['cash_credited'] == true;
+          if (paidCash > 0.009 && !alreadyCashCredited) {
+            final String docNumCandidate =
+                (updates['doc_number'] ?? freshOrder['doc_number'] ?? '')
+                    .toString()
+                    .trim();
+            final String shortId = widget.orderId.trim().length > 6
+                ? '#${widget.orderId.trim().substring(0, 6).toUpperCase()}'
+                : '#${widget.orderId.trim().toUpperCase()}';
+            final String orderNumLabel =
+                docNumCandidate.isNotEmpty ? docNumCandidate : shortId;
+
+            final creditRes = applyPaymentInTransaction(
+              tx: tx,
+              db: db,
+              walletsRawData: walletsSnap?.data(),
+              amount: paidCash,
+              paymentMethod: normalizedMethod,
+              operationType: CashOperationType.orderPayment,
+              staffPhone: (_myPhone ?? '').trim(),
+              staffName: _myName,
+              staffRole: _myRole,
+              staffPermissions: _myPermissions,
+              creditToAssignedMaster: creditToAssignedMaster,
+              assignedMasterPhone:
+                  (freshOrder['assigned_to'] ?? '').toString().trim(),
+              assignedMasterName:
+                  (freshOrder['assigned_name'] ?? '').toString().trim(),
+              orderId: widget.orderId,
+              orderNumberLabel: orderNumLabel,
+              clientName: (freshOrder['client_name'] ?? '').toString().trim(),
+              clientPhone: phone,
+              deterministicOpId: 'order_pay_${widget.orderId}',
+            );
+
+            if (creditRes.credited) {
+              updates['cash_credited'] = true;
+              updates['cash_credited_amount'] = paidCash;
+              updates['cash_credited_wallet'] = creditRes.wallet;
+              if (creditRes.operationId != null) {
+                updates['cash_credited_op_id'] = creditRes.operationId;
+              }
+              updates['cash_credited_at'] = FieldValue.serverTimestamp();
+            }
+          }
 
           // Гибкая электронная гарантия (0 = «Стартовая» по умолчанию)
           if (_isStoreOrder) {
@@ -3274,6 +3350,257 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     );
   }
 
+  Future<void> _showClientOtherDebtsDialog(
+    List<QueryDocumentSnapshot> debtOrders,
+  ) async {
+    await showDialog(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: AlertDialog(
+          title: Row(
+            children: [
+              Icon(Icons.money_off_csred, color: ctx.appColors.danger),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Долги клиента по другим заказам',
+                  style: AppTheme.displayStyle(
+                    fontSize: 16.5,
+                    fontWeight: FontWeight.w700,
+                    color: ctx.appColors.textPrimary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          content: SizedBox(
+            width: 440,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: debtOrders.map((doc) {
+                  final d = doc.data() as Map<String, dynamic>;
+                  final double debtVal = getOrderDebt(d);
+                  final String rawNum = (d['doc_number'] ?? '').toString().trim();
+                  final String shortId = doc.id.length > 6
+                      ? '#${doc.id.substring(0, 6).toUpperCase()}'
+                      : '#${doc.id.toUpperCase()}';
+                  final String numLabel = rawNum.isNotEmpty ? rawNum : shortId;
+                  final String title =
+                      (d['device_type'] ?? d['problem'] ?? 'Заказ')
+                          .toString()
+                          .trim();
+                  final ts = (d['completed_at'] ?? d['created_at']) as Timestamp?;
+                  final String dateStr = ts != null
+                      ? DateFormat('dd.MM.yyyy').format(ts.toDate())
+                      : '';
+                  final c = ctx.appColors;
+                  return Container(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: c.surfaceSubtle,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: c.danger.withOpacity(0.35)),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '$numLabel${dateStr.isNotEmpty ? ' • $dateStr' : ''}',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 13,
+                                  color: c.textPrimary,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: c.textSecondary,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                'Долг: ${formatOrderAmount(debtVal)} TMT',
+                                style: AppTheme.displayStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w800,
+                                  color: c.danger,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        ElevatedButton(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: c.success,
+                            foregroundColor: Colors.white,
+                            visualDensity: VisualDensity.compact,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 8,
+                            ),
+                          ),
+                          onPressed: () async {
+                            Navigator.pop(ctx);
+                            await showPayDebtDialog(
+                              context: context,
+                              orderId: doc.id,
+                              orderData: d,
+                              staffPhone: (_myPhone ?? '').trim(),
+                              staffName: _myName,
+                              staffRole: _myRole,
+                              staffPermissions: _myPermissions,
+                            );
+                          },
+                          child: const Text(
+                            'Принять',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                }).toList(),
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Закрыть'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildOtherClientDebtsBanner() {
+    if (_clientOtherOrdersStream == null) return const SizedBox.shrink();
+    final c = context.appColors;
+
+    return StreamBuilder<QuerySnapshot>(
+      stream: _clientOtherOrdersStream,
+      builder: (context, snapshot) {
+        if (!snapshot.hasData) return const SizedBox.shrink();
+
+        final debtOrders = snapshot.data!.docs.where((doc) {
+          if (doc.id == widget.orderId) return false;
+          final data = doc.data() as Map<String, dynamic>;
+          return getOrderDebt(data) > 0.009;
+        }).toList()
+          ..sort((a, b) {
+            final aData = a.data() as Map<String, dynamic>;
+            final bData = b.data() as Map<String, dynamic>;
+            final aTs = (aData['completed_at'] ?? aData['created_at']) as Timestamp?;
+            final bTs = (bData['completed_at'] ?? bData['created_at']) as Timestamp?;
+            if (aTs == null && bTs == null) return 0;
+            if (aTs == null) return 1;
+            if (bTs == null) return -1;
+            return aTs.compareTo(bTs);
+          });
+
+        if (debtOrders.isEmpty) return const SizedBox.shrink();
+
+        double totalOtherDebt = 0.0;
+        for (final doc in debtOrders) {
+          totalOtherDebt += getOrderDebt(doc.data() as Map<String, dynamic>);
+        }
+        totalOtherDebt = roundCashAmount(totalOtherDebt);
+        if (totalOtherDebt <= 0.009) return const SizedBox.shrink();
+
+        return Container(
+          margin: const EdgeInsets.only(top: 12),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+          decoration: BoxDecoration(
+            color: c.danger.withOpacity(0.12),
+            borderRadius: BorderRadius.circular(AppTheme.radiusCard),
+            border: Border.all(color: c.danger, width: 1.3),
+          ),
+          child: Row(
+            children: [
+              Icon(Icons.money_off_csred, color: c.danger, size: 22),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'У клиента есть долг: ${formatOrderAmount(totalOtherDebt)} TMT',
+                      style: AppTheme.displayStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w800,
+                        color: c.danger,
+                      ),
+                    ),
+                    if (debtOrders.length > 1)
+                      Text(
+                        'По ${debtOrders.length} другим заказам',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: c.textSecondary,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              if (_canActOnOrder) ...[
+                const SizedBox(width: 8),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: c.danger,
+                    foregroundColor: Colors.white,
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                  ),
+                  onPressed: () {
+                    if (debtOrders.length == 1) {
+                      final dDoc = debtOrders.first;
+                      showPayDebtDialog(
+                        context: context,
+                        orderId: dDoc.id,
+                        orderData: dDoc.data() as Map<String, dynamic>,
+                        staffPhone: (_myPhone ?? '').trim(),
+                        staffName: _myName,
+                        staffRole: _myRole,
+                        staffPermissions: _myPermissions,
+                      );
+                    } else {
+                      _showClientOtherDebtsDialog(debtOrders);
+                    }
+                  },
+                  child: const Text(
+                    'Принять долг',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   Widget _buildDebtBlock(bool isDark) {
     final double debt = getOrderDebt(_orderData);
     final double cashDue = _orderCashDue;
@@ -3327,7 +3654,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                 ),
               ],
             ),
-            if (_canManageOrders) ...[
+            if (_canActOnOrder) ...[
               const SizedBox(height: 12),
               ElevatedButton.icon(
                 style: ElevatedButton.styleFrom(
@@ -3341,6 +3668,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                   orderData: _orderData,
                   staffPhone: (_myPhone ?? '').trim(),
                   staffName: _myName,
+                  staffRole: _myRole,
+                  staffPermissions: _myPermissions,
                 ),
                 icon: const Icon(Icons.check_circle_outline),
                 label: const Text(
@@ -3917,6 +4246,9 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                     ),
                   ),
 
+                  // --- ПЛАШКА СТАРОГО ДОЛГА КЛИЕНТА ПО ДРУГИМ ЗАКАЗАМ ---
+                  _buildOtherClientDebtsBanner(),
+
                   // --- АКТИВНОЕ / ПРОСРОЧЕННОЕ НАПОМИНАНИЕ ---
                   _buildActiveReminderBanner(),
 
@@ -4208,6 +4540,11 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                             _orderData['price'],
                                       );
                                       final int bUsed = _orderPrepaidBonuses;
+                                      final String payMethod =
+                                          CashPaymentMethod.normalize(
+                                        _orderData['payment_method']
+                                            ?.toString(),
+                                      );
                                       return Container(
                                         padding: const EdgeInsets.symmetric(
                                           horizontal: 10,
@@ -4222,8 +4559,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                         ),
                                         child: Text(
                                           bUsed > 0
-                                              ? 'Итого: ${formatOrderAmount(_orderTotalPrice)} TMT  •  Деньгами: ${formatOrderAmount(paidCashVal)} TMT  •  Бонусами: $bUsed'
-                                              : 'Оплачено деньгами: ${formatOrderAmount(paidCashVal)} TMT',
+                                              ? 'Итого: ${formatOrderAmount(_orderTotalPrice)} TMT  •  Деньгами: ${formatOrderAmount(paidCashVal)} TMT ($payMethod)  •  Бонусами: $bUsed'
+                                              : 'Оплачено: ${formatOrderAmount(paidCashVal)} TMT ($payMethod)',
                                           style: TextStyle(
                                             fontSize: 12,
                                             fontWeight: FontWeight.w800,
@@ -4976,6 +5313,219 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                     ),
                                   ),
                                   const SizedBox(height: 12),
+
+                                  // ВЫБОР СПОСОБА ОПЛАТЫ И КОШЕЛЬКА КАССЫ
+                                  Builder(
+                                    builder: (_) {
+                                      final bool isCash = CashPaymentMethod.isCash(
+                                        _closingPaymentMethod,
+                                      );
+                                      final String assignedPhone =
+                                          (_orderData['assigned_to'] ?? '')
+                                              .toString()
+                                              .trim();
+                                      final String assignedName =
+                                          (_orderData['assigned_name'] ??
+                                                  'Мастер')
+                                              .toString()
+                                              .trim();
+                                      final bool canToggleMasterWallet =
+                                          _isOfficeCash &&
+                                              !_isStoreOrder &&
+                                              isCash &&
+                                              assignedPhone.isNotEmpty &&
+                                              assignedPhone !=
+                                                  (_myPhone ?? '').trim();
+
+                                      String cashHint;
+                                      if (!isCash) {
+                                        cashHint =
+                                            'Оплата («$_closingPaymentMethod») запишется справочно в «Безнал» — наличные кошельки не изменятся.';
+                                      } else if (_isOfficeCash) {
+                                        cashHint = (canToggleMasterWallet &&
+                                                _closingCreditToMaster)
+                                            ? 'Наличные поступят в Выездную кассу ($assignedName).'
+                                            : 'Наличные поступят в Дневную кассу.';
+                                      } else {
+                                        cashHint =
+                                            'Наличные поступят в вашу Выездную кассу.';
+                                      }
+
+                                      return Container(
+                                        padding: const EdgeInsets.all(12),
+                                        decoration: BoxDecoration(
+                                          color: c.surfaceSubtle,
+                                          borderRadius:
+                                              BorderRadius.circular(12),
+                                          border: Border.all(color: c.border),
+                                        ),
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              'Способ оплаты',
+                                              style: TextStyle(
+                                                fontSize: 12.5,
+                                                fontWeight: FontWeight.w700,
+                                                color: c.textSecondary,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 6),
+                                            Wrap(
+                                              spacing: 6,
+                                              runSpacing: 6,
+                                              children: CashPaymentMethod.all
+                                                  .map((method) {
+                                                final selected =
+                                                    _closingPaymentMethod ==
+                                                        method;
+                                                return ChoiceChip(
+                                                  showCheckmark: false,
+                                                  selected: selected,
+                                                  selectedColor: c.accent,
+                                                  backgroundColor: c.surface,
+                                                  side: BorderSide(
+                                                    color: selected
+                                                        ? c.accent
+                                                        : c.border,
+                                                  ),
+                                                  label: Text(
+                                                    method,
+                                                    style: TextStyle(
+                                                      fontSize: 12.5,
+                                                      fontWeight:
+                                                          FontWeight.w600,
+                                                      color: selected
+                                                          ? Colors.white
+                                                          : c.textPrimary,
+                                                    ),
+                                                  ),
+                                                  onSelected: (_) =>
+                                                      setState(() {
+                                                    _closingPaymentMethod =
+                                                        method;
+                                                    if (!CashPaymentMethod
+                                                        .isCash(method)) {
+                                                      _closingCreditToMaster =
+                                                          false;
+                                                    }
+                                                  }),
+                                                );
+                                              }).toList(),
+                                            ),
+                                            if (canToggleMasterWallet) ...[
+                                              const SizedBox(height: 10),
+                                              Text(
+                                                'Деньги у:',
+                                                style: TextStyle(
+                                                  fontSize: 12.5,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: c.textSecondary,
+                                                ),
+                                              ),
+                                              const SizedBox(height: 6),
+                                              Wrap(
+                                                spacing: 6,
+                                                runSpacing: 6,
+                                                children: [
+                                                  ChoiceChip(
+                                                    showCheckmark: false,
+                                                    selected:
+                                                        !_closingCreditToMaster,
+                                                    selectedColor: c.success,
+                                                    backgroundColor: c.surface,
+                                                    side: BorderSide(
+                                                      color:
+                                                          !_closingCreditToMaster
+                                                              ? c.success
+                                                              : c.border,
+                                                    ),
+                                                    label: Text(
+                                                      'Дневная касса',
+                                                      style: TextStyle(
+                                                        fontSize: 12,
+                                                        fontWeight:
+                                                            FontWeight.w600,
+                                                        color:
+                                                            !_closingCreditToMaster
+                                                                ? Colors.white
+                                                                : c.textPrimary,
+                                                      ),
+                                                    ),
+                                                    onSelected: (_) => setState(
+                                                      () =>
+                                                          _closingCreditToMaster =
+                                                              false,
+                                                    ),
+                                                  ),
+                                                  ChoiceChip(
+                                                    showCheckmark: false,
+                                                    selected:
+                                                        _closingCreditToMaster,
+                                                    selectedColor: c.warning,
+                                                    backgroundColor: c.surface,
+                                                    side: BorderSide(
+                                                      color:
+                                                          _closingCreditToMaster
+                                                              ? c.warning
+                                                              : c.border,
+                                                    ),
+                                                    label: Text(
+                                                      'Выездная касса ($assignedName)',
+                                                      style: TextStyle(
+                                                        fontSize: 12,
+                                                        fontWeight:
+                                                            FontWeight.w600,
+                                                        color:
+                                                            _closingCreditToMaster
+                                                                ? Colors.white
+                                                                : c.textPrimary,
+                                                      ),
+                                                    ),
+                                                    onSelected: (_) => setState(
+                                                      () =>
+                                                          _closingCreditToMaster =
+                                                              true,
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ],
+                                            const SizedBox(height: 8),
+                                            Row(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
+                                                Icon(
+                                                  isCash
+                                                      ? Icons
+                                                          .account_balance_wallet_outlined
+                                                      : Icons
+                                                          .credit_card_outlined,
+                                                  size: 16,
+                                                  color: isCash
+                                                      ? c.success
+                                                      : c.accentText,
+                                                ),
+                                                const SizedBox(width: 6),
+                                                Expanded(
+                                                  child: Text(
+                                                    cashHint,
+                                                    style: TextStyle(
+                                                      fontSize: 11.5,
+                                                      color: c.textSecondary,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ],
+                                        ),
+                                      );
+                                    },
+                                  ),
+                                  const SizedBox(height: 12),
                                   if (!_isStoreOrder)
                                     WarrantyPickerWidget(
                                       value: _warrantyDays,
@@ -5335,6 +5885,9 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                             ? Map<int, int>.from(
                                                 _storeItemWarranties)
                                             : null,
+                                    paymentMethod: _closingPaymentMethod,
+                                    creditToAssignedMaster:
+                                        _closingCreditToMaster,
                                     delayNextTask:
                                         _delayNextTaskCtrl.text.trim(),
                                     delayReason: _delayReasonCtrl.text.trim(),
