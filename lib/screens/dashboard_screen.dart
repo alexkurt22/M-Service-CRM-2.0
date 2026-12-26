@@ -2,12 +2,12 @@ import 'dart:async';
 import 'dart:io' show Platform;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 
 import '../main.dart' show logWindowsError;
+import '../services/push_navigation_service.dart';
 import '../services/windows_desktop_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/auth_helper.dart';
@@ -49,8 +49,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
   StreamSubscription<QuerySnapshot>? _clientsSub;
   StreamSubscription<QuerySnapshot>? _tasksSub;
   StreamSubscription<QuerySnapshot>? _chatsSub;
-  StreamSubscription<String>? _tokenRefreshSub;
-  StreamSubscription<RemoteMessage>? _fcmOnMessageSub;
   Timer? _streamsRetryTimer;
   Timer? _employeeRetryTimer;
 
@@ -85,8 +83,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
     _clientsSub?.cancel();
     _tasksSub?.cancel();
     _chatsSub?.cancel();
-    _tokenRefreshSub?.cancel();
-    _fcmOnMessageSub?.cancel();
     _streamsRetryTimer?.cancel();
     _employeeRetryTimer?.cancel();
   }
@@ -169,7 +165,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Future<void> _loadUserData() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final phone = (prefs.getString('employee_phone') ?? '').trim();
+      final rawPhone = (prefs.getString('employee_phone') ?? '').trim();
+      final phone = rawPhone.isNotEmpty
+          ? (normalizeTmPhone(rawPhone) ?? rawPhone)
+          : '';
+      if (phone.isNotEmpty && phone != rawPhone) {
+        await prefs.setString('employee_phone', phone);
+      }
       if (mounted) {
         setState(() => _myPhone = phone);
       }
@@ -274,35 +276,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   Future<void> _initPushNotificationsOnce() async {
     if (kIsWeb || Platform.isWindows || _pushInitialized) return;
+    if (_myPhone.isEmpty) return;
     _pushInitialized = true;
 
     try {
-      FirebaseMessaging messaging = FirebaseMessaging.instance;
-      await messaging.requestPermission();
-
-      String? token = await messaging.getToken();
-      if (token != null && _myPhone.isNotEmpty) {
-        await FirebaseFirestore.instance
-            .collection('employees')
-            .doc(_myPhone)
-            .set({'fcm_token': token}, SetOptions(merge: true));
-      }
-
-      _tokenRefreshSub?.cancel();
-      _tokenRefreshSub = messaging.onTokenRefresh.listen((newToken) async {
-        if (_myPhone.isNotEmpty) {
-          await FirebaseFirestore.instance
-              .collection('employees')
-              .doc(_myPhone)
-              .set({'fcm_token': newToken}, SetOptions(merge: true));
-        }
-      });
-
-      _fcmOnMessageSub?.cancel();
-      _fcmOnMessageSub =
-          FirebaseMessaging.onMessage.listen((RemoteMessage message) {
-        HapticFeedback.heavyImpact();
-      });
+      await CrmPushNavigationService.instance.syncEmployeeFcmToken(_myPhone);
     } catch (e, st) {
       _pushInitialized = false;
       debugPrint('Ошибка инициализации Push: $e');
@@ -332,6 +310,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   Future<void> _revokePushAccess(String phone) async {
     _subscribedToAdminsTopic = false;
+    await CrmPushNavigationService.instance.clearSession();
     await revokeEmployeePushAccessSafely(phone);
   }
 
@@ -344,6 +323,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         _isLoggingOut = true;
         _subscribedToAdminsTopic = false;
         _cancelAllSubscriptions();
+        unawaited(CrmPushNavigationService.instance.clearSession());
       },
     );
   }
@@ -646,10 +626,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final bool canViewAllOrders = _hasPermission('view_all_orders');
 
     // Вычисляем метрики заказов из единой подписки _ordersDocs
+    final myNormPhone = normalizeTmPhone(_myPhone) ?? _myPhone.trim();
     final visibleOrders = _ordersDocs.where((doc) {
       if (canViewAllOrders) return true;
       final data = doc.data() as Map<String, dynamic>;
-      return data['assigned_to'] == _myPhone;
+      final assignedRaw = (data['assigned_to'] ?? '').toString().trim();
+      final assignedNorm = normalizeTmPhone(assignedRaw) ?? assignedRaw;
+      return assignedNorm.isNotEmpty && assignedNorm == myNormPhone;
     }).toList();
 
     final incomingOrders = visibleOrders.where((d) {

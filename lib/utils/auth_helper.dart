@@ -10,6 +10,7 @@ import '../main.dart' show logWindowsError, navigatorKey;
 import '../screens/login_screen.dart';
 import '../services/windows_desktop_service.dart';
 import '../theme/app_theme.dart';
+import 'phone_helper.dart';
 
 /// Все ключи SharedPreferences, отвечающие за сессию и автологин сотрудника.
 /// Тема (`is_dark_mode` / `is_dark_theme`) и настройки Windows (`win_*`) НЕ трогаются.
@@ -51,7 +52,9 @@ Future<void> revokeEmployeePushAccessSafely(String phone) async {
     );
   }
 
-  final cleanPhone = phone.trim();
+  final rawClean = phone.trim();
+  final cleanPhone =
+      rawClean.isNotEmpty ? (normalizeTmPhone(rawClean) ?? rawClean) : '';
   if (cleanPhone.isNotEmpty) {
     tasks.add(
       FirebaseFirestore.instance

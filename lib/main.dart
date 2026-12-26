@@ -5,16 +5,15 @@ import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:firebase_messaging/firebase_messaging.dart';
 
 import 'firebase_options.dart';
 import 'screens/dashboard_screen.dart';
 import 'screens/login_screen.dart';
-import 'screens/orders_screen.dart';
-import 'screens/chat_lists_screen.dart';
+import 'services/push_navigation_service.dart';
 import 'services/windows_desktop_service.dart';
 import 'theme/app_theme.dart';
 import 'theme/brand_config.dart';
+import 'utils/phone_helper.dart';
 
 final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
 final ValueNotifier<ThemeMode> crmThemeNotifier = ValueNotifier(ThemeMode.light);
@@ -123,14 +122,20 @@ void main(List<String> args) {
       }
 
       final prefs = await SharedPreferences.getInstance();
-      final savedPhone = prefs.getString('employee_phone');
+      final rawSavedPhone = (prefs.getString('employee_phone') ?? '').trim();
+      final savedPhone = rawSavedPhone.isNotEmpty
+          ? (normalizeTmPhone(rawSavedPhone) ?? rawSavedPhone)
+          : '';
+      if (savedPhone.isNotEmpty && savedPhone != rawSavedPhone) {
+        await prefs.setString('employee_phone', savedPhone);
+      }
       final bool isDarkSaved = prefs.getBool('is_dark_mode') ?? false;
       crmThemeNotifier.value = isDarkSaved ? ThemeMode.dark : ThemeMode.light;
 
       // Если сессия сохранена — сразу открываем Dashboard без блокировки запуска
       // (при задержке сети на старте ПК приложение спокойно дождётся подключения в фоне).
       final Widget startScreen =
-          (savedPhone != null && savedPhone.isNotEmpty)
+          savedPhone.isNotEmpty
               ? const DashboardScreen()
               : const LoginScreen();
 
@@ -175,74 +180,7 @@ class _MyAppState extends State<MyApp> {
 
   Future<void> _setupPushRouting() async {
     if (kIsWeb || Platform.isWindows) return;
-
-    try {
-      RemoteMessage? initialMessage =
-          await FirebaseMessaging.instance.getInitialMessage();
-      if (initialMessage != null) {
-        _handlePushMessage(initialMessage);
-      }
-      FirebaseMessaging.onMessageOpenedApp.listen(_handlePushMessage);
-    } catch (e, st) {
-      debugPrint('Ошибка Push routing: $e');
-      logWindowsError('PUSH_ROUTING', e, st);
-    }
-  }
-
-  Future<void> _handlePushMessage(RemoteMessage message) async {
-    final prefs = await SharedPreferences.getInstance();
-    final phone = (prefs.getString('employee_phone') ?? '').trim();
-    if (phone.isEmpty) return;
-
-    String role = 'Сотрудник';
-    List<dynamic> perms = [];
-    try {
-      final empDoc = await FirebaseFirestore.instance
-          .collection('employees')
-          .doc(phone)
-          .get();
-      if (!empDoc.exists || empDoc.data()?['is_approved'] != true) {
-        return;
-      }
-      role = (empDoc.data()?['role'] ?? 'Сотрудник').toString();
-      perms = (empDoc.data()?['permissions'] as List<dynamic>?) ?? [];
-    } catch (e, st) {
-      debugPrint('Ошибка проверки прав для push: $e');
-      logWindowsError('PUSH_AUTH_CHECK', e, st);
-      return;
-    }
-
-    bool hasPerm(String p) => role == 'Владелец' || perms.contains(p);
-
-    final type = message.data['type'];
-    if (type == 'chat') {
-      final roomId = (message.data['room_id'] ?? '').toString();
-      if (roomId.startsWith('private_')) {
-        if (!hasPerm('manage_clients')) return;
-        navigatorKey.currentState?.push(
-          MaterialPageRoute(builder: (_) => const ClientChatsListScreen()),
-        );
-      } else {
-        navigatorKey.currentState?.push(
-          MaterialPageRoute(builder: (_) => const TeamChatsListScreen()),
-        );
-      }
-    } else if (type == 'negotiation') {
-      if (!hasPerm('view_all_orders') && !hasPerm('view_own_orders')) return;
-      navigatorKey.currentState?.push(MaterialPageRoute(
-          builder: (_) => const OrdersScreen(
-              status: 'awaiting_approval', title: 'Ожидают ответа')));
-    } else if (type == 'order_canceled') {
-      if (!hasPerm('view_all_orders') && !hasPerm('view_own_orders')) return;
-      navigatorKey.currentState?.push(MaterialPageRoute(
-          builder: (_) => const OrdersScreen(
-              status: 'canceled', title: 'Отменённые заказы')));
-    } else if (type == 'new_order') {
-      if (!hasPerm('view_all_orders')) return;
-      navigatorKey.currentState?.push(MaterialPageRoute(
-          builder: (_) =>
-              const OrdersScreen(status: 'new', title: 'Новые заказы')));
-    }
+    await CrmPushNavigationService.instance.initRouting();
   }
 
   @override

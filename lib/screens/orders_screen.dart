@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:intl/intl.dart';
 import '../theme/app_theme.dart';
 import '../utils/debt_helper.dart';
+import '../utils/phone_helper.dart';
 import '../widgets/responsive_layout.dart';
 import 'order_details_screen.dart';
 import 'offline_order_screen.dart';
@@ -61,7 +62,10 @@ class _OrdersScreenState extends State<OrdersScreen> {
 
   Future<void> _loadUserData() async {
     final prefs = await SharedPreferences.getInstance();
-    final phone = (prefs.getString('employee_phone') ?? '').trim();
+    final rawPhone = (prefs.getString('employee_phone') ?? '').trim();
+    final phone = rawPhone.isNotEmpty
+        ? (normalizeTmPhone(rawPhone) ?? rawPhone)
+        : '';
 
     if (phone.isNotEmpty) {
       try {
@@ -223,11 +227,14 @@ class _OrdersScreenState extends State<OrdersScreen> {
 
         var docs = snapshot.data!.docs.toList();
 
-        // Фильтр по правам доступа
+        // Фильтр по правам доступа (с нормализацией телефона)
         if (!_hasPermission('view_all_orders')) {
+          final myNorm = normalizeTmPhone(_myPhone) ?? _myPhone.trim();
           docs = docs.where((doc) {
             final data = doc.data() as Map<String, dynamic>;
-            return data['assigned_to'] == _myPhone;
+            final assignedRaw = (data['assigned_to'] ?? '').toString().trim();
+            final assignedNorm = normalizeTmPhone(assignedRaw) ?? assignedRaw;
+            return assignedNorm.isNotEmpty && assignedNorm == myNorm;
           }).toList();
         }
 

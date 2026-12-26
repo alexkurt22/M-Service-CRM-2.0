@@ -13,12 +13,8 @@ class ProductAvailability {
     if (raw == inStock || raw == onOrder || raw == outOfStock) {
       return raw;
     }
-    // Обратная совместимость со старыми товарами без поля availability
-    final stockVal = data['stock'];
-    final int stock = stockVal is num
-        ? stockVal.toInt()
-        : (int.tryParse(stockVal?.toString() ?? '') ?? 1);
-    return stock > 0 ? inStock : outOfStock;
+    // Единственный источник правды — ручное поле availability (без автоблокировок по stock == 0).
+    return inStock;
   }
 
   static String label(String status) {

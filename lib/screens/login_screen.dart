@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -5,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'dashboard_screen.dart';
+import '../services/push_navigation_service.dart';
 import '../theme/app_theme.dart';
 import '../theme/brand_config.dart';
 import '../utils/phone_helper.dart';
@@ -40,7 +42,8 @@ class _LoginScreenState extends State<LoginScreen> {
 
     if (!_formKey.currentState!.validate()) return;
 
-    final phone = '+993${_phoneController.text.trim()}';
+    final rawPhone = _phoneController.text.trim();
+    final phone = normalizeTmPhone(rawPhone) ?? '+993$rawPhone';
 
     setState(() {
       _isLoading = true;
@@ -111,6 +114,9 @@ class _LoginScreenState extends State<LoginScreen> {
           } else {
             final prefs = await SharedPreferences.getInstance();
             await prefs.setString('employee_phone', phone);
+            unawaited(
+              CrmPushNavigationService.instance.syncEmployeeFcmToken(phone),
+            );
 
             if (mounted) {
               Navigator.pushReplacement(

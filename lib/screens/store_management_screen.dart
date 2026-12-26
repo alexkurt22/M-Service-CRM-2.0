@@ -183,6 +183,49 @@ class _StoreManagementScreenState extends State<StoreManagementScreen> {
     );
   }
 
+  Future<void> _quickSwitchAvailability(
+    DocumentSnapshot doc,
+    String nextAvailability,
+  ) async {
+    if (!_canManageStore) return;
+    try {
+      final Map<String, dynamic> updates = {
+        'availability': nextAvailability,
+        'updated_at': FieldValue.serverTimestamp(),
+      };
+      // При переключении на «В наличии» или «Под заказ» всегда принудительно ставим is_active: true,
+      // чтобы сбросить зависшие is_active: false на старых товарах.
+      if (nextAvailability == ProductAvailability.inStock ||
+          nextAvailability == ProductAvailability.onOrder) {
+        updates['is_active'] = true;
+      }
+      await FirebaseFirestore.instance
+          .collection('products')
+          .doc(doc.id)
+          .update(updates);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Статус наличия: ${ProductAvailability.label(nextAvailability)}',
+            ),
+            backgroundColor: ProductAvailability.color(nextAvailability),
+            duration: const Duration(seconds: 2),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Ошибка смены статуса: $e'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    }
+  }
+
   Future<void> _confirmDeleteProduct(DocumentSnapshot doc) async {
     if (!_canManageStore) return;
     final data = doc.data() as Map<String, dynamic>;
@@ -914,32 +957,96 @@ class _StoreManagementScreenState extends State<StoreManagementScreen> {
                                                           ),
                                                         ),
                                                       ),
-                                                      Container(
-                                                        padding:
-                                                            const EdgeInsets
-                                                                .symmetric(
-                                                          horizontal: 6,
-                                                          vertical: 2,
-                                                        ),
-                                                        decoration:
-                                                            BoxDecoration(
-                                                          color: availColor
-                                                              .withOpacity(
-                                                                  0.14),
-                                                          borderRadius:
-                                                              BorderRadius
-                                                                  .circular(4),
-                                                        ),
-                                                        child: Text(
-                                                          availLabel,
-                                                          style: TextStyle(
-                                                            fontSize: 10,
-                                                            fontWeight:
-                                                                FontWeight.bold,
-                                                            color: availColor,
-                                                          ),
-                                                        ),
-                                                      ),
+                                                      _canManageStore
+                                                          ? PopupMenuButton<String>(
+                                                              tooltip: 'Изменить наличие',
+                                                              padding: EdgeInsets.zero,
+                                                              onSelected: (val) {
+                                                                if (val != availability) {
+                                                                  _quickSwitchAvailability(doc, val);
+                                                                }
+                                                              },
+                                                              itemBuilder: (_) => const [
+                                                                PopupMenuItem(
+                                                                  value: ProductAvailability.inStock,
+                                                                  child: Text('В наличии'),
+                                                                ),
+                                                                PopupMenuItem(
+                                                                  value: ProductAvailability.onOrder,
+                                                                  child: Text('Под заказ'),
+                                                                ),
+                                                                PopupMenuItem(
+                                                                  value: ProductAvailability.outOfStock,
+                                                                  child: Text('Нет в наличии'),
+                                                                ),
+                                                              ],
+                                                              child: Container(
+                                                                padding:
+                                                                    const EdgeInsets
+                                                                        .symmetric(
+                                                                  horizontal: 6,
+                                                                  vertical: 2,
+                                                                ),
+                                                                decoration:
+                                                                    BoxDecoration(
+                                                                  color: availColor
+                                                                      .withOpacity(
+                                                                          0.14),
+                                                                  borderRadius:
+                                                                      BorderRadius
+                                                                          .circular(4),
+                                                                ),
+                                                                child: Row(
+                                                                  mainAxisSize:
+                                                                      MainAxisSize.min,
+                                                                  children: [
+                                                                    Text(
+                                                                      availLabel,
+                                                                      style: TextStyle(
+                                                                        fontSize: 10,
+                                                                        fontWeight:
+                                                                            FontWeight
+                                                                                .bold,
+                                                                        color: availColor,
+                                                                      ),
+                                                                    ),
+                                                                    const SizedBox(width: 2),
+                                                                    Icon(
+                                                                      Icons.arrow_drop_down,
+                                                                      size: 13,
+                                                                      color: availColor,
+                                                                    ),
+                                                                  ],
+                                                                ),
+                                                              ),
+                                                            )
+                                                          : Container(
+                                                              padding:
+                                                                  const EdgeInsets
+                                                                      .symmetric(
+                                                                horizontal: 6,
+                                                                vertical: 2,
+                                                              ),
+                                                              decoration:
+                                                                  BoxDecoration(
+                                                                color: availColor
+                                                                    .withOpacity(
+                                                                        0.14),
+                                                                borderRadius:
+                                                                    BorderRadius
+                                                                        .circular(4),
+                                                              ),
+                                                              child: Text(
+                                                                availLabel,
+                                                                style: TextStyle(
+                                                                  fontSize: 10,
+                                                                  fontWeight:
+                                                                      FontWeight
+                                                                          .bold,
+                                                                  color: availColor,
+                                                                ),
+                                                              ),
+                                                            ),
                                                       if (catLabel.isNotEmpty)
                                                         Container(
                                                           padding:
@@ -1102,6 +1209,7 @@ class _ProductEditorSheetState extends State<_ProductEditorSheet> {
   late final TextEditingController _descCtrl;
   late final TextEditingController _supplierCtrl;
   late final TextEditingController _purchasePriceCtrl;
+  late final TextEditingController _stockCtrl;
 
   late String _condition;
   late String _availability;
@@ -1138,6 +1246,15 @@ class _ProductEditorSheetState extends State<_ProductEditorSheet> {
     final purchaseNum = parseStorePrice(data['purchase_price']);
     _purchasePriceCtrl = TextEditingController(
       text: purchaseNum > 0 ? formatStorePrice(purchaseNum) : '',
+    );
+    final rawStock = data['stock'];
+    final int? existingStock = rawStock is num
+        ? rawStock.toInt()
+        : int.tryParse(rawStock?.toString() ?? '');
+    _stockCtrl = TextEditingController(
+      text: (existingStock != null && existingStock > 0)
+          ? existingStock.toString()
+          : '',
     );
 
     _condition = (data['condition'] ?? 'Новый').toString() == 'Б/У'
@@ -1177,6 +1294,7 @@ class _ProductEditorSheetState extends State<_ProductEditorSheet> {
     _descCtrl.dispose();
     _supplierCtrl.dispose();
     _purchasePriceCtrl.dispose();
+    _stockCtrl.dispose();
     for (final r in _specRows) {
       r.dispose();
     }
@@ -1433,16 +1551,10 @@ class _ProductEditorSheetState extends State<_ProductEditorSheet> {
         }
       }
 
-      final int compatStock = _availability == ProductAvailability.outOfStock
-          ? 0
-          : (widget.existingDoc != null
-              ? (((widget.existingDoc!.data() as Map<String, dynamic>)['stock']
-                          as num?)
-                      ?.toInt() ??
-                  1)
-              : 1);
-      final int safeStock =
-          _availability == ProductAvailability.outOfStock ? 0 : (compatStock > 0 ? compatStock : 1);
+      // Остаток — чисто справочное необязательное поле, НЕ влияет на availability и НЕ блокирует заказы.
+      final String rawStockText = _stockCtrl.text.trim();
+      final int? optionalStock =
+          rawStockText.isNotEmpty ? int.tryParse(rawStockText) : null;
 
       final Map<String, dynamic> payload = {
         'name': name,
@@ -1461,7 +1573,9 @@ class _ProductEditorSheetState extends State<_ProductEditorSheet> {
         'purchase_price': purchasePrice > 0 ? purchasePrice : null,
         'drive_file_ids': finalDriveIds,
         'drive_file_id': finalDriveIds.isNotEmpty ? finalDriveIds.first : null,
-        'stock': safeStock,
+        'stock': optionalStock,
+        // При сохранении товара (особенно в in_stock / on_order) всегда принудительно
+        // ставим is_active: true, чтобы сбросить старые зависшие is_active: false.
         'is_active': true,
         'updated_at': FieldValue.serverTimestamp(),
       };
@@ -2183,6 +2297,19 @@ class _ProductEditorSheetState extends State<_ProductEditorSheet> {
                             helperText: marginVal != null
                                 ? 'Ориентировочная маржа: ${marginVal >= 0 ? '+' : ''}${formatStorePrice(marginVal)} TMT'
                                 : null,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        TextField(
+                          controller: _stockCtrl,
+                          keyboardType: TextInputType.number,
+                          style: TextStyle(
+                              color: context.appColors.textPrimary),
+                          decoration: const InputDecoration(
+                            labelText: 'Остаток (справочно, необязательно)',
+                            prefixIcon: Icon(Icons.numbers_outlined),
+                            helperText:
+                                'Не влияет на доступность — наличие управляется вручную выше',
                           ),
                         ),
                       ],

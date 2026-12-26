@@ -18,6 +18,7 @@ import '../utils/chat_helper.dart';
 import '../utils/debt_helper.dart';
 import '../utils/loyalty_helper.dart';
 import '../utils/order_number_helper.dart';
+import '../utils/phone_helper.dart';
 import '../utils/store_helper.dart';
 import '../utils/warranty_helper.dart';
 import '../widgets/drive_media_widgets.dart';
@@ -124,16 +125,24 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
   bool get _canOpenStoreManagement =>
       _myRole == 'Владелец' || _myPermissions.contains('manage_settings');
 
-  bool get _isAssignedMaster =>
-      _myPhone != null &&
-      _myPhone!.isNotEmpty &&
-      _orderData['assigned_to'] == _myPhone;
+  bool get _isAssignedMaster {
+    if (_myPhone == null || _myPhone!.isEmpty) return false;
+    final myNorm = normalizeTmPhone(_myPhone!) ?? _myPhone!.trim();
+    final assignedRaw = (_orderData['assigned_to'] ?? '').toString().trim();
+    if (assignedRaw.isEmpty) return false;
+    final assignedNorm = normalizeTmPhone(assignedRaw) ?? assignedRaw;
+    return myNorm == assignedNorm;
+  }
 
   bool get _canActOnOrder => _canManageOrders || _isAssignedMaster;
 
   bool get _isOfficeCash => isOfficeCashRole(_myRole, _myPermissions);
 
-  bool get _isStoreOrder => _orderData['is_from_store'] == true;
+  bool get _isStoreOrder =>
+      _orderData['is_from_store'] == true ||
+      _orderData['is_store_order'] == true ||
+      (_orderData['order_type'] ?? '').toString().trim() == 'store' ||
+      (_orderData['source'] ?? '').toString().trim() == 'store';
 
   int get _orderPrepaidBonuses =>
       ((_orderData['bonuses_used'] ?? 0) as num?)?.toInt() ?? 0;
@@ -1317,8 +1326,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                   ),
                 ),
               ),
-              if (_canManageOrders ||
-                  (_myPhone != null && _orderData['assigned_to'] == _myPhone))
+              if (_canActOnOrder)
                 TextButton.icon(
                   style: TextButton.styleFrom(
                     visualDensity: VisualDensity.compact,
@@ -1431,7 +1439,10 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
 
   Future<void> _loadUserData() async {
     final prefs = await SharedPreferences.getInstance();
-    final phone = (prefs.getString('employee_phone') ?? '').trim();
+    final rawPhone = (prefs.getString('employee_phone') ?? '').trim();
+    final phone = rawPhone.isNotEmpty
+        ? (normalizeTmPhone(rawPhone) ?? rawPhone)
+        : '';
     String name = 'Сотрудник';
     String role = 'Сотрудник';
     List<dynamic> perms = [];
@@ -1859,7 +1870,12 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
               ),
             ),
             Text(
-              isReassign ? 'Переназначить мастера' : 'Назначить мастера',
+              _isStoreOrder
+                  ? (isReassign
+                      ? 'Переназначить мастера (доставка / установка)'
+                      : 'Назначить мастера (доставка / установка)')
+                  : (isReassign ? 'Переназначить мастера' : 'Назначить мастера'),
+              textAlign: TextAlign.center,
               style: TextStyle(
                 fontSize: 18,
                 fontWeight: FontWeight.bold,
@@ -1879,8 +1895,10 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                   fontWeight: FontWeight.bold,
                 ),
               ),
-              subtitle: const Text(
-                'Заказ сразу перейдёт в работу + мастер получит push',
+              subtitle: Text(
+                _isStoreOrder
+                    ? 'Только назначение (доставка / установка) — статус не меняется, клиент не получает пуш'
+                    : 'Заказ сразу перейдёт в работу + мастер получит push',
               ),
               onTap: () {
                 Navigator.pop(ctx);
@@ -1937,7 +1955,10 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
   }
 
   void _showMasterListDialog() {
-    final currentAssigned = _orderData['assigned_to']?.toString();
+    final rawCurrentAssigned = (_orderData['assigned_to'] ?? '').toString().trim();
+    final currentAssigned = rawCurrentAssigned.isNotEmpty
+        ? (normalizeTmPhone(rawCurrentAssigned) ?? rawCurrentAssigned)
+        : '';
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -1964,9 +1985,10 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                 itemCount: docs.length,
                 itemBuilder: (context, i) {
                   final emp = docs[i].data() as Map<String, dynamic>;
-                  final empPhone = docs[i].id;
+                  final empPhone = normalizeTmPhone(docs[i].id) ?? docs[i].id.trim();
                   final empName = (emp['name'] ?? 'Мастер').toString();
-                  final isCurrent = empPhone == currentAssigned;
+                  final isCurrent =
+                      currentAssigned.isNotEmpty && empPhone == currentAssigned;
                   return ListTile(
                     leading: CircleAvatar(
                       backgroundColor: isCurrent ? Colors.green : null,
@@ -1997,37 +2019,65 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     );
   }
 
-  /// Назначение (или переназначение) мастера БЕЗ lock-экрана:
-  /// заказ сразу переходит в `in_progress`, Render-воркер шлёт push мастеру и клиенту.
+  /// Назначение (или переназначение) мастера:
+  /// - Для заказов из магазина (`_isStoreOrder`) записывает ТОЛЬКО `assigned_to` / `assigned_name`
+  ///   (НЕ меняет статус и НЕ шлёт пуш клиенту; мастер получает персональный пуш о назначении).
+  /// - Для обычных заявок на услуги сразу переводит заказ в `in_progress`.
   Future<void> _assignMasterToOrder(String empPhone, String empName) async {
     if (!_canManageOrders) return;
+    final normalizedEmpPhone = normalizeTmPhone(empPhone) ?? empPhone.trim();
     setState(() => _isLoading = true);
     try {
-      await FirebaseFirestore.instance
-          .collection('orders')
-          .doc(widget.orderId)
-          .update({
-        'assigned_to': empPhone,
-        'assigned_name': empName,
-        'master_accepted': true,
-        'status': 'in_progress',
-        'accepted_at': FieldValue.serverTimestamp(),
-        'has_unread_update': true,
-      });
-
-      if (mounted) {
-        setState(() {
-          _orderData['assigned_to'] = empPhone;
-          _orderData['assigned_name'] = empName;
-          _orderData['master_accepted'] = true;
-          _orderData['status'] = 'in_progress';
+      if (_isStoreOrder) {
+        await FirebaseFirestore.instance
+            .collection('orders')
+            .doc(widget.orderId)
+            .update({
+          'assigned_to': normalizedEmpPhone,
+          'assigned_name': empName,
         });
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Мастер $empName назначен — заказ в работе!'),
-            backgroundColor: Colors.green,
-          ),
-        );
+
+        if (mounted) {
+          setState(() {
+            _orderData['assigned_to'] = normalizedEmpPhone;
+            _orderData['assigned_name'] = empName;
+          });
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                'Мастер $empName назначен (доставка / установка). Клиенту уведомление не отправлялось.',
+              ),
+              backgroundColor: Colors.green,
+            ),
+          );
+        }
+      } else {
+        await FirebaseFirestore.instance
+            .collection('orders')
+            .doc(widget.orderId)
+            .update({
+          'assigned_to': normalizedEmpPhone,
+          'assigned_name': empName,
+          'master_accepted': true,
+          'status': 'in_progress',
+          'accepted_at': FieldValue.serverTimestamp(),
+          'has_unread_update': true,
+        });
+
+        if (mounted) {
+          setState(() {
+            _orderData['assigned_to'] = normalizedEmpPhone;
+            _orderData['assigned_name'] = empName;
+            _orderData['master_accepted'] = true;
+            _orderData['status'] = 'in_progress';
+          });
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Мастер $empName назначен — заказ в работе!'),
+              backgroundColor: Colors.green,
+            ),
+          );
+        }
       }
     } catch (e) {
       if (mounted) {
@@ -2231,8 +2281,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     String? cancelReason,
     String? cancelSum,
   }) async {
-    final bool canComplete =
-        _isStoreOrder ? _canManageOrders : _canActOnOrder;
+    final bool canComplete = _canActOnOrder;
     if (!canComplete) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -4178,9 +4227,11 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                           // 6. Фото поломки от клиента (Google Drive)
                           _buildOrderPhotoSection(isDark),
 
-                          // 7. Назначенный мастер (+ Переназначить для админа/менеджера) — только для НЕ-магазинных заказов
-                          if (!_isStoreOrder &&
-                              _orderData['assigned_name'] != null) ...[
+                          // 7. Назначенный мастер (+ Переназначить для админа/менеджера) — для услуг и заказов магазина
+                          if ((_orderData['assigned_name'] ?? '')
+                              .toString()
+                              .trim()
+                              .isNotEmpty) ...[
                             const SizedBox(height: 12),
                             Container(
                               padding: const EdgeInsets.symmetric(
@@ -4194,17 +4245,35 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                               child: Row(
                                 children: [
                                   Icon(
-                                    Icons.engineering,
+                                    _isStoreOrder
+                                        ? Icons.local_shipping_outlined
+                                        : Icons.engineering,
                                     color: context.appColors.textSecondary,
                                   ),
                                   const SizedBox(width: 8),
                                   Expanded(
-                                    child: Text(
-                                      'Мастер: ${_orderData['assigned_name']}',
-                                      style: TextStyle(
-                                        fontWeight: FontWeight.bold,
-                                        color: context.appColors.textPrimary,
-                                      ),
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          'Мастер: ${_orderData['assigned_name']}',
+                                          style: TextStyle(
+                                            fontWeight: FontWeight.bold,
+                                            color:
+                                                context.appColors.textPrimary,
+                                          ),
+                                        ),
+                                        if (_isStoreOrder)
+                                          Text(
+                                            'Доставка / установка',
+                                            style: TextStyle(
+                                              fontSize: 11.5,
+                                              color: context
+                                                  .appColors.textSecondary,
+                                            ),
+                                          ),
+                                      ],
                                     ),
                                   ),
                                   if (isActiveOrder && _canManageOrders)
@@ -4232,8 +4301,58 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                   _buildActiveReminderBanner(),
 
                   // --- ДЕЙСТВИЯ В ЗАКАЗЕ ---
-                  // Для магазина: ТОЛЬКО подтверждение сборки в new (БЕЗ выбора мастера и БЕЗ Торга на ВСЕХ этапах!)
+                  // Для магазина строго разделяем 2 действия:
+                  // 1) «Назначить мастера» (доставка / установка) — меняет ТОЛЬКО assigned_to/assigned_name, БЕЗ пуша клиенту;
+                  // 2) «Подтвердить и начать сборку» — переводит в in_progress и шлёт клиенту 1 уведомление.
                   if (_isStoreOrder) ...[
+                    if (isActiveOrder &&
+                        (_orderData['assigned_to'] ?? '')
+                            .toString()
+                            .trim()
+                            .isEmpty &&
+                        _canManageOrders) ...[
+                      const SizedBox(height: 16),
+                      OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(
+                            vertical: 14,
+                            horizontal: 14,
+                          ),
+                          side: BorderSide(
+                            color: context.appColors.border,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        onPressed: () =>
+                            _showAssignMasterSheet(isReassign: false),
+                        icon: Icon(
+                          Icons.person_add_alt_1,
+                          color: context.appColors.accentText,
+                        ),
+                        label: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'НАЗНАЧИТЬ МАСТЕРА',
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                color: context.appColors.textPrimary,
+                              ),
+                            ),
+                            Text(
+                              'доставка / установка (без уведомления клиенту)',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: context.appColors.textSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 16),
                     if (status == 'new' && _canManageOrders)
                       ElevatedButton.icon(
@@ -4652,10 +4771,10 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                   ),
 
                   // ВСТРОЕННЫЕ ЧЕКБОКСЫ ЗАКРЫТИЯ ЗАКАЗА
-                  // Для магазина — доступно сразу в in_progress (без требования assigned_to, но с правами _canManageOrders)
+                  // Для магазина — доступно в in_progress Владельцу/менеджеру и назначенному мастеру
                   if (status == 'in_progress' &&
                       (_isStoreOrder
-                          ? _canManageOrders
+                          ? _canActOnOrder
                           : (_orderData['assigned_to'] != null &&
                               _canActOnOrder))) ...[
                     const SizedBox(height: 32),
@@ -5302,10 +5421,19 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                       final bool isCash = CashPaymentMethod.isCash(
                                         _closingPaymentMethod,
                                       );
-                                      final String assignedPhone =
+                                      final String rawAssignedPhone =
                                           (_orderData['assigned_to'] ?? '')
                                               .toString()
                                               .trim();
+                                      final String assignedPhone =
+                                          rawAssignedPhone.isNotEmpty
+                                              ? (normalizeTmPhone(
+                                                      rawAssignedPhone) ??
+                                                  rawAssignedPhone)
+                                              : '';
+                                      final String myNorm =
+                                          normalizeTmPhone(_myPhone ?? '') ??
+                                              (_myPhone ?? '').trim();
                                       final String assignedName =
                                           (_orderData['assigned_name'] ??
                                                   'Мастер')
@@ -5313,11 +5441,9 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                               .trim();
                                       final bool canToggleMasterWallet =
                                           _isOfficeCash &&
-                                              !_isStoreOrder &&
                                               isCash &&
                                               assignedPhone.isNotEmpty &&
-                                              assignedPhone !=
-                                                  (_myPhone ?? '').trim();
+                                              assignedPhone != myNorm;
 
                                       String cashHint;
                                       if (!isCash) {
