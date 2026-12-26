@@ -3,6 +3,7 @@ import '../widgets/responsive_layout.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/services.dart';
+import '../utils/order_number_helper.dart';
 import '../utils/phone_helper.dart';
 
 class OfflineOrderScreen extends StatefulWidget {
@@ -19,12 +20,14 @@ class _OfflineOrderScreenState extends State<OfflineOrderScreen> {
   final TextEditingController _addressController = TextEditingController();
   final TextEditingController _issueController = TextEditingController();
 
-  static const String _defaultCategory = 'Компьютерная техника';
+  static const String _fallbackDefaultCategory = 'Компьютерная техника';
 
   bool _isLoading = false;
-  List<String> _categories = [_defaultCategory];
+  bool _showCategories = false;
+  String _defaultCategoryName = _fallbackDefaultCategory;
+  List<String> _categories = [_fallbackDefaultCategory];
   Map<String, List<String>> _subCategoriesByDir = {};
-  String _selectedCategory = _defaultCategory;
+  String _selectedCategory = _fallbackDefaultCategory;
   String? _selectedSubCategory;
 
   // Переменные для умного поиска клиента по номеру
@@ -44,13 +47,22 @@ class _OfflineOrderScreenState extends State<OfflineOrderScreen> {
           .collection('settings')
           .doc('categories_v2')
           .get();
-      if (!doc.exists || doc.data() == null) return;
+      if (!doc.exists || doc.data() == null || !mounted) return;
 
       final raw = doc.data()!;
+      final bool showCats = raw['show_categories'] == true;
+      final String rawDefault =
+          (raw['default_category'] ?? '').toString().trim();
+      final String resolvedDefault =
+          rawDefault.isNotEmpty ? rawDefault : _fallbackDefaultCategory;
+
       final Map<String, List<String>> parsed = {};
       raw.forEach((key, value) {
         final cleanKey = key.trim();
-        if (cleanKey.isNotEmpty && value is List) {
+        if (cleanKey.isNotEmpty &&
+            cleanKey != 'show_categories' &&
+            cleanKey != 'default_category' &&
+            value is List) {
           final subs = value
               .map((e) => e.toString().trim())
               .where((e) => e.isNotEmpty)
@@ -60,18 +72,25 @@ class _OfflineOrderScreenState extends State<OfflineOrderScreen> {
         }
       });
 
-      if (parsed.isEmpty || !mounted) return;
-      final dirs = parsed.keys.toList()..sort();
+      final List<String> dirs = parsed.keys.toList()..sort();
+      if (dirs.isEmpty) {
+        dirs.add(resolvedDefault);
+      } else if (dirs.contains(resolvedDefault)) {
+        dirs.remove(resolvedDefault);
+        dirs.insert(0, resolvedDefault);
+      }
+
       setState(() {
+        _showCategories = showCats;
+        _defaultCategoryName = resolvedDefault;
         _categories = dirs;
         _subCategoriesByDir = parsed;
-        if (!_categories.contains(_selectedCategory)) {
-          _selectedCategory = _categories.first;
-          _selectedSubCategory = null;
-        }
+        _selectedCategory =
+            dirs.contains(resolvedDefault) ? resolvedDefault : dirs.first;
+        _selectedSubCategory = null;
       });
     } catch (_) {
-      // При ошибке сети остаётся базовая категория по умолчанию
+      // При ошибке сети выбор категорий скрыт, используется категория по умолчанию
     }
   }
 
@@ -148,25 +167,56 @@ class _OfflineOrderScreenState extends State<OfflineOrderScreen> {
     String problemDesc = _issueController.text.trim();
 
     try {
-      final String effectiveDeviceType =
-          (_selectedSubCategory != null && _selectedSubCategory!.isNotEmpty)
-              ? '$_selectedCategory • $_selectedSubCategory'
-              : _selectedCategory;
+      final String fallbackCat = _defaultCategoryName.trim().isNotEmpty
+          ? _defaultCategoryName.trim()
+          : 'Общая заявка';
+      final String effectiveCategory =
+          _showCategories ? _selectedCategory : fallbackCat;
+      final String effectiveDeviceType = (_showCategories &&
+              _selectedSubCategory != null &&
+              _selectedSubCategory!.isNotEmpty)
+          ? '$effectiveCategory • $_selectedSubCategory'
+          : effectiveCategory;
 
-      // 1. Создаем сам заказ
-      await FirebaseFirestore.instance.collection('orders').add({
-        'client_name': clientName,
-        'phone': finalPhone,
-        if (clientAddress.isNotEmpty) 'address': clientAddress,
-        'category': _selectedCategory,
-        'device_type': effectiveDeviceType,
-        'problem': problemDesc,
-        'status': 'new',
-        'created_at': FieldValue.serverTimestamp(),
-        'source': 'Оффлайн',
-        'is_offline': true,
-        'has_unread_update': false,
-        'has_debt': false,
+      // 1. Создаем сам заказ в транзакции со сквозным order_number и doc_number
+      final db = FirebaseFirestore.instance;
+      final orderRef = db.collection('orders').doc();
+      final counterRef = db.collection('settings').doc('counters');
+      final int existingOrdersCount = await countExistingOrders(db);
+
+      await db.runTransaction((tx) async {
+        final counterSnap = await tx.get(counterRef);
+        final int nextOrderNumber = computeNextOrderNumber(
+          counterSnap.data(),
+          existingOrdersCount,
+        );
+        final String docNumber =
+            formatOrderDocNumber(nextOrderNumber, DateTime.now());
+
+        tx.set(
+          counterRef,
+          {
+            'order_seq': nextOrderNumber,
+            'updated_at': FieldValue.serverTimestamp(),
+          },
+          SetOptions(merge: true),
+        );
+        tx.set(orderRef, {
+          'order_number': nextOrderNumber,
+          'doc_number': docNumber,
+          'client_name': clientName,
+          'phone': finalPhone,
+          if (clientAddress.isNotEmpty) 'address': clientAddress,
+          'category': effectiveCategory,
+          'device_type': effectiveDeviceType,
+          'problem': problemDesc,
+          'status': 'new',
+          'created_at': FieldValue.serverTimestamp(),
+          'source': 'Оффлайн',
+          'is_offline': true,
+          'has_unread_update': false,
+          'has_debt': false,
+        });
       });
 
       // 2. Проверяем, есть ли такой клиент в базе (по doc(phone) и по полю phone)
@@ -368,63 +418,64 @@ class _OfflineOrderScreenState extends State<OfflineOrderScreen> {
                       ),
                     ),
 
-                    const SizedBox(height: 16),
-
-                    // --- 2.7. КАТЕГОРИЯ ЗАЯВКИ (из settings/categories_v2) ---
-                    DropdownButtonFormField<String>(
-                      value: _categories.contains(_selectedCategory)
-                          ? _selectedCategory
-                          : _categories.first,
-                      decoration: InputDecoration(
-                        labelText: 'Категория заявки',
-                        prefixIcon: Icon(Icons.category_outlined,
-                            color: context.appColors.textSecondary),
-                        filled: true,
-                      ),
-                      items: _categories
-                          .map((cat) => DropdownMenuItem(
-                                value: cat,
-                                child: Text(cat),
-                              ))
-                          .toList(),
-                      onChanged: (val) {
-                        if (val == null) return;
-                        setState(() {
-                          _selectedCategory = val;
-                          _selectedSubCategory = null;
-                        });
-                      },
-                    ),
-                    if ((_subCategoriesByDir[_selectedCategory] ?? const [])
-                        .isNotEmpty) ...[
-                      const SizedBox(height: 12),
-                      DropdownButtonFormField<String?>(
-                        value: (_subCategoriesByDir[_selectedCategory] ??
-                                    const [])
-                                .contains(_selectedSubCategory)
-                            ? _selectedSubCategory
-                            : null,
+                    // --- 2.7. КАТЕГОРИЯ ЗАЯВКИ (только если включено show_categories в settings/categories_v2) ---
+                    if (_showCategories) ...[
+                      const SizedBox(height: 16),
+                      DropdownButtonFormField<String>(
+                        value: _categories.contains(_selectedCategory)
+                            ? _selectedCategory
+                            : _categories.first,
                         decoration: InputDecoration(
-                          labelText: 'Устройство / тип (необязательно)',
-                          prefixIcon: Icon(Icons.devices_other_outlined,
+                          labelText: 'Категория заявки',
+                          prefixIcon: Icon(Icons.category_outlined,
                               color: context.appColors.textSecondary),
                           filled: true,
                         ),
-                        items: [
-                          const DropdownMenuItem<String?>(
-                            value: null,
-                            child: Text('Не уточнять'),
-                          ),
-                          ...(_subCategoriesByDir[_selectedCategory] ??
-                                  const [])
-                              .map((sub) => DropdownMenuItem<String?>(
-                                    value: sub,
-                                    child: Text(sub),
-                                  )),
-                        ],
-                        onChanged: (val) =>
-                            setState(() => _selectedSubCategory = val),
+                        items: _categories
+                            .map((cat) => DropdownMenuItem(
+                                  value: cat,
+                                  child: Text(cat),
+                                ))
+                            .toList(),
+                        onChanged: (val) {
+                          if (val == null) return;
+                          setState(() {
+                            _selectedCategory = val;
+                            _selectedSubCategory = null;
+                          });
+                        },
                       ),
+                      if ((_subCategoriesByDir[_selectedCategory] ?? const [])
+                          .isNotEmpty) ...[
+                        const SizedBox(height: 12),
+                        DropdownButtonFormField<String?>(
+                          value: (_subCategoriesByDir[_selectedCategory] ??
+                                      const [])
+                                  .contains(_selectedSubCategory)
+                              ? _selectedSubCategory
+                              : null,
+                          decoration: InputDecoration(
+                            labelText: 'Устройство / тип (необязательно)',
+                            prefixIcon: Icon(Icons.devices_other_outlined,
+                                color: context.appColors.textSecondary),
+                            filled: true,
+                          ),
+                          items: [
+                            const DropdownMenuItem<String?>(
+                              value: null,
+                              child: Text('Не уточнять'),
+                            ),
+                            ...(_subCategoriesByDir[_selectedCategory] ??
+                                    const [])
+                                .map((sub) => DropdownMenuItem<String?>(
+                                      value: sub,
+                                      child: Text(sub),
+                                    )),
+                          ],
+                          onChanged: (val) =>
+                              setState(() => _selectedSubCategory = val),
+                        ),
+                      ],
                     ],
 
                     const SizedBox(height: 24),

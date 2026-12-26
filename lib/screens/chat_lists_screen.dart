@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -27,9 +28,16 @@ class _ChatsHubScreenState extends State<ChatsHubScreen>
   List<dynamic> _myPermissions = [];
   bool _isLoadingUser = true;
   TabController? _tabController;
+  StreamSubscription<QuerySnapshot>? _ordersSub;
+  Map<String, Set<String>> _activeMastersByClient = {};
 
-  bool get _canSeeClientChats =>
-      _myRole == 'Владелец' || _myPermissions.contains('manage_clients');
+  bool get _canShowClientChatsTab =>
+      _myRole == 'Владелец' ||
+      _myPermissions.contains('manage_clients') ||
+      hasAssignedActiveOrderForEmployee(
+        employeePhone: _myNormalizedPhone,
+        activeMastersByClient: _activeMastersByClient,
+      );
 
   bool get _canDeleteChats =>
       _myRole == 'Владелец' || _myRole == 'Администратор';
@@ -41,16 +49,32 @@ class _ChatsHubScreenState extends State<ChatsHubScreen>
   void initState() {
     super.initState();
     _loadMyData();
+    _startOrdersListener();
   }
 
   @override
   void dispose() {
+    _ordersSub?.cancel();
     _tabController?.dispose();
     super.dispose();
   }
 
-  void _initTabControllerIfNeeded() {
-    if (_canSeeClientChats) {
+  void _startOrdersListener() {
+    _ordersSub = FirebaseFirestore.instance
+        .collection('orders')
+        .snapshots()
+        .listen((snap) {
+      if (!mounted) return;
+      final nextMap = buildActiveClientMastersMap(snap.docs);
+      setState(() {
+        _activeMastersByClient = nextMap;
+        _syncTabController();
+      });
+    }, onError: (_) {});
+  }
+
+  void _syncTabController() {
+    if (_canShowClientChatsTab) {
       if (_tabController == null) {
         final idx = widget.initialTab.clamp(0, 1);
         _tabController = TabController(
@@ -92,14 +116,14 @@ class _ChatsHubScreenState extends State<ChatsHubScreen>
           _myRole = role;
           _myPermissions = perms;
           _isLoadingUser = false;
-          _initTabControllerIfNeeded();
+          _syncTabController();
         });
       }
     } catch (_) {
       if (mounted) {
         setState(() {
           _isLoadingUser = false;
-          _initTabControllerIfNeeded();
+          _syncTabController();
         });
       }
     }
@@ -534,7 +558,18 @@ class _ChatsHubScreenState extends State<ChatsHubScreen>
     final c = context.appColors;
     final rooms = allRooms.where((doc) {
       final data = doc.data() as Map<String, dynamic>;
-      return data['type'] == 'private' || doc.id.startsWith('private_');
+      final isPrivate =
+          data['type'] == 'private' || doc.id.startsWith('private_');
+      if (!isPrivate) return false;
+      final clientPhone = extractClientPhoneFromRoom(data, roomId: doc.id);
+      if (clientPhone.isEmpty) return _myRole == 'Владелец';
+      return canEmployeeSeeClientChat(
+        role: _myRole,
+        permissions: _myPermissions,
+        employeePhone: _myNormalizedPhone,
+        clientPhone: clientPhone,
+        activeMastersByClient: _activeMastersByClient,
+      );
     }).toList();
 
     if (rooms.isEmpty) {
@@ -584,17 +619,8 @@ class _ChatsHubScreenState extends State<ChatsHubScreen>
         itemBuilder: (context, i) {
           final roomDoc = rooms[i];
           final data = roomDoc.data() as Map<String, dynamic>;
-          final participants = data['participants'] as List<dynamic>? ?? [];
-          String clientPhone = (data['client_phone'] ?? '').toString().trim();
-          if (clientPhone.isEmpty && participants.isNotEmpty) {
-            clientPhone = participants
-                .firstWhere(
-                  (p) => p.toString() != 'admin' && p.toString() != _myPhone,
-                  orElse: () => participants.last,
-                )
-                .toString()
-                .trim();
-          }
+          final String clientPhone =
+              extractClientPhoneFromRoom(data, roomId: roomDoc.id);
 
           final int unreadCount = (data['unread_count'] as num?)?.toInt() ?? 0;
           final String lastSender = (data['last_sender'] ?? '').toString();
@@ -1060,19 +1086,19 @@ class _ChatsHubScreenState extends State<ChatsHubScreen>
       if (data['type'] != 'private' && !doc.id.startsWith('private_')) continue;
       final cnt = (data['unread_count'] as num?)?.toInt() ?? 0;
       if (cnt <= 0) continue;
+      final clientPhone = extractClientPhoneFromRoom(data, roomId: doc.id);
+      if (clientPhone.isEmpty) continue;
+      if (!canEmployeeSeeClientChat(
+        role: _myRole,
+        permissions: _myPermissions,
+        employeePhone: _myNormalizedPhone,
+        clientPhone: clientPhone,
+        activeMastersByClient: _activeMastersByClient,
+      )) {
+        continue;
+      }
       final lastSender = (data['last_sender'] ?? '').toString();
-      final participants = (data['participants'] as List<dynamic>? ?? [])
-          .map((e) => e.toString())
-          .toList();
-      final clientPhone = (data['client_phone'] ?? '').toString().trim().isNotEmpty
-          ? (data['client_phone'] ?? '').toString().trim()
-          : participants.firstWhere(
-              (p) => p != 'admin' && p != _myPhone,
-              orElse: () => '',
-            );
-      if (clientPhone.isNotEmpty &&
-          (normalizeTmPhone(lastSender) ?? lastSender) ==
-              (normalizeTmPhone(clientPhone) ?? clientPhone)) {
+      if ((normalizeTmPhone(lastSender) ?? lastSender) == clientPhone) {
         total += cnt;
       }
     }
@@ -1144,7 +1170,7 @@ class _ChatsHubScreenState extends State<ChatsHubScreen>
       );
     }
 
-    final bool showTabs = _canSeeClientChats && _tabController != null;
+    final bool showTabs = _canShowClientChatsTab && _tabController != null;
     final bool isOnTeamTab = !showTabs || _tabController!.index == 1;
 
     return StreamBuilder<QuerySnapshot>(

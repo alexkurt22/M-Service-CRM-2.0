@@ -10,6 +10,7 @@ import '../services/windows_desktop_service.dart';
 import '../theme/app_theme.dart';
 import '../theme/brand_config.dart';
 import '../widgets/responsive_layout.dart';
+import 'admin_notes_screen.dart';
 import 'bonus_distribution_screen.dart';
 import 'categories_management_screen.dart';
 import 'employees_management_screen.dart';
@@ -959,39 +960,53 @@ class _SettingsScreenState extends State<SettingsScreen> {
     ];
   }
 
-  List<Widget> _buildOrdersAndReferencesContent() {
+  List<Widget> _buildOrdersAndReferencesContent({required bool isAdmin}) {
     final c = context.appColors;
     return [
       _buildNavRow(
-        icon: Icons.category_outlined,
+        icon: Icons.menu_book_outlined,
         iconColor: c.accentText,
-        title: 'Категории заявок',
-        subtitle: 'Справочник settings/categories_v2 и направления ремонта',
+        title: 'База знаний',
+        subtitle: 'Внутренние заметки, инструкции и шпаргалки сервиса',
         onTap: () => Navigator.push(
           context,
-          MaterialPageRoute(builder: (_) => const CategoriesManagementScreen()),
+          MaterialPageRoute(builder: (_) => const AdminNotesScreen()),
         ),
       ),
-      _buildNavRow(
-        icon: Icons.people_alt_outlined,
-        iconColor: c.accentText,
-        title: 'Сотрудники и доступы',
-        subtitle: 'Модерация заявок, роли и права RBAC',
-        onTap: () => Navigator.push(
-          context,
-          MaterialPageRoute(builder: (_) => const EmployeesManagementScreen()),
+      if (isAdmin) ...[
+        _buildNavRow(
+          icon: Icons.category_outlined,
+          iconColor: c.accentText,
+          title: 'Категории заявок',
+          subtitle: 'Справочник settings/categories_v2 и направления ремонта',
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute(
+                builder: (_) => const CategoriesManagementScreen()),
+          ),
         ),
-      ),
-      _buildNavRow(
-        icon: Icons.forum_outlined,
-        iconColor: c.accentText,
-        title: 'Модерация отзывов',
-        subtitle: 'Проверка и публикация оценок клиентов',
-        onTap: () => Navigator.push(
-          context,
-          MaterialPageRoute(builder: (_) => const ReviewsManagementScreen()),
+        _buildNavRow(
+          icon: Icons.people_alt_outlined,
+          iconColor: c.accentText,
+          title: 'Сотрудники и доступы',
+          subtitle: 'Модерация заявок, роли и права RBAC',
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute(
+                builder: (_) => const EmployeesManagementScreen()),
+          ),
         ),
-      ),
+        _buildNavRow(
+          icon: Icons.forum_outlined,
+          iconColor: c.accentText,
+          title: 'Модерация отзывов',
+          subtitle: 'Проверка и публикация оценок клиентов',
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => const ReviewsManagementScreen()),
+          ),
+        ),
+      ],
     ];
   }
 
@@ -1355,16 +1370,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         children: _buildLoyaltyContent(),
                       ),
 
-                    // 3. ЗАКАЗЫ И СПРАВОЧНИКИ (только для ролей с правами)
-                    if (isAdmin)
-                      _buildCategoryCard(
-                        icon: Icons.tune_rounded,
-                        iconColor: c.accentText,
-                        title: 'Заказы и справочники',
-                        subtitle:
-                            'Категории заявок, сотрудники и модерация отзывов',
-                        children: _buildOrdersAndReferencesContent(),
-                      ),
+                    // 3. ЗАКАЗЫ И СПРАВОЧНИКИ (База знаний видна всем; остальное — строго по RBAC)
+                    _buildCategoryCard(
+                      icon: isAdmin
+                          ? Icons.tune_rounded
+                          : Icons.menu_book_outlined,
+                      iconColor: c.accentText,
+                      title: isAdmin
+                          ? 'Заказы и справочники'
+                          : 'База знаний',
+                      subtitle: isAdmin
+                          ? 'База знаний, категории заявок, сотрудники и отзывы'
+                          : 'Внутренние заметки и инструкции для работы',
+                      initiallyExpanded: !isAdmin,
+                      children:
+                          _buildOrdersAndReferencesContent(isAdmin: isAdmin),
+                    ),
 
                     // 4. УВЕДОМЛЕНИЯ И WINDOWS DESKTOP
                     if (showNotificationsCategory)

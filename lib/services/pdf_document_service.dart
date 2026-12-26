@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
@@ -8,6 +9,8 @@ import 'package:printing/printing.dart';
 import '../theme/app_theme.dart';
 import '../theme/brand_config.dart';
 import '../utils/debt_helper.dart';
+import '../utils/order_number_helper.dart';
+import '../utils/phone_helper.dart';
 import '../utils/store_helper.dart';
 import '../utils/warranty_helper.dart';
 import '../widgets/responsive_layout.dart';
@@ -134,53 +137,112 @@ class PdfDocumentService {
     return _assetsCache!;
   }
 
-  /// Гарантирует короткий последовательный номер документа (`MS-YYYY-000001`).
-  /// Если у заказа уже есть `doc_number`, возвращает его без повторного инкремента.
+  static const String kBlankClientNameLine = '____________________________';
+
+  /// Возвращает дату документа для суффикса `{ММ}-{ГГ}`:
+  /// для завершённого заказа — по `completed_at`, иначе по `created_at` (или текущую дату).
+  static DateTime _resolveOrderDocDate(Map<String, dynamic> data) {
+    final status = (data['status'] ?? '').toString().trim();
+    if (status == 'completed' && data['completed_at'] is Timestamp) {
+      return (data['completed_at'] as Timestamp).toDate();
+    }
+    if (data['created_at'] is Timestamp) {
+      return (data['created_at'] as Timestamp).toDate();
+    }
+    return DateTime.now();
+  }
+
+  /// Гарантирует честный сквозной номер заказа `order_number` и документа `MS-{номер}-{ММ}-{ГГ}`.
+  /// - Если у заказа уже есть `doc_number` — возвращает его без перезаписи.
+  /// - Если у заказа есть `order_number`, но нет `doc_number` — форматирует и сохраняет.
+  /// - Для старых заказов без `order_number` определяет реальный порядковый номер
+  ///   по хронологии `created_at` среди всех заказов в `orders` (от самого старого к новому),
+  ///   фиксирует `order_number` + `doc_number` в документе заказа и гарантирует
+  ///   `settings/counters.order_seq >= общему числу заказов`.
   static Future<String> ensureOrderDocNumber({
     required String orderId,
     required Map<String, dynamic> orderData,
   }) async {
-    final existing = (orderData['doc_number'] ?? '').toString().trim();
-    if (existing.isNotEmpty) return existing;
+    final existingDocNum = (orderData['doc_number'] ?? '').toString().trim();
+    if (existingDocNum.isNotEmpty) return existingDocNum;
 
     final db = FirebaseFirestore.instance;
     final orderRef = db.collection('orders').doc(orderId);
     final counterRef = db.collection('settings').doc('counters');
-    final int currentYear = DateTime.now().year;
 
     try {
+      int existingOrderNum =
+          ((orderData['order_number'] ?? 0) as num?)?.toInt() ?? 0;
+      int chronologicalRank = existingOrderNum;
+      int totalOrdersCount = 0;
+
+      if (existingOrderNum <= 0) {
+        // Определяем реальный хронологический порядковый номер по created_at (0 составных индексов)
+        final allOrdersSnap = await db.collection('orders').get();
+        final allDocs = allOrdersSnap.docs.toList();
+        totalOrdersCount = allDocs.length;
+
+        allDocs.sort((a, b) {
+          final aTs = a.data()['created_at'] as Timestamp?;
+          final bTs = b.data()['created_at'] as Timestamp?;
+          if (aTs != null && bTs != null) {
+            final cmp = aTs.compareTo(bTs);
+            if (cmp != 0) return cmp;
+          } else if (aTs != null) {
+            return -1;
+          } else if (bTs != null) {
+            return 1;
+          }
+          return a.id.compareTo(b.id);
+        });
+
+        final idx = allDocs.indexWhere((d) => d.id == orderId);
+        chronologicalRank = idx >= 0 ? (idx + 1) : math.max(1, totalOrdersCount);
+      }
+
       return await db.runTransaction<String>((tx) async {
         // Все чтения строго ДО любых записей
         final orderSnap = await tx.get(orderRef);
         final counterSnap = await tx.get(counterRef);
 
-        final freshOrder = orderSnap.data();
-        final freshExisting =
-            (freshOrder?['doc_number'] ?? '').toString().trim();
-        if (freshExisting.isNotEmpty) {
-          return freshExisting;
+        final freshOrder = orderSnap.data() ?? orderData;
+        final freshExistingDoc =
+            (freshOrder['doc_number'] ?? '').toString().trim();
+        if (freshExistingDoc.isNotEmpty) {
+          return freshExistingDoc;
         }
 
-        final counterData = counterSnap.data() ?? <String, dynamic>{};
-        final int storedYear = (counterData['pdf_year'] as num?)?.toInt() ?? 0;
-        final int storedSeq = (counterData['pdf_seq'] as num?)?.toInt() ?? 0;
-        final int nextSeq = (storedYear == currentYear) ? (storedSeq + 1) : 1;
+        final int freshOrderNum =
+            ((freshOrder['order_number'] ?? 0) as num?)?.toInt() ?? 0;
+        final int finalOrderNum =
+            freshOrderNum > 0 ? freshOrderNum : chronologicalRank;
 
+        final DateTime docDate = _resolveOrderDocDate(freshOrder);
         final String assignedNumber =
-            'MS-$currentYear-${nextSeq.toString().padLeft(6, '0')}';
+            formatOrderDocNumber(finalOrderNum, docDate);
+
+        final counterData = counterSnap.data() ?? <String, dynamic>{};
+        final int storedOrderSeq =
+            (counterData['order_seq'] as num?)?.toInt() ?? 0;
+        final int nextSafeOrderSeq = math.max(
+          math.max(storedOrderSeq, totalOrdersCount),
+          finalOrderNum,
+        );
 
         tx.set(
           counterRef,
           {
-            'pdf_year': currentYear,
-            'pdf_seq': nextSeq,
+            'order_seq': nextSafeOrderSeq,
             'updated_at': FieldValue.serverTimestamp(),
           },
           SetOptions(merge: true),
         );
 
         if (orderSnap.exists) {
-          tx.update(orderRef, {'doc_number': assignedNumber});
+          tx.update(orderRef, {
+            'order_number': finalOrderNum,
+            'doc_number': assignedNumber,
+          });
         }
 
         return assignedNumber;
@@ -190,6 +252,47 @@ class PdfDocumentService {
         'Не удалось присвоить номер документа (проверьте интернет или права доступа): $e',
       );
     }
+  }
+
+  /// Читает необязательные ФИО клиента для акта (`full_name`) из заказа или `clients/{phone}`.
+  /// Никогда не подставляет никнейм (`name` / `client_name`) — при пустом `full_name`
+  /// возвращает пустую строку, чтобы в PDF напечаталась чистая линия под ручку.
+  static Future<String> _resolveClientFullNameForPdf(
+    Map<String, dynamic> orderData,
+    String clientPhone,
+  ) async {
+    final fromOrder =
+        (orderData['client_full_name'] ?? orderData['full_name'] ?? '')
+            .toString()
+            .trim();
+    if (fromOrder.isNotEmpty) return fromOrder;
+
+    final rawPhone = clientPhone.trim();
+    if (rawPhone.isEmpty) return '';
+
+    try {
+      final normalized = normalizeTmPhone(rawPhone) ?? rawPhone;
+      final clients = FirebaseFirestore.instance.collection('clients');
+      final direct = await clients.doc(normalized).get();
+      if (direct.exists && direct.data() != null) {
+        final fn = (direct.data()!['full_name'] ?? '').toString().trim();
+        if (fn.isNotEmpty) return fn;
+      }
+      if (normalized != rawPhone) {
+        final alt = await clients.doc(rawPhone).get();
+        if (alt.exists && alt.data() != null) {
+          final fn = (alt.data()!['full_name'] ?? '').toString().trim();
+          if (fn.isNotEmpty) return fn;
+        }
+      }
+      final q =
+          await clients.where('phone', isEqualTo: normalized).limit(1).get();
+      if (q.docs.isNotEmpty) {
+        final fn = (q.docs.first.data()['full_name'] ?? '').toString().trim();
+        if (fn.isNotEmpty) return fn;
+      }
+    } catch (_) {}
+    return '';
   }
 
   /// Формирует безопасное имя PDF-файла для сохранения / отправки.
@@ -287,9 +390,12 @@ class PdfDocumentService {
           : options.documentDate,
     );
 
-    final String clientName =
-        (orderData['client_name'] ?? 'Клиент').toString().trim();
     final String clientPhone = (orderData['phone'] ?? '').toString().trim();
+    final String resolvedFullName =
+        await _resolveClientFullNameForPdf(orderData, clientPhone);
+    final String pdfClientFullName = resolvedFullName.isNotEmpty
+        ? resolvedFullName
+        : kBlankClientNameLine;
     final String address = effectiveAddress.trim().isNotEmpty
         ? effectiveAddress.trim()
         : (orderData['address'] ?? '').toString().trim();
@@ -550,9 +656,7 @@ class PdfDocumentService {
                     style: bodyBoldStyle,
                   ),
                   pw.Text(
-                    orgName.isNotEmpty
-                        ? orgName
-                        : (clientName.isNotEmpty ? clientName : clientPhone),
+                    orgName.isNotEmpty ? orgName : pdfClientFullName,
                     style: mutedStyle,
                   ),
                   pw.SizedBox(height: 24),
@@ -600,7 +704,7 @@ class PdfDocumentService {
         if (orgName.isNotEmpty) buildInfoRow('Организация', orgName),
         buildInfoRow(
           orgName.isNotEmpty ? 'Контактное лицо' : 'Покупатель',
-          clientName.isNotEmpty ? clientName : '—',
+          pdfClientFullName,
         ),
         buildInfoRow('Телефон', clientPhone.isNotEmpty ? clientPhone : '—'),
         buildInfoRow(
@@ -776,7 +880,7 @@ class PdfDocumentService {
         if (orgName.isNotEmpty) buildInfoRow('Организация', orgName),
         buildInfoRow(
           orgName.isNotEmpty ? 'Контактное лицо' : 'Заказчик',
-          clientName.isNotEmpty ? clientName : '—',
+          pdfClientFullName,
         ),
         buildInfoRow('Телефон', clientPhone.isNotEmpty ? clientPhone : '—'),
         if (address.isNotEmpty) buildInfoRow('Адрес', address),

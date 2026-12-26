@@ -10,7 +10,9 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import '../main.dart' show logWindowsError;
 import '../services/windows_desktop_service.dart';
 import '../theme/app_theme.dart';
+import '../utils/chat_helper.dart';
 import '../utils/debt_helper.dart';
+import '../utils/phone_helper.dart';
 import '../widgets/brand_widgets.dart';
 import '../widgets/responsive_layout.dart';
 import 'users_screen.dart';
@@ -22,7 +24,6 @@ import 'chat_lists_screen.dart';
 import 'statistics_screen.dart';
 import 'tasks_screen.dart';
 import 'bulk_push_screen.dart';
-import 'admin_notes_screen.dart';
 import 'content_manager_screen.dart';
 import 'store_management_screen.dart';
 import 'cash_register_screen.dart';
@@ -484,17 +485,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     onTap: () => _openFromSidebar(
                         context, isDrawer, const BulkPushScreen()),
                   ),
-                ListTile(
-                  leading:
-                      Icon(Icons.menu_book_outlined, color: c.textSecondary),
-                  title: Text('База знаний',
-                      style: TextStyle(
-                          fontSize: 14.5,
-                          fontWeight: FontWeight.w600,
-                          color: c.textPrimary)),
-                  onTap: () => _openFromSidebar(
-                      context, isDrawer, const AdminNotesScreen()),
-                ),
                 if (_hasPermission('manage_settings')) ...[
                   ListTile(
                     leading:
@@ -529,18 +519,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     onTap: () => _openFromSidebar(
                         context, isDrawer, const CompanyEditorScreen()),
                   ),
-                  ListTile(
-                    leading:
-                        Icon(Icons.settings_outlined, color: c.textSecondary),
-                    title: Text('Настройки',
-                        style: TextStyle(
-                            fontSize: 14.5,
-                            fontWeight: FontWeight.w600,
-                            color: c.textPrimary)),
-                    onTap: () => _openFromSidebar(
-                        context, isDrawer, const SettingsScreen()),
-                  ),
                 ],
+                ListTile(
+                  leading:
+                      Icon(Icons.settings_outlined, color: c.textSecondary),
+                  title: Text('Настройки',
+                      style: TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w600,
+                          color: c.textPrimary)),
+                  onTap: () => _openFromSidebar(
+                      context, isDrawer, const SettingsScreen()),
+                ),
               ],
             ),
           ),
@@ -746,6 +736,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
           0;
     }).length;
 
+    // Активные заказы с назначенными мастерами (для точной видимости клиентских чатов, 0 индексов)
+    final Map<String, Set<String>> activeMastersByClient =
+        buildActiveClientMastersMap(_ordersDocs);
+    final bool canOpenClientChats = _myRole == 'Владелец' ||
+        _hasPermission('manage_clients') ||
+        hasAssignedActiveOrderForEmployee(
+          employeePhone: _myPhone,
+          activeMastersByClient: activeMastersByClient,
+        );
+
     // Непрочитанные чаты из единой подписки _chatRoomDocs
     int unreadClientChats = 0;
     int unreadTeamChats = 0;
@@ -759,14 +759,21 @@ class _DashboardScreenState extends State<DashboardScreen> {
           .map((e) => e.toString())
           .toList();
 
-      if (data['type'] == 'private' && _hasPermission('manage_clients')) {
-        // Считаем непрочитанным только если последнее сообщение написал сам клиент
-        final clientPhone = participants.firstWhere(
-          (p) => p != 'admin' && p != _myPhone,
-          orElse: () => '',
-        );
-        if (clientPhone.isNotEmpty && lastSender == clientPhone) {
-          unreadClientChats += count;
+      if (data['type'] == 'private' || doc.id.startsWith('private_')) {
+        final clientPhone = extractClientPhoneFromRoom(data, roomId: doc.id);
+        if (clientPhone.isNotEmpty &&
+            canEmployeeSeeClientChat(
+              role: _myRole,
+              permissions: _myPermissions,
+              employeePhone: _myPhone,
+              clientPhone: clientPhone,
+              activeMastersByClient: activeMastersByClient,
+            )) {
+          final lastNorm =
+              normalizeTmPhone(lastSender ?? '') ?? (lastSender ?? '');
+          if (lastNorm == clientPhone) {
+            unreadClientChats += count;
+          }
         }
       }
       if (data['type'] == 'team' &&
@@ -1102,7 +1109,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         mainAxisAlignment: MainAxisAlignment.end,
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
-          if (_hasPermission('manage_clients'))
+          if (canOpenClientChats)
             Badge(
               isLabelVisible: unreadClientChats > 0,
               label: Text(

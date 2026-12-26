@@ -16,6 +16,7 @@ import '../services/pdf_document_service.dart';
 import '../utils/chat_helper.dart';
 import '../utils/debt_helper.dart';
 import '../utils/loyalty_helper.dart';
+import '../utils/order_number_helper.dart';
 import '../utils/store_helper.dart';
 import '../utils/warranty_helper.dart';
 import '../widgets/drive_media_widgets.dart';
@@ -100,6 +101,16 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
 
   bool get _canManageClients =>
       _myRole == 'Владелец' || _myPermissions.contains('manage_clients');
+
+  bool get _canOpenOrderClientChat {
+    if (_myRole == 'Владелец') return true;
+    final status = (_orderData['status'] ?? '').toString().trim();
+    final assigned = (_orderData['assigned_to'] ?? '').toString().trim();
+    if (kActiveChatOrderStatuses.contains(status) && assigned.isNotEmpty) {
+      return _isAssignedMaster;
+    }
+    return _canManageClients;
+  }
 
   bool get _canOpenStoreManagement =>
       _myRole == 'Владелец' || _myPermissions.contains('manage_settings');
@@ -2217,9 +2228,12 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     try {
       final db = FirebaseFirestore.instance;
       final orderRef = db.collection('orders').doc(widget.orderId);
+      final counterRef = db.collection('settings').doc('counters');
       final phone = (_orderData['phone'] ?? '').toString().trim();
       final DocumentReference? clientRef =
           phone.isNotEmpty ? db.collection('clients').doc(phone) : null;
+      final int existingOrdersCount =
+          (!isCanceled && isDelayed) ? await countExistingOrders(db) : 0;
 
       bool refundedOnCancel = false;
       int refundedAmount = 0;
@@ -2232,6 +2246,11 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
             (freshOrder['status'] ?? '').toString().trim();
         if (freshStatus == 'completed' || freshStatus == 'canceled') {
           throw Exception('Заказ уже завершён или отменён.');
+        }
+
+        DocumentSnapshot<Map<String, dynamic>>? counterSnap;
+        if (!isCanceled && isDelayed) {
+          counterSnap = await tx.get(counterRef);
         }
 
         final int existingBonusesUsed =
@@ -2296,6 +2315,15 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
           'completed_at': FieldValue.serverTimestamp(),
           'has_unread_update': !(!isTimely && isDelayed),
         };
+
+        // При завершении заказа обновляем суффикс {ММ}-{ГГ} в doc_number по дате завершения,
+        // строго сохраняя сам сквозной порядковый номер order_number.
+        final int currentOrderNumber =
+            ((freshOrder['order_number'] ?? 0) as num?)?.toInt() ?? 0;
+        if (isTimely && currentOrderNumber > 0) {
+          updates['doc_number'] =
+              formatOrderDocNumber(currentOrderNumber, DateTime.now());
+        }
 
         if (isTimely) {
           double totalPrice;
@@ -2458,11 +2486,19 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
           }
 
           final newOrderRef = db.collection('orders').doc();
+          final int nextOrderNumber = computeNextOrderNumber(
+            counterSnap?.data(),
+            existingOrdersCount,
+          );
+          final String nextDocNumber =
+              formatOrderDocNumber(nextOrderNumber, DateTime.now());
           final Map<String, dynamic> newOrderData;
 
           if (_isStoreOrder) {
             // Для перенесённого магазинного заказа сохраняем состав, сумму, бонусы и доставку
             newOrderData = {
+              'order_number': nextOrderNumber,
+              'doc_number': nextDocNumber,
               'client_name': _orderData['client_name'] ?? 'Без имени',
               'phone': _orderData['phone'] ?? '',
               if (_effectiveAddress.isNotEmpty) 'address': _effectiveAddress,
@@ -2495,6 +2531,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
           } else {
             // Для обычных заявок создаём чистую копию без старых полей Торга, цены, бонусов и долга
             newOrderData = {
+              'order_number': nextOrderNumber,
+              'doc_number': nextDocNumber,
               'client_name': _orderData['client_name'] ?? 'Без имени',
               'phone': _orderData['phone'] ?? '',
               if (_effectiveAddress.isNotEmpty) 'address': _effectiveAddress,
@@ -2514,6 +2552,14 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
             };
           }
 
+          tx.set(
+            counterRef,
+            {
+              'order_seq': nextOrderNumber,
+              'updated_at': FieldValue.serverTimestamp(),
+            },
+            SetOptions(merge: true),
+          );
           tx.set(newOrderRef, newOrderData);
         }
 
@@ -3534,7 +3580,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                   onPressed: () =>
                                       launchUrl(Uri.parse('sms:$phone')),
                                 ),
-                                if (_canManageClients)
+                                if (_canOpenOrderClientChat)
                                   IconButton(
                                     tooltip: 'Чат в приложении',
                                     icon: Icon(Icons.chat,
