@@ -13,6 +13,15 @@ class ShopCategoriesScreen extends StatefulWidget {
 }
 
 class _ShopCategoriesScreenState extends State<ShopCategoriesScreen> {
+  late final Stream<QuerySnapshot> _categoriesStream;
+
+  @override
+  void initState() {
+    super.initState();
+    _categoriesStream =
+        FirebaseFirestore.instance.collection('shop_categories').snapshots();
+  }
+
   Future<void> _showCategoryDialog({
     DocumentSnapshot? existing,
     required List<QueryDocumentSnapshot> rootCategories,
@@ -279,9 +288,7 @@ class _ShopCategoriesScreenState extends State<ShopCategoriesScreen> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
     return StreamBuilder<QuerySnapshot>(
-      stream: FirebaseFirestore.instance
-          .collection('shop_categories')
-          .snapshots(),
+      stream: _categoriesStream,
       builder: (context, snapshot) {
         final allDocs = snapshot.data?.docs.toList() ?? [];
         final rootDocs = allDocs.where((d) {

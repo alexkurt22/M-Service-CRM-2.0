@@ -25,6 +25,7 @@ class _EmployeesManagementScreenState extends State<EmployeesManagementScreen> {
   String _myRole = 'Сотрудник';
   List<dynamic> _myPermissions = [];
   bool _isLoadingMyRole = true;
+  late final Stream<QuerySnapshot> _employeesStream;
 
   bool get _isOwner => _myRole == 'Владелец';
 
@@ -46,6 +47,10 @@ class _EmployeesManagementScreenState extends State<EmployeesManagementScreen> {
   @override
   void initState() {
     super.initState();
+    _employeesStream = FirebaseFirestore.instance
+        .collection('employees')
+        .orderBy('created_at', descending: true)
+        .snapshots();
     _loadCurrentEmployeeRole();
   }
 
@@ -623,10 +628,7 @@ class _EmployeesManagementScreenState extends State<EmployeesManagementScreen> {
         body: ResponsiveBody(
           preset: ResponsivePreset.list,
           child: StreamBuilder<QuerySnapshot>(
-            stream: FirebaseFirestore.instance
-                .collection('employees')
-                .orderBy('created_at', descending: true)
-                .snapshots(),
+            stream: _employeesStream,
             builder: (context, snapshot) {
               if (snapshot.connectionState == ConnectionState.waiting) {
                 return const Center(child: CircularProgressIndicator());

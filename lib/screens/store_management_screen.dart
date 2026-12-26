@@ -41,10 +41,15 @@ class _StoreManagementScreenState extends State<StoreManagementScreen> {
 
   bool _canManageStore = false;
   bool _isLoadingRole = true;
+  late final Stream<QuerySnapshot> _categoriesStream;
+  late final Stream<QuerySnapshot> _productsStream;
 
   @override
   void initState() {
     super.initState();
+    final db = FirebaseFirestore.instance;
+    _categoriesStream = db.collection('shop_categories').snapshots();
+    _productsStream = db.collection('products').snapshots();
     final fp = (widget.focusProductId ?? '').trim();
     final initQ = (widget.initialSearchQuery ?? '').trim();
     _focusProductId = fp.isNotEmpty ? fp : null;
@@ -251,8 +256,7 @@ class _StoreManagementScreenState extends State<StoreManagementScreen> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
     return StreamBuilder<QuerySnapshot>(
-      stream:
-          FirebaseFirestore.instance.collection('shop_categories').snapshots(),
+      stream: _categoriesStream,
       builder: (context, catSnap) {
         final allCategories = (catSnap.data?.docs.toList() ?? [])
           ..sort(_compareCategories);
@@ -271,7 +275,7 @@ class _StoreManagementScreenState extends State<StoreManagementScreen> {
         };
 
         return StreamBuilder<QuerySnapshot>(
-          stream: FirebaseFirestore.instance.collection('products').snapshots(),
+          stream: _productsStream,
           builder: (context, prodSnap) {
             final allProducts = (prodSnap.data?.docs.toList() ?? [])
               ..sort((a, b) {

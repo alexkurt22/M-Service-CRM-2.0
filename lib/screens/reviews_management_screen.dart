@@ -3,8 +3,27 @@ import '../widgets/responsive_layout.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
-class ReviewsManagementScreen extends StatelessWidget {
+class ReviewsManagementScreen extends StatefulWidget {
   const ReviewsManagementScreen({super.key});
+
+  @override
+  State<ReviewsManagementScreen> createState() =>
+      _ReviewsManagementScreenState();
+}
+
+class _ReviewsManagementScreenState extends State<ReviewsManagementScreen> {
+  late final Stream<QuerySnapshot> _pendingReviewsStream;
+  late final Stream<QuerySnapshot> _approvedReviewsStream;
+
+  @override
+  void initState() {
+    super.initState();
+    final reviewsCol = FirebaseFirestore.instance.collection('reviews');
+    _pendingReviewsStream =
+        reviewsCol.where('is_approved', isEqualTo: false).snapshots();
+    _approvedReviewsStream =
+        reviewsCol.where('is_approved', isEqualTo: true).snapshots();
+  }
 
   void _approveReview(BuildContext context, String docId) async {
     await FirebaseFirestore.instance.collection('reviews').doc(docId).update({
@@ -41,9 +60,7 @@ class ReviewsManagementScreen extends StatelessWidget {
   Widget _buildReviewsList(BuildContext context, bool isApproved) {
     final c = context.appColors;
     return StreamBuilder<QuerySnapshot>(
-      stream: FirebaseFirestore.instance.collection('reviews')
-          .where('is_approved', isEqualTo: isApproved)
-          .snapshots(),
+      stream: isApproved ? _approvedReviewsStream : _pendingReviewsStream,
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return const Center(child: CircularProgressIndicator());

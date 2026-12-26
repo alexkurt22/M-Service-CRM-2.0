@@ -30,6 +30,7 @@ class _UsersScreenState extends State<UsersScreen> {
   String _searchQuery = '';
   String _myRole = 'Сотрудник';
   List<dynamic> _myPermissions = [];
+  late final Stream<QuerySnapshot> _clientsStream;
 
   bool get _canManageClients =>
       _myRole == 'Владелец' || _myPermissions.contains('manage_clients');
@@ -37,6 +38,8 @@ class _UsersScreenState extends State<UsersScreen> {
   @override
   void initState() {
     super.initState();
+    _clientsStream =
+        FirebaseFirestore.instance.collection('clients').snapshots();
     _loadStaffRole();
   }
 
@@ -454,7 +457,7 @@ class _UsersScreenState extends State<UsersScreen> {
 
   Widget _buildUsersList(bool isDark) {
     return StreamBuilder<QuerySnapshot>(
-      stream: FirebaseFirestore.instance.collection('clients').snapshots(),
+      stream: _clientsStream,
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return const Center(child: CircularProgressIndicator());

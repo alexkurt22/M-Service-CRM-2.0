@@ -22,6 +22,16 @@ class _BulkPushScreenState extends State<BulkPushScreen> {
   Set<String> _selectedClientIds = {};
   bool _selectAll = false;
   bool _isSending = false;
+  late final Stream<QuerySnapshot> _clientsStream;
+
+  @override
+  void initState() {
+    super.initState();
+    _clientsStream = FirebaseFirestore.instance
+        .collection('clients')
+        .where('is_approved', isEqualTo: true)
+        .snapshots();
+  }
 
   @override
   void dispose() {
@@ -184,7 +194,7 @@ class _BulkPushScreenState extends State<BulkPushScreen> {
           // --- БЛОК 3: СПИСОК КЛИЕНТОВ ---
           Expanded(
             child: StreamBuilder<QuerySnapshot>(
-              stream: FirebaseFirestore.instance.collection('clients').where('is_approved', isEqualTo: true).snapshots(),
+              stream: _clientsStream,
               builder: (context, snapshot) {
                 if (snapshot.connectionState == ConnectionState.waiting) return const Center(child: CircularProgressIndicator());
                 

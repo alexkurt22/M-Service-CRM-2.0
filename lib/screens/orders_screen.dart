@@ -30,11 +30,33 @@ class _OrdersScreenState extends State<OrdersScreen> {
   String _myRole = 'Сотрудник';
   List<dynamic> _myPermissions = [];
   bool _isLoadingUser = true;
+  late Stream<QuerySnapshot> _ordersStream;
+
+  Stream<QuerySnapshot> _createOrdersStream(String statusKey) {
+    Query query = FirebaseFirestore.instance.collection('orders');
+    if (statusKey == 'incoming') {
+      query = query.where('status', whereIn: ['new', 'awaiting_approval']);
+    } else if (statusKey == 'archive') {
+      query = query.where('status', whereIn: ['completed', 'canceled']);
+    } else {
+      query = query.where('status', isEqualTo: statusKey);
+    }
+    return query.snapshots();
+  }
 
   @override
   void initState() {
     super.initState();
+    _ordersStream = _createOrdersStream(widget.status);
     _loadUserData();
+  }
+
+  @override
+  void didUpdateWidget(covariant OrdersScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.status != widget.status) {
+      _ordersStream = _createOrdersStream(widget.status);
+    }
   }
 
   Future<void> _loadUserData() async {
@@ -181,18 +203,8 @@ class _OrdersScreenState extends State<OrdersScreen> {
       return const Center(child: CircularProgressIndicator());
     }
 
-    Query query = FirebaseFirestore.instance.collection('orders');
-
-    if (statusKey == 'incoming') {
-      query = query.where('status', whereIn: ['new', 'awaiting_approval']);
-    } else if (statusKey == 'archive') {
-      query = query.where('status', whereIn: ['completed', 'canceled']);
-    } else {
-      query = query.where('status', isEqualTo: statusKey);
-    }
-
     return StreamBuilder<QuerySnapshot>(
-      stream: query.snapshots(),
+      stream: _ordersStream,
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return const Center(child: CircularProgressIndicator());

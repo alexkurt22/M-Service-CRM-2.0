@@ -3,7 +3,7 @@ import '../widgets/responsive_layout.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
-class CategoriesManagementScreen extends StatelessWidget {
+class CategoriesManagementScreen extends StatefulWidget {
   const CategoriesManagementScreen({super.key});
 
   static const String defaultCategoryName = 'Компьютерная техника';
@@ -16,12 +16,27 @@ class CategoriesManagementScreen extends StatelessWidget {
     'Другое',
   ];
 
+  @override
+  State<CategoriesManagementScreen> createState() =>
+      _CategoriesManagementScreenState();
+}
+
+class _CategoriesManagementScreenState
+    extends State<CategoriesManagementScreen> {
   static const String _metaShowCategoriesKey = 'show_categories';
   static const String _metaDefaultCategoryKey = 'default_category';
 
   // Путь к единому справочнику категорий заявок в Firestore
-  DocumentReference get _categoriesDoc =>
-      FirebaseFirestore.instance.collection('settings').doc('categories_v2');
+  late final DocumentReference _categoriesDoc;
+  late final Stream<DocumentSnapshot> _categoriesStream;
+
+  @override
+  void initState() {
+    super.initState();
+    _categoriesDoc =
+        FirebaseFirestore.instance.collection('settings').doc('categories_v2');
+    _categoriesStream = _categoriesDoc.snapshots();
+  }
 
   Future<void> _setShowCategories(bool enabled) async {
     await _categoriesDoc.set(
@@ -192,8 +207,9 @@ class CategoriesManagementScreen extends StatelessWidget {
   // --- ЗАГРУЗКА 1 БАЗОВОЙ КАТЕГОРИИ ПО УМОЛЧАНИЮ ---
   Future<void> _loadDefaultBaseCategory() async {
     await _categoriesDoc.set({
-      defaultCategoryName: defaultSubCategories,
-      _metaDefaultCategoryKey: defaultCategoryName,
+      CategoriesManagementScreen.defaultCategoryName:
+          CategoriesManagementScreen.defaultSubCategories,
+      _metaDefaultCategoryKey: CategoriesManagementScreen.defaultCategoryName,
     }, SetOptions(merge: true));
   }
 
@@ -210,8 +226,8 @@ class CategoriesManagementScreen extends StatelessWidget {
     if (!dropdownItems.contains(defaultCategory)) {
       dropdownItems.insert(0, defaultCategory);
     }
-    if (!dropdownItems.contains(defaultCategoryName)) {
-      dropdownItems.add(defaultCategoryName);
+    if (!dropdownItems.contains(CategoriesManagementScreen.defaultCategoryName)) {
+      dropdownItems.add(CategoriesManagementScreen.defaultCategoryName);
     }
 
     return Card(
@@ -304,7 +320,7 @@ class CategoriesManagementScreen extends StatelessWidget {
       body: ResponsiveBody(
         preset: ResponsivePreset.list,
         child: StreamBuilder<DocumentSnapshot>(
-          stream: _categoriesDoc.snapshots(),
+          stream: _categoriesStream,
           builder: (context, snapshot) {
             if (snapshot.connectionState == ConnectionState.waiting) {
               return const Center(child: CircularProgressIndicator());
@@ -312,7 +328,8 @@ class CategoriesManagementScreen extends StatelessWidget {
 
             final Map<String, List<String>> parsed = {};
             bool showCategories = false;
-            String defaultCategory = defaultCategoryName;
+            String defaultCategory =
+                CategoriesManagementScreen.defaultCategoryName;
 
             if (snapshot.hasData &&
                 snapshot.data!.exists &&

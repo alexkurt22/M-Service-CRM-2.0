@@ -30,6 +30,8 @@ class _ChatsHubScreenState extends State<ChatsHubScreen>
   TabController? _tabController;
   StreamSubscription<QuerySnapshot>? _ordersSub;
   Map<String, Set<String>> _activeMastersByClient = {};
+  late final Stream<QuerySnapshot> _chatRoomsStream;
+  late final Stream<QuerySnapshot> _employeesStream;
 
   bool get _canShowClientChatsTab =>
       _myRole == 'Владелец' ||
@@ -48,6 +50,9 @@ class _ChatsHubScreenState extends State<ChatsHubScreen>
   @override
   void initState() {
     super.initState();
+    final db = FirebaseFirestore.instance;
+    _chatRoomsStream = db.collection('chat_rooms').snapshots();
+    _employeesStream = db.collection('employees').snapshots();
     _loadMyData();
     _startOrdersListener();
   }
@@ -770,7 +775,7 @@ class _ChatsHubScreenState extends State<ChatsHubScreen>
             .toString();
 
     return StreamBuilder<QuerySnapshot>(
-      stream: FirebaseFirestore.instance.collection('employees').snapshots(),
+      stream: _employeesStream,
       builder: (context, empSnapshot) {
         if (empSnapshot.connectionState == ConnectionState.waiting) {
           return const Center(child: CircularProgressIndicator());
@@ -1174,7 +1179,7 @@ class _ChatsHubScreenState extends State<ChatsHubScreen>
     final bool isOnTeamTab = !showTabs || _tabController!.index == 1;
 
     return StreamBuilder<QuerySnapshot>(
-      stream: FirebaseFirestore.instance.collection('chat_rooms').snapshots(),
+      stream: _chatRoomsStream,
       builder: (context, snapshot) {
         final allRooms = snapshot.data?.docs ?? const <QueryDocumentSnapshot>[];
         final clientUnread = showTabs ? _countClientUnread(allRooms) : 0;

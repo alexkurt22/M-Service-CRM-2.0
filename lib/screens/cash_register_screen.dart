@@ -19,6 +19,8 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
   String _myName = '';
   String _myRole = 'Исполнитель (Мастер)'; // По умолчанию ограничиваем права
   List<dynamic> _myPermissions = [];
+  late final Stream<QuerySnapshot> _completedOrdersStream;
+  late final Stream<QuerySnapshot> _transactionsStream;
 
   bool get _isAdminOrFinance {
     final roleLower = _myRole.toLowerCase();
@@ -32,6 +34,12 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
   @override
   void initState() {
     super.initState();
+    final db = FirebaseFirestore.instance;
+    _completedOrdersStream = db
+        .collection('orders')
+        .where('status', isEqualTo: 'completed')
+        .snapshots();
+    _transactionsStream = db.collection('financial_transactions').snapshots();
     _loadUserRole();
   }
 
@@ -293,10 +301,10 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
 
           Expanded(
             child: StreamBuilder<QuerySnapshot>(
-              stream: FirebaseFirestore.instance.collection('orders').where('status', isEqualTo: 'completed').snapshots(),
+              stream: _completedOrdersStream,
               builder: (context, ordersSnapshot) {
                 return StreamBuilder<QuerySnapshot>(
-                  stream: FirebaseFirestore.instance.collection('financial_transactions').snapshots(),
+                  stream: _transactionsStream,
                   builder: (context, transSnapshot) {
 
                     if (ordersSnapshot.connectionState == ConnectionState.waiting || transSnapshot.connectionState == ConnectionState.waiting) {

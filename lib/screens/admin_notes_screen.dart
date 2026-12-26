@@ -25,6 +25,16 @@ class _AdminNotesScreenState extends State<AdminNotesScreen> {
   ];
 
   final ImagePicker _imagePicker = ImagePicker();
+  late final Stream<QuerySnapshot> _notesStream;
+
+  @override
+  void initState() {
+    super.initState();
+    _notesStream = FirebaseFirestore.instance
+        .collection('admin_notes')
+        .orderBy('updated_at', descending: true)
+        .snapshots();
+  }
 
   @override
   void dispose() {
@@ -356,7 +366,7 @@ class _AdminNotesScreenState extends State<AdminNotesScreen> {
           ),
           Expanded(
             child: StreamBuilder<QuerySnapshot>(
-              stream: FirebaseFirestore.instance.collection('admin_notes').orderBy('updated_at', descending: true).snapshots(),
+              stream: _notesStream,
               builder: (context, snapshot) {
                 if (snapshot.connectionState == ConnectionState.waiting) return const Center(child: CircularProgressIndicator());
                 if (!snapshot.hasData || snapshot.data!.docs.isEmpty) return Center(child: Text('База пуста', style: TextStyle(color: context.appColors.textSecondary)));

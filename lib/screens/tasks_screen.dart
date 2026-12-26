@@ -13,11 +13,18 @@ class TasksScreen extends StatefulWidget {
 
 class _TasksScreenState extends State<TasksScreen> with SingleTickerProviderStateMixin {
   late TabController _tabController;
+  late final Stream<QuerySnapshot> _activeTasksStream;
+  late final Stream<QuerySnapshot> _completedTasksStream;
 
   @override
   void initState() {
     super.initState();
     _tabController = TabController(length: 2, vsync: this);
+    final tasksCol = FirebaseFirestore.instance.collection('tasks');
+    _activeTasksStream =
+        tasksCol.where('is_completed', isEqualTo: false).snapshots();
+    _completedTasksStream =
+        tasksCol.where('is_completed', isEqualTo: true).snapshots();
   }
 
   @override
@@ -172,7 +179,7 @@ class _TasksScreenState extends State<TasksScreen> with SingleTickerProviderStat
 
   Widget _buildTasksList(bool showCompleted, bool isDark) {
     return StreamBuilder<QuerySnapshot>(
-      stream: FirebaseFirestore.instance.collection('tasks').where('is_completed', isEqualTo: showCompleted).snapshots(),
+      stream: showCompleted ? _completedTasksStream : _activeTasksStream,
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) return const Center(child: CircularProgressIndicator());
         

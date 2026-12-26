@@ -1,36 +1,42 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
-import 'package:intl/intl.dart'; 
-import 'private_chat_screen.dart';
-import 'order_details_screen.dart';
 import '../theme/app_theme.dart';
 import '../utils/chat_helper.dart';
-import '../widgets/responsive_layout.dart';
 import '../utils/debt_helper.dart';
 import '../utils/loyalty_helper.dart';
+import '../widgets/responsive_layout.dart';
+import 'order_details_screen.dart';
+import 'private_chat_screen.dart';
 
 class ClientProfileScreen extends StatefulWidget {
   final String clientId;
   final Map<String, dynamic> clientData;
 
-  const ClientProfileScreen({super.key, required this.clientId, required this.clientData});
+  const ClientProfileScreen({
+    super.key,
+    required this.clientId,
+    required this.clientData,
+  });
 
   @override
   State<ClientProfileScreen> createState() => _ClientProfileScreenState();
 }
 
 class _ClientProfileScreenState extends State<ClientProfileScreen> {
-  double _averageRating = 0.0;
-  int _commentsCount = 0;
-
   String _myPhone = '';
   String _myName = 'Сотрудник';
   String _myRole = 'Сотрудник';
   List<dynamic> _myPermissions = [];
   int _punchCycle = 5;
+
+  late final Stream<DocumentSnapshot> _clientStream;
+  late final Stream<QuerySnapshot> _commentsStream;
+  late Stream<QuerySnapshot> _ordersStream;
+  String _ordersPhone = '';
 
   bool get _canManageDebts => canManageOrdersAndDebts(_myRole, _myPermissions);
 
@@ -40,6 +46,21 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
   @override
   void initState() {
     super.initState();
+    final db = FirebaseFirestore.instance;
+    _clientStream = db.collection('clients').doc(widget.clientId).snapshots();
+    _commentsStream = db
+        .collection('clients')
+        .doc(widget.clientId)
+        .collection('comments')
+        .snapshots();
+
+    final initialPhone = (widget.clientData['phone'] ?? '').toString().trim();
+    _ordersPhone = initialPhone.isNotEmpty ? initialPhone : widget.clientId;
+    _ordersStream = db
+        .collection('orders')
+        .where('phone', isEqualTo: _ordersPhone)
+        .snapshots();
+
     _loadStaffRole();
     _loadPunchCycle();
   }
@@ -136,12 +157,14 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
                           ctrl.text.trim().replaceAll(RegExp(r'\s+'), ' ');
                       if (trimmed.length < 2) {
                         setDlgState(
-                            () => errorText = 'Введите имя (от 2 символов)');
+                          () => errorText = 'Введите имя (от 2 символов)',
+                        );
                         return;
                       }
                       if (trimmed.length > 50) {
                         setDlgState(
-                            () => errorText = 'Максимум 50 символов');
+                          () => errorText = 'Максимум 50 символов',
+                        );
                         return;
                       }
                       setDlgState(() => isSaving = true);
@@ -190,49 +213,85 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
     Future.delayed(const Duration(milliseconds: 300), ctrl.dispose);
   }
 
-  void _showEditClientAddressDialog(String currentAddress) {
+  Future<void> _showEditClientAddressDialog(String currentAddress) async {
     final ctrl = TextEditingController(text: currentAddress);
-    showDialog(
+    bool isSaving = false;
+
+    await showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(
-          currentAddress.isEmpty ? 'Добавить адрес' : 'Изменить адрес',
-          style: const TextStyle(fontWeight: FontWeight.bold),
-        ),
-        content: TextField(
-          controller: ctrl,
-          maxLines: 3,
-          autofocus: true,
-          decoration: const InputDecoration(
-            labelText: 'Адрес клиента',
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: Text('Отмена', style: TextStyle(color: context.appColors.textSecondary)),
-          ),
-          ElevatedButton(
-            onPressed: () async {
-              Navigator.pop(ctx);
-              await FirebaseFirestore.instance
-                  .collection('clients')
-                  .doc(widget.clientId)
-                  .set({'address': ctrl.text.trim()}, SetOptions(merge: true));
-              if (mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('Адрес сохранён'),
-                    backgroundColor: Colors.green,
-                  ),
-                );
-              }
-            },
-            child: const Text('Сохранить'),
-          ),
-        ],
+      builder: (ctx) => StatefulBuilder(
+        builder: (dialogCtx, setDlgState) {
+          final c = dialogCtx.appColors;
+          return AlertDialog(
+            title: Text(
+              currentAddress.isEmpty ? 'Добавить адрес' : 'Изменить адрес',
+              style: const TextStyle(fontWeight: FontWeight.bold),
+            ),
+            content: TextField(
+              controller: ctrl,
+              maxLines: 3,
+              autofocus: true,
+              style: TextStyle(color: c.textPrimary),
+              decoration: const InputDecoration(
+                labelText: 'Адрес клиента',
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: isSaving ? null : () => Navigator.pop(ctx),
+                child: Text('Отмена', style: TextStyle(color: c.textSecondary)),
+              ),
+              ElevatedButton(
+                onPressed: isSaving
+                    ? null
+                    : () async {
+                        setDlgState(() => isSaving = true);
+                        try {
+                          await FirebaseFirestore.instance
+                              .collection('clients')
+                              .doc(widget.clientId)
+                              .set(
+                            {'address': ctrl.text.trim()},
+                            SetOptions(merge: true),
+                          );
+                          if (ctx.mounted) Navigator.pop(ctx);
+                          if (mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: const Text('Адрес сохранён'),
+                                backgroundColor: c.success,
+                              ),
+                            );
+                          }
+                        } catch (e) {
+                          setDlgState(() => isSaving = false);
+                          if (mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text('Ошибка сохранения адреса: $e'),
+                                backgroundColor: c.danger,
+                              ),
+                            );
+                          }
+                        }
+                      },
+                child: isSaving
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : const Text('Сохранить'),
+              ),
+            ],
+          );
+        },
       ),
     );
+    Future.delayed(const Duration(milliseconds: 300), ctrl.dispose);
   }
 
   Future<void> _makePhoneCall(String phoneNumber) async {
@@ -240,7 +299,11 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
     if (await canLaunchUrl(launchUri)) {
       await launchUrl(launchUri);
     } else {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Не удалось открыть звонилку')));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Не удалось открыть звонилку')),
+        );
+      }
     }
   }
 
@@ -248,22 +311,29 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
     if (!_canManageClients) return;
     final roomId = await getOrCreateClientChatRoom(targetPhone);
     if (mounted) {
-      Navigator.push(context, MaterialPageRoute(builder: (_) => PrivateChatScreen(roomId: roomId, targetName: targetName)));
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) =>
+              PrivateChatScreen(roomId: roomId, targetName: targetName),
+        ),
+      );
     }
   }
 
-  // --- ИСПРАВЛЕННАЯ ЛОГИКА PUNCH-КАРТЫ ( +1 и -1, только для Владельца/Админа/Менеджера) ---
+  // --- ЛОГИКА PUNCH-КАРТЫ (+1 и -1, только для Владельца/Админа/Менеджера) ---
   Future<void> _updateCartridgeRefills(int delta) async {
     if (!_canManageDebts) return;
     try {
-      final clientRef = FirebaseFirestore.instance.collection('clients').doc(widget.clientId);
+      final clientRef =
+          FirebaseFirestore.instance.collection('clients').doc(widget.clientId);
 
       await FirebaseFirestore.instance.runTransaction((transaction) async {
         final snapshot = await transaction.get(clientRef);
         final int currentRefills = getClientRefills(snapshot.data());
 
         int newRefills = currentRefills + delta;
-        if (newRefills < 0) newRefills = 0; // Защита от минуса
+        if (newRefills < 0) newRefills = 0;
 
         transaction.set(
           clientRef,
@@ -278,38 +348,53 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Ошибка обновления: $e'), backgroundColor: Colors.red),
+          SnackBar(
+            content: Text('Ошибка обновления: $e'),
+            backgroundColor: Colors.red,
+          ),
         );
       }
     }
   }
 
-  void _showAddCommentDialog() {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+  Future<void> _showAddCommentDialog() async {
     final textController = TextEditingController();
-    int selectedStars = 5; 
+    int selectedStars = 5;
+    bool isSaving = false;
 
-    showDialog(
+    await showDialog(
       context: context,
-      builder: (context) {
+      builder: (dialogContext) {
         return StatefulBuilder(
-          builder: (context, setModalState) {
+          builder: (ctx, setModalState) {
+            final c = ctx.appColors;
             return AlertDialog(
-              title: Text('Оценить клиента', style: TextStyle(fontWeight: FontWeight.bold, color: context.appColors.textPrimary)),
+              title: Text(
+                'Оценить клиента',
+                style: TextStyle(
+                  fontWeight: FontWeight.bold,
+                  color: c.textPrimary,
+                ),
+              ),
               content: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text('Рейтинг:', style: TextStyle(color: context.appColors.textSecondary)),
+                  Text('Рейтинг:', style: TextStyle(color: c.textSecondary)),
                   Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: List.generate(5, (index) {
                       return IconButton(
                         icon: Icon(
-                          index < selectedStars ? Icons.star : Icons.star_border,
-                          color: index < selectedStars ? context.appColors.warning : context.appColors.textSecondary,
+                          index < selectedStars
+                              ? Icons.star
+                              : Icons.star_border,
+                          color: index < selectedStars
+                              ? c.warning
+                              : c.textSecondary,
                           size: 36,
                         ),
-                        onPressed: () => setModalState(() => selectedStars = index + 1),
+                        onPressed: () =>
+                            setModalState(() => selectedStars = index + 1),
                       );
                     }),
                   ),
@@ -317,37 +402,69 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
                   TextField(
                     controller: textController,
                     maxLines: 3,
-                    style: TextStyle(color: context.appColors.textPrimary),
-                    decoration: InputDecoration(
+                    style: TextStyle(color: c.textPrimary),
+                    decoration: const InputDecoration(
                       hintText: 'Опишите поведение клиента...',
                     ),
                   ),
                 ],
               ),
               actions: [
-                TextButton(onPressed: () => Navigator.pop(context), child: Text('Отмена', style: TextStyle(color: context.appColors.textSecondary))),
+                TextButton(
+                  onPressed: isSaving ? null : () => Navigator.pop(ctx),
+                  child:
+                      Text('Отмена', style: TextStyle(color: c.textSecondary)),
+                ),
                 ElevatedButton(
-                  style: ElevatedButton.styleFrom(backgroundColor: context.appColors.accent),
-                  onPressed: () async {
-                    if (textController.text.trim().isEmpty) return;
-                    
-                    final prefs = await SharedPreferences.getInstance();
-                    final author = (prefs.getString('employee_phone') ?? '').trim();
+                  style: ElevatedButton.styleFrom(backgroundColor: c.accent),
+                  onPressed: isSaving
+                      ? null
+                      : () async {
+                          if (textController.text.trim().isEmpty) return;
+                          setModalState(() => isSaving = true);
+                          try {
+                            final prefs = await SharedPreferences.getInstance();
+                            final author =
+                                (prefs.getString('employee_phone') ?? '')
+                                    .trim();
 
-                    await FirebaseFirestore.instance
-                        .collection('clients')
-                        .doc(widget.clientId)
-                        .collection('comments')
-                        .add({
-                          'text': textController.text.trim(),
-                          'stars': selectedStars,
-                          'author': author,
-                          'created_at': FieldValue.serverTimestamp(),
-                        });
-                    
-                    if (context.mounted) Navigator.pop(context);
-                  },
-                  child: const Text('Сохранить', style: TextStyle(color: Colors.white)),
+                            await FirebaseFirestore.instance
+                                .collection('clients')
+                                .doc(widget.clientId)
+                                .collection('comments')
+                                .add({
+                              'text': textController.text.trim(),
+                              'stars': selectedStars,
+                              'author': author,
+                              'created_at': FieldValue.serverTimestamp(),
+                            });
+
+                            if (ctx.mounted) Navigator.pop(ctx);
+                          } catch (e) {
+                            setModalState(() => isSaving = false);
+                            if (mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text('Ошибка сохранения: $e'),
+                                  backgroundColor: c.danger,
+                                ),
+                              );
+                            }
+                          }
+                        },
+                  child: isSaving
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Text(
+                          'Сохранить',
+                          style: TextStyle(color: Colors.white),
+                        ),
                 ),
               ],
             );
@@ -355,813 +472,1546 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
         );
       },
     );
+    Future.delayed(const Duration(milliseconds: 300), textController.dispose);
   }
 
-  Color _getRatingColor(double rating) {
-    if (_commentsCount == 0) return AppColors.dark.accent;
+  Color _getRatingColor(double rating, int commentsCount) {
+    if (commentsCount == 0) return AppColors.dark.accent;
     if (rating >= 4.0) return AppColors.light.success;
     if (rating >= 2.5) return AppColors.light.warning;
     return AppColors.light.danger;
   }
 
-  // Функция для красивого вывода даты
   String _formatLastActive(Timestamp? timestamp) {
     if (timestamp == null) return 'Никогда';
     final date = timestamp.toDate();
     final now = DateTime.now();
-    final diff = now.difference(date);
+    final today = DateTime(now.year, now.month, now.day);
+    final target = DateTime(date.year, date.month, date.day);
+    final diffDays = today.difference(target).inDays;
 
-    if (diff.inDays == 0) return 'Сегодня в ${DateFormat('HH:mm').format(date)}';
-    if (diff.inDays == 1) return 'Вчера в ${DateFormat('HH:mm').format(date)}';
-    return DateFormat('dd.MM.yy').format(date);
+    if (diffDays == 0) return 'Сегодня в ${DateFormat('HH:mm').format(date)}';
+    if (diffDays == 1) return 'Вчера в ${DateFormat('HH:mm').format(date)}';
+    return DateFormat('dd.MM.yyyy').format(date);
+  }
+
+  String _formatOrderNumber(String orderId, Map<String, dynamic> data) {
+    final docNum = (data['doc_number'] ?? '').toString().trim();
+    if (docNum.isNotEmpty) return docNum;
+    final cleanId = orderId.trim();
+    if (cleanId.isEmpty) return '#—';
+    final shortId = cleanId.length > 6
+        ? cleanId.substring(0, 6).toUpperCase()
+        : cleanId.toUpperCase();
+    return '#$shortId';
+  }
+
+  String _orderStatusLabel(String status, bool isJustDelayed) {
+    if (isJustDelayed) return 'Перенесён';
+    switch (status) {
+      case 'new':
+        return 'Новый';
+      case 'awaiting_approval':
+        return 'Согласование';
+      case 'in_progress':
+        return 'В работе';
+      case 'completed':
+        return 'Выполнен';
+      case 'canceled':
+        return 'Отменён';
+      default:
+        return status;
+    }
+  }
+
+  Widget _buildLtvTile({
+    required BuildContext context,
+    required IconData icon,
+    required String label,
+    required String value,
+    String? subtitle,
+    required Color accentColor,
+    bool highlightBorder = false,
+  }) {
+    final c = context.appColors;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final Color bg = highlightBorder
+        ? Color.alphaBlend(
+            accentColor.withOpacity(isDark ? 0.18 : 0.10),
+            c.surface,
+          )
+        : c.surface;
+
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(AppTheme.radiusControl),
+        border: Border.all(
+          color: highlightBorder ? accentColor.withOpacity(0.65) : c.border,
+          width: highlightBorder ? 1.5 : 1,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Row(
+            children: [
+              Icon(icon, size: 17, color: accentColor),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: c.textSecondary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: AppTheme.displayStyle(
+              fontSize: 17,
+              fontWeight: FontWeight.w800,
+              color: highlightBorder ? accentColor : c.textPrimary,
+            ),
+          ),
+          if (subtitle != null && subtitle.isNotEmpty) ...[
+            const SizedBox(height: 3),
+            Text(
+              subtitle,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11,
+                color: c.textSecondary,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final fallbackName = (widget.clientData['name'] ?? 'Без имени').toString().trim();
-    final phone = (widget.clientData['phone'] ?? '').toString().trim();
-    final isOffline = widget.clientData['is_offline'] == true;
+    final fallbackName =
+        (widget.clientData['name'] ?? 'Без имени').toString().trim();
+    final fallbackPhone = (widget.clientData['phone'] ?? '').toString().trim();
     final isDark = Theme.of(context).brightness == Brightness.dark;
-
     final c = context.appColors;
 
     return Scaffold(
       backgroundColor: c.background,
-      body: ResponsiveBody(
-        preset: ResponsivePreset.details,
-        child: StreamBuilder<DocumentSnapshot>(
-        stream: FirebaseFirestore.instance.collection('clients').doc(widget.clientId).snapshots(),
-        builder: (context, clientSnap) {
-          String name = fallbackName.isNotEmpty ? fallbackName : 'Без имени';
-          int currentRefills = 0;
-          int currentBonuses = 0;
-          bool isDeleted = false;
-          Timestamp? lastActive;
-          String clientAddress = (widget.clientData['address'] ?? '').toString().trim();
+      body: SafeArea(
+        top: false,
+        child: ResponsiveBody(
+          preset: ResponsivePreset.details,
+          child: StreamBuilder<DocumentSnapshot>(
+            stream: _clientStream,
+            builder: (context, clientSnap) {
+              String name = fallbackName.isNotEmpty ? fallbackName : 'Без имени';
+              String phone = fallbackPhone.isNotEmpty
+                  ? fallbackPhone
+                  : widget.clientId;
+              bool isOffline = widget.clientData['is_offline'] == true;
+              int currentRefills = getClientRefills(widget.clientData);
+              int currentBonuses = getClientBonuses(widget.clientData);
+              bool isDeleted = widget.clientData['app_deleted'] == true;
+              Timestamp? lastActive =
+                  (widget.clientData['last_seen'] ??
+                      widget.clientData['last_active']) as Timestamp?;
+              String clientAddress =
+                  (widget.clientData['address'] ?? '').toString().trim();
 
-          if (clientSnap.hasData && clientSnap.data!.exists) {
-            final clientMap = clientSnap.data!.data() as Map<String, dynamic>?;
-            if (clientMap != null) {
-              final liveName = (clientMap['name'] ?? '').toString().trim();
-              if (liveName.isNotEmpty) name = liveName;
-              currentRefills = getClientRefills(clientMap);
-              currentBonuses = ((clientMap['bonus_points'] ?? clientMap['points'] ?? 0) as num).toInt();
-              lastActive = (clientMap['last_seen'] ?? clientMap['last_active']) as Timestamp?;
-              isDeleted = clientMap['app_deleted'] == true;
-              clientAddress = (clientMap['address'] ?? '').toString().trim();
-            }
-          }
-
-          return StreamBuilder<QuerySnapshot>(
-            stream: FirebaseFirestore.instance.collection('clients').doc(widget.clientId).collection('comments').snapshots(),
-            builder: (context, snapshot) {
-              
-              if (snapshot.hasData && snapshot.data!.docs.isNotEmpty) {
-                _commentsCount = snapshot.data!.docs.length;
-                int totalStars = 0;
-                for (var doc in snapshot.data!.docs) {
-                  totalStars += (doc.data() as Map<String, dynamic>)['stars'] as int? ?? 5;
+              if (clientSnap.hasData && clientSnap.data!.exists) {
+                final clientMap =
+                    clientSnap.data!.data() as Map<String, dynamic>?;
+                if (clientMap != null) {
+                  final liveName = (clientMap['name'] ?? '').toString().trim();
+                  if (liveName.isNotEmpty) name = liveName;
+                  final livePhone =
+                      (clientMap['phone'] ?? '').toString().trim();
+                  if (livePhone.isNotEmpty) phone = livePhone;
+                  isOffline = clientMap['is_offline'] == true;
+                  currentRefills = getClientRefills(clientMap);
+                  currentBonuses = getClientBonuses(clientMap);
+                  lastActive = (clientMap['last_seen'] ??
+                      clientMap['last_active']) as Timestamp?;
+                  isDeleted = clientMap['app_deleted'] == true;
+                  clientAddress =
+                      (clientMap['address'] ?? '').toString().trim();
                 }
-                _averageRating = totalStars / _commentsCount;
-              } else {
-                _commentsCount = 0;
-                _averageRating = 0.0;
               }
 
-              final headerColor = _getRatingColor(_averageRating);
+              // Обновляем стрим заказов только если телефон реально изменился
+              if (phone.isNotEmpty && phone != _ordersPhone) {
+                _ordersPhone = phone;
+                _ordersStream = FirebaseFirestore.instance
+                    .collection('orders')
+                    .where('phone', isEqualTo: _ordersPhone)
+                    .snapshots();
+              }
 
-              return CustomScrollView(
-                slivers: [
-                  SliverAppBar(
-                    expandedHeight: 248.0,
-                    floating: false,
-                    pinned: true,
-                    backgroundColor: context.appColors.surface,
-                    foregroundColor: context.appColors.textPrimary,
-                    iconTheme: IconThemeData(color: context.appColors.textPrimary),
-                    surfaceTintColor: Colors.transparent,
-                    title: Text(
-                      name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: AppTheme.displayStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w700,
-                        color: context.appColors.textPrimary,
-                      ),
-                    ),
-                    actions: [
-                      if (_canManageClients)
-                        IconButton(
-                          tooltip: 'Изменить имя клиента',
-                          icon: Icon(
-                            Icons.edit_outlined,
-                            color: context.appColors.accentText,
+              return StreamBuilder<QuerySnapshot>(
+                stream: _commentsStream,
+                builder: (context, commentsSnap) {
+                  final commentDocs =
+                      commentsSnap.hasData
+                          ? commentsSnap.data!.docs.toList()
+                          : <QueryDocumentSnapshot>[];
+                  final int commentsCount = commentDocs.length;
+                  double averageRating = 0.0;
+                  if (commentsCount > 0) {
+                    int totalStars = 0;
+                    for (final doc in commentDocs) {
+                      final d = doc.data() as Map<String, dynamic>;
+                      totalStars += ((d['stars'] ?? 5) as num).toInt();
+                    }
+                    averageRating = totalStars / commentsCount;
+                  }
+
+                  commentDocs.sort((a, b) {
+                    final aTime = (a.data()
+                        as Map<String, dynamic>)['created_at'] as Timestamp?;
+                    final bTime = (b.data()
+                        as Map<String, dynamic>)['created_at'] as Timestamp?;
+                    if (aTime == null && bTime == null) return 0;
+                    if (aTime == null) return 1;
+                    if (bTime == null) return -1;
+                    return bTime.compareTo(aTime);
+                  });
+
+                  final headerColor =
+                      _getRatingColor(averageRating, commentsCount);
+                  final int punchProgress = currentRefills % _punchCycle;
+                  final int completedPunchCycles =
+                      currentRefills ~/ _punchCycle;
+                  final bool isNextFree = punchProgress == _punchCycle - 1;
+
+                  return CustomScrollView(
+                    slivers: [
+                      SliverAppBar(
+                        expandedHeight: 248.0,
+                        floating: false,
+                        pinned: true,
+                        backgroundColor: c.surface,
+                        foregroundColor: c.textPrimary,
+                        iconTheme: IconThemeData(color: c.textPrimary),
+                        surfaceTintColor: Colors.transparent,
+                        title: Text(
+                          name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppTheme.displayStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w700,
+                            color: c.textPrimary,
                           ),
-                          onPressed: () => _showEditClientNameDialog(name),
                         ),
-                    ],
-                    flexibleSpace: LayoutBuilder(
-                      builder: (context, constraints) {
-                        final settings = context.dependOnInheritedWidgetOfExactType<
-                            FlexibleSpaceBarSettings>();
-                        final double minExtent =
-                            settings?.minExtent ?? kToolbarHeight;
-                        final double maxExtent =
-                            settings?.maxExtent ?? 248.0;
-                        final double currentExtent =
-                            settings?.currentExtent ?? constraints.maxHeight;
-                        final double delta = maxExtent - minExtent;
-                        final double rawT = delta > 0
-                            ? ((currentExtent - minExtent) / delta)
-                                .clamp(0.0, 1.0)
-                            : 1.0;
-                        final double contentOpacity =
-                            ((rawT - 0.28) / 0.72).clamp(0.0, 1.0);
-
-                        return FlexibleSpaceBar(
-                          collapseMode: CollapseMode.pin,
-                          background: Container(
-                            decoration: BoxDecoration(
-                              color: context.appColors.surface,
-                              border: Border(
-                                bottom: BorderSide(
-                                    color: context.appColors.border, width: 1),
+                        actions: [
+                          if (_canManageClients)
+                            IconButton(
+                              tooltip: 'Изменить имя клиента',
+                              icon: Icon(
+                                Icons.edit_outlined,
+                                color: c.accentText,
                               ),
+                              onPressed: () => _showEditClientNameDialog(name),
                             ),
-                            child: Opacity(
-                              opacity: contentOpacity,
-                              child: SafeArea(
-                                child: Padding(
-                                  padding: const EdgeInsets.only(
-                                      top: 44.0,
-                                      left: 16,
-                                      right: 16,
-                                      bottom: 10),
-                                  child: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                CircleAvatar(
-                                  radius: 34,
-                                  backgroundColor: headerColor.withOpacity(0.16),
-                                  child: Text(
-                                    name.isNotEmpty ? name[0].toUpperCase() : '?',
-                                    style: AppTheme.displayStyle(
-                                      fontSize: 28,
-                                      color: _commentsCount > 0 ? headerColor : context.appColors.accentText,
-                                      fontWeight: FontWeight.w800,
+                        ],
+                        flexibleSpace: LayoutBuilder(
+                          builder: (context, constraints) {
+                            final settings = context
+                                .dependOnInheritedWidgetOfExactType<
+                                    FlexibleSpaceBarSettings>();
+                            final double minExtent =
+                                settings?.minExtent ?? kToolbarHeight;
+                            final double maxExtent =
+                                settings?.maxExtent ?? 248.0;
+                            final double currentExtent =
+                                settings?.currentExtent ??
+                                    constraints.maxHeight;
+                            final double delta = maxExtent - minExtent;
+                            final double rawT = delta > 0
+                                ? ((currentExtent - minExtent) / delta)
+                                    .clamp(0.0, 1.0)
+                                : 1.0;
+                            final double contentOpacity =
+                                ((rawT - 0.28) / 0.72).clamp(0.0, 1.0);
+
+                            return FlexibleSpaceBar(
+                              collapseMode: CollapseMode.pin,
+                              background: Container(
+                                decoration: BoxDecoration(
+                                  color: c.surface,
+                                  border: Border(
+                                    bottom: BorderSide(
+                                      color: c.border,
+                                      width: 1,
                                     ),
                                   ),
                                 ),
-                                const SizedBox(height: 8),
-                                Text(
-                                  name,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: AppTheme.displayStyle(
-                                    fontSize: 21,
-                                    color: context.appColors.textPrimary,
-                                    fontWeight: FontWeight.w800,
+                                child: Opacity(
+                                  opacity: contentOpacity,
+                                  child: SafeArea(
+                                    child: Padding(
+                                      padding: const EdgeInsets.only(
+                                        top: 44.0,
+                                        left: 16,
+                                        right: 16,
+                                        bottom: 10,
+                                      ),
+                                      child: Column(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.center,
+                                        children: [
+                                          CircleAvatar(
+                                            radius: 34,
+                                            backgroundColor:
+                                                headerColor.withOpacity(0.16),
+                                            child: Text(
+                                              name.isNotEmpty
+                                                  ? name[0].toUpperCase()
+                                                  : '?',
+                                              style: AppTheme.displayStyle(
+                                                fontSize: 28,
+                                                color: commentsCount > 0
+                                                    ? headerColor
+                                                    : c.accentText,
+                                                fontWeight: FontWeight.w800,
+                                              ),
+                                            ),
+                                          ),
+                                          const SizedBox(height: 8),
+                                          Text(
+                                            name,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: AppTheme.displayStyle(
+                                              fontSize: 21,
+                                              color: c.textPrimary,
+                                              fontWeight: FontWeight.w800,
+                                            ),
+                                          ),
+                                          Text(
+                                            phone,
+                                            style: TextStyle(
+                                              fontSize: 14.5,
+                                              color: c.textSecondary,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 8),
+                                          if (isOffline)
+                                            Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                horizontal: 10,
+                                                vertical: 3,
+                                              ),
+                                              decoration: BoxDecoration(
+                                                color: c.surfaceSubtle,
+                                                borderRadius:
+                                                    BorderRadius.circular(12),
+                                                border:
+                                                    Border.all(color: c.border),
+                                              ),
+                                              child: Text(
+                                                'ОФФЛАЙН КЛИЕНТ',
+                                                style: TextStyle(
+                                                  color: c.textSecondary,
+                                                  fontSize: 10.5,
+                                                  fontWeight: FontWeight.w700,
+                                                ),
+                                              ),
+                                            )
+                                          else if (isDeleted)
+                                            Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                horizontal: 10,
+                                                vertical: 3,
+                                              ),
+                                              decoration: BoxDecoration(
+                                                color:
+                                                    c.danger.withOpacity(0.14),
+                                                borderRadius:
+                                                    BorderRadius.circular(12),
+                                                border: Border.all(
+                                                  color:
+                                                      c.danger.withOpacity(0.4),
+                                                ),
+                                              ),
+                                              child: Text(
+                                                'УДАЛИЛ ПРИЛОЖЕНИЕ',
+                                                style: TextStyle(
+                                                  color: c.danger,
+                                                  fontSize: 10.5,
+                                                  fontWeight: FontWeight.w700,
+                                                ),
+                                              ),
+                                            )
+                                          else
+                                            Row(
+                                              mainAxisAlignment:
+                                                  MainAxisAlignment.center,
+                                              children: [
+                                                Container(
+                                                  width: 8,
+                                                  height: 8,
+                                                  decoration: BoxDecoration(
+                                                    color: c.success,
+                                                    shape: BoxShape.circle,
+                                                  ),
+                                                ),
+                                                const SizedBox(width: 6),
+                                                Text(
+                                                  'В сети: ${_formatLastActive(lastActive)}',
+                                                  style: TextStyle(
+                                                    color: c.textSecondary,
+                                                    fontSize: 12,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          const SizedBox(height: 10),
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 12,
+                                              vertical: 4,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: c.surfaceSubtle,
+                                              borderRadius:
+                                                  BorderRadius.circular(20),
+                                              border:
+                                                  Border.all(color: c.border),
+                                            ),
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Icon(
+                                                  Icons.star_rounded,
+                                                  color: c.warning,
+                                                  size: 17,
+                                                ),
+                                                const SizedBox(width: 4),
+                                                Text(
+                                                  commentsCount > 0
+                                                      ? '${averageRating.toStringAsFixed(1)} ($commentsCount отз.)'
+                                                      : 'Нет оценок',
+                                                  style: TextStyle(
+                                                    color: c.textPrimary,
+                                                    fontWeight: FontWeight.w700,
+                                                    fontSize: 12.5,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
                                   ),
                                 ),
-                                Text(
-                                  phone,
-                                  style: TextStyle(
-                                    fontSize: 14.5,
-                                    color: context.appColors.textSecondary,
-                                  ),
-                                ),
-                                const SizedBox(height: 8),
-                                if (isOffline)
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-                                    decoration: BoxDecoration(
-                                      color: context.appColors.surfaceSubtle,
-                                      borderRadius: BorderRadius.circular(12),
-                                      border: Border.all(color: context.appColors.border),
-                                    ),
-                                    child: Text(
-                                      'ОФФЛАЙН КЛИЕНТ',
-                                      style: TextStyle(
-                                        color: context.appColors.textSecondary,
-                                        fontSize: 10.5,
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
-                                  )
-                                else if (isDeleted)
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-                                    decoration: BoxDecoration(
-                                      color: context.appColors.danger.withOpacity(0.14),
-                                      borderRadius: BorderRadius.circular(12),
-                                      border: Border.all(color: context.appColors.danger.withOpacity(0.4)),
-                                    ),
-                                    child: Text(
-                                      'УДАЛИЛ ПРИЛОЖЕНИЕ',
-                                      style: TextStyle(
-                                        color: context.appColors.danger,
-                                        fontSize: 10.5,
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
-                                  )
-                                else
-                                  Row(
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    children: [
-                                      Container(
-                                        width: 8,
-                                        height: 8,
-                                        decoration: BoxDecoration(
-                                          color: context.appColors.success,
-                                          shape: BoxShape.circle,
-                                        ),
-                                      ),
-                                      const SizedBox(width: 6),
-                                      Text(
-                                        'В сети: ${_formatLastActive(lastActive)}',
-                                        style: TextStyle(
-                                          color: context.appColors.textSecondary,
-                                          fontSize: 12,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                const SizedBox(height: 10),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                                  decoration: BoxDecoration(
-                                    color: context.appColors.surfaceSubtle,
-                                    borderRadius: BorderRadius.circular(20),
-                                    border: Border.all(color: context.appColors.border),
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(Icons.star_rounded, color: context.appColors.warning, size: 17),
-                                      const SizedBox(width: 4),
-                                      Text(
-                                        _commentsCount > 0 ? '${_averageRating.toStringAsFixed(1)} ($_commentsCount отз.)' : 'Нет оценок',
-                                        style: TextStyle(
-                                          color: context.appColors.textPrimary,
-                                          fontWeight: FontWeight.w700,
-                                          fontSize: 12.5,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
+                              ),
+                            );
+                          },
                         ),
                       ),
-                    ),
-                  );
-                      },
-                    ),
-                  ),
-                  
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: const EdgeInsets.all(16.0),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          // Адрес клиента
-                          Container(
-                            margin: const EdgeInsets.only(bottom: 12),
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                            decoration: BoxDecoration(
-                              color: context.appColors.surfaceSubtle,
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: Row(
-                              children: [
-                                Icon(
-                                  Icons.location_on,
-                                  size: 20,
-                                  color: clientAddress.isNotEmpty ? Colors.redAccent : context.appColors.textSecondary,
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Text(
-                                    clientAddress.isNotEmpty ? clientAddress : 'Адрес не указан',
-                                    style: TextStyle(
-                                      fontSize: 14,
-                                      fontWeight: clientAddress.isNotEmpty ? FontWeight.w600 : FontWeight.normal,
-                                      color: clientAddress.isNotEmpty
-                                          ? (context.appColors.textPrimary)
-                                          : context.appColors.textSecondary,
-                                    ),
-                                  ),
-                                ),
-                                if (clientAddress.isNotEmpty)
-                                  IconButton(
-                                    icon: Icon(Icons.copy, size: 18, color: context.appColors.accentText),
-                                    padding: EdgeInsets.zero,
-                                    constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                                    onPressed: () {
-                                      Clipboard.setData(ClipboardData(text: clientAddress));
-                                      ScaffoldMessenger.of(context).showSnackBar(
-                                        const SnackBar(content: Text('Адрес скопирован!')),
-                                      );
-                                    },
-                                  ),
-                                IconButton(
-                                  icon: Icon(Icons.edit_location_alt_outlined, size: 20, color: context.appColors.warning),
-                                  padding: EdgeInsets.zero,
-                                  constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                                  onPressed: () => _showEditClientAddressDialog(clientAddress),
-                                ),
-                              ],
-                            ),
-                          ),
-                          // Кнопки связи
-                          Row(
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: const EdgeInsets.all(16.0),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              Expanded(
-                                child: ElevatedButton.icon(
-                                  style: ElevatedButton.styleFrom(backgroundColor: context.appColors.accent, foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(vertical: 12)),
-                                  onPressed: phone.isNotEmpty ? () => _makePhoneCall(phone) : null,
-                                  icon: const Icon(Icons.phone, color: Colors.white),
-                                  label: const Text('Позвонить', style: TextStyle(color: Colors.white)),
+                              // Адрес клиента
+                              Container(
+                                margin: const EdgeInsets.only(bottom: 12),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 10,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: c.surfaceSubtle,
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      Icons.location_on,
+                                      size: 20,
+                                      color: clientAddress.isNotEmpty
+                                          ? Colors.redAccent
+                                          : c.textSecondary,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        clientAddress.isNotEmpty
+                                            ? clientAddress
+                                            : 'Адрес не указан',
+                                        style: TextStyle(
+                                          fontSize: 14,
+                                          fontWeight: clientAddress.isNotEmpty
+                                              ? FontWeight.w600
+                                              : FontWeight.normal,
+                                          color: clientAddress.isNotEmpty
+                                              ? c.textPrimary
+                                              : c.textSecondary,
+                                        ),
+                                      ),
+                                    ),
+                                    if (clientAddress.isNotEmpty)
+                                      IconButton(
+                                        icon: Icon(
+                                          Icons.copy,
+                                          size: 18,
+                                          color: c.accentText,
+                                        ),
+                                        padding: EdgeInsets.zero,
+                                        constraints: const BoxConstraints(
+                                          minWidth: 32,
+                                          minHeight: 32,
+                                        ),
+                                        onPressed: () {
+                                          Clipboard.setData(
+                                            ClipboardData(text: clientAddress),
+                                          );
+                                          ScaffoldMessenger.of(context)
+                                              .showSnackBar(
+                                            const SnackBar(
+                                              content:
+                                                  Text('Адрес скопирован!'),
+                                            ),
+                                          );
+                                        },
+                                      ),
+                                    IconButton(
+                                      icon: Icon(
+                                        Icons.edit_location_alt_outlined,
+                                        size: 20,
+                                        color: c.warning,
+                                      ),
+                                      padding: EdgeInsets.zero,
+                                      constraints: const BoxConstraints(
+                                        minWidth: 32,
+                                        minHeight: 32,
+                                      ),
+                                      onPressed: () =>
+                                          _showEditClientAddressDialog(
+                                        clientAddress,
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ),
-                              if (!isOffline && _canManageClients) ...[
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: ElevatedButton.icon(
-                                    style: ElevatedButton.styleFrom(backgroundColor: context.appColors.accentText, padding: const EdgeInsets.symmetric(vertical: 12)),
-                                    onPressed: phone.isNotEmpty ? () => _openPrivateChat(phone, name) : null,
-                                    icon: const Icon(Icons.chat, color: Colors.white),
-                                    label: const Text('Чат', style: TextStyle(color: Colors.white)),
-                                  ),
-                                ),
-                              ]
-                            ],
-                          ),
-                          
-                          const SizedBox(height: 24),
 
-                          // --- БЛОК УПРАВЛЕНИЯ PUNCH-КАРТОЙ ---
-                          Builder(
-                            builder: (_) {
-                              final int progress = currentRefills % _punchCycle;
-                              final int completedCards =
-                                  currentRefills ~/ _punchCycle;
-                              final bool isNextFree =
-                                  progress == _punchCycle - 1;
-
-                              return Card(
-                                elevation: isNextFree ? 2 : 1,
-                                color: context.appColors.surface,
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(12),
-                                  side: BorderSide(
-                                    color: isNextFree
-                                        ? Colors.green
-                                        : (context.appColors.border),
-                                    width: isNextFree ? 1.8 : 1,
+                              // Кнопки связи
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: ElevatedButton.icon(
+                                      style: ElevatedButton.styleFrom(
+                                        backgroundColor: c.accent,
+                                        foregroundColor: Colors.white,
+                                        padding: const EdgeInsets.symmetric(
+                                          vertical: 12,
+                                        ),
+                                      ),
+                                      onPressed: phone.isNotEmpty
+                                          ? () => _makePhoneCall(phone)
+                                          : null,
+                                      icon: const Icon(
+                                        Icons.phone,
+                                        color: Colors.white,
+                                      ),
+                                      label: const Text(
+                                        'Позвонить',
+                                        style: TextStyle(color: Colors.white),
+                                      ),
+                                    ),
                                   ),
-                                ),
-                                child: Padding(
-                                  padding: const EdgeInsets.all(16.0),
-                                  child: Column(
+                                  if (!isOffline && _canManageClients) ...[
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: ElevatedButton.icon(
+                                        style: ElevatedButton.styleFrom(
+                                          backgroundColor: c.accentText,
+                                          padding: const EdgeInsets.symmetric(
+                                            vertical: 12,
+                                          ),
+                                        ),
+                                        onPressed: phone.isNotEmpty
+                                            ? () =>
+                                                _openPrivateChat(phone, name)
+                                            : null,
+                                        icon: const Icon(
+                                          Icons.chat,
+                                          color: Colors.white,
+                                        ),
+                                        label: const Text(
+                                          'Чат',
+                                          style: TextStyle(color: Colors.white),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+
+                              const SizedBox(height: 24),
+
+                              // --- БЛОК LTV, ФИНАНСОВ И ИСТОРИИ ЗАКАЗОВ ---
+                              StreamBuilder<QuerySnapshot>(
+                                stream: _ordersStream,
+                                builder: (context, orderSnap) {
+                                  if (orderSnap.connectionState ==
+                                      ConnectionState.waiting) {
+                                    return const Padding(
+                                      padding: EdgeInsets.all(24.0),
+                                      child: Center(
+                                        child: CircularProgressIndicator(),
+                                      ),
+                                    );
+                                  }
+
+                                  final orders = orderSnap.hasData
+                                      ? orderSnap.data!.docs.toList()
+                                      : <QueryDocumentSnapshot>[];
+
+                                  double totalPaidCash = 0;
+                                  double totalOrderSum = 0;
+                                  double totalBonusesUsed = 0;
+                                  double totalDebt = 0;
+                                  int completedOrdersCount = 0;
+                                  int totalRealOrdersCount = 0;
+                                  Timestamp? latestOrderTs;
+                                  final List<QueryDocumentSnapshot> debtOrders =
+                                      [];
+
+                                  for (final o in orders) {
+                                    final oData =
+                                        o.data() as Map<String, dynamic>;
+                                    final bool isDelayedParent =
+                                        isOrderJustDelayed(oData);
+
+                                    final ts = (oData['completed_at'] ??
+                                        oData['created_at']) as Timestamp?;
+                                    if (ts != null) {
+                                      if (latestOrderTs == null ||
+                                          ts.millisecondsSinceEpoch >
+                                              latestOrderTs
+                                                  .millisecondsSinceEpoch) {
+                                        latestOrderTs = ts;
+                                      }
+                                    }
+
+                                    if (isDelayedParent) continue;
+                                    totalRealOrdersCount++;
+
+                                    if (oData['status'] == 'completed') {
+                                      completedOrdersCount++;
+                                      totalOrderSum +=
+                                          getOrderTotalPrice(oData);
+                                      totalBonusesUsed +=
+                                          getOrderBonusesUsed(oData);
+                                      totalPaidCash += getOrderPaidCash(oData);
+                                      final double d = getOrderDebt(oData);
+                                      if (d > 0) {
+                                        totalDebt += d;
+                                        debtOrders.add(o);
+                                      }
+                                    }
+                                  }
+
+                                  final double averageCheck =
+                                      completedOrdersCount > 0
+                                          ? (totalOrderSum /
+                                              completedOrdersCount)
+                                          : 0;
+
+                                  // Последний визит = наиболее свежая дата из last_active/last_seen и последнего заказа
+                                  Timestamp? lastVisitTs = lastActive;
+                                  String lastVisitSource =
+                                      lastActive != null ? 'Активность' : '';
+                                  if (latestOrderTs != null &&
+                                      (lastVisitTs == null ||
+                                          latestOrderTs.millisecondsSinceEpoch >=
+                                              lastVisitTs
+                                                  .millisecondsSinceEpoch)) {
+                                    lastVisitTs = latestOrderTs;
+                                    lastVisitSource = 'Последний заказ';
+                                  }
+
+                                  orders.sort((a, b) {
+                                    final aTime = (a.data()
+                                            as Map<String, dynamic>)[
+                                        'created_at'] as Timestamp?;
+                                    final bTime = (b.data()
+                                            as Map<String, dynamic>)[
+                                        'created_at'] as Timestamp?;
+                                    if (aTime == null && bTime == null) {
+                                      return 0;
+                                    }
+                                    if (aTime == null) return 1;
+                                    if (bTime == null) return -1;
+                                    return bTime.compareTo(aTime);
+                                  });
+
+                                  return Column(
                                     crossAxisAlignment:
-                                        CrossAxisAlignment.start,
+                                        CrossAxisAlignment.stretch,
                                     children: [
+                                      // Заголовок блока LTV
                                       Row(
                                         mainAxisAlignment:
                                             MainAxisAlignment.spaceBetween,
                                         children: [
-                                          Expanded(
-                                            child: Row(
-                                              children: [
-                                                Icon(
-                                                  Icons.print,
-                                                  color: isNextFree
-                                                      ? Colors.green
-                                                      : context.appColors.warning,
+                                          Text(
+                                            'АНАЛИТИКА КЛИЕНТА (LTV)',
+                                            style: TextStyle(
+                                              fontSize: 12.5,
+                                              fontWeight: FontWeight.bold,
+                                              color: c.textSecondary,
+                                              letterSpacing: 1.0,
+                                            ),
+                                          ),
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 9,
+                                              vertical: 3,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: c.accent.withOpacity(
+                                                isDark ? 0.16 : 0.10,
+                                              ),
+                                              borderRadius:
+                                                  BorderRadius.circular(12),
+                                              border: Border.all(
+                                                color:
+                                                    c.accent.withOpacity(0.35),
+                                              ),
+                                            ),
+                                            child: Text(
+                                              'Бонусы: $currentBonuses Б',
+                                              style: TextStyle(
+                                                fontSize: 11.5,
+                                                fontWeight: FontWeight.w700,
+                                                color: c.accentText,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 10),
+
+                                      // Сетка 6 метрик LTV (3 строки x 2 колонки)
+                                      IntrinsicHeight(
+                                        child: Row(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.stretch,
+                                          children: [
+                                            Expanded(
+                                              child: _buildLtvTile(
+                                                context: context,
+                                                icon: Icons
+                                                    .account_balance_wallet_outlined,
+                                                label: 'Всего принёс денег',
+                                                value:
+                                                    '${formatOrderAmount(totalPaidCash)} TMT',
+                                                subtitle: totalBonusesUsed > 0
+                                                    ? 'Заказов на ${formatOrderAmount(totalOrderSum)} TMT • бонусами ${formatOrderAmount(totalBonusesUsed)} Б'
+                                                    : 'Фактическая оплата',
+                                                accentColor: c.success,
+                                              ),
+                                            ),
+                                            const SizedBox(width: 10),
+                                            Expanded(
+                                              child: _buildLtvTile(
+                                                context: context,
+                                                icon: Icons
+                                                    .receipt_long_outlined,
+                                                label: 'Средний чек',
+                                                value:
+                                                    '${formatOrderAmount(averageCheck)} TMT',
+                                                subtitle: completedOrdersCount >
+                                                        0
+                                                    ? 'По $completedOrdersCount завершённым'
+                                                    : 'Нет завершённых заказов',
+                                                accentColor: c.accentText,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      const SizedBox(height: 10),
+                                      IntrinsicHeight(
+                                        child: Row(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.stretch,
+                                          children: [
+                                            Expanded(
+                                              child: _buildLtvTile(
+                                                context: context,
+                                                icon: Icons
+                                                    .assignment_turned_in_outlined,
+                                                label: 'Обращений',
+                                                value:
+                                                    '$completedOrdersCount / $totalRealOrdersCount',
+                                                subtitle:
+                                                    'Завершённых: $completedOrdersCount • Всего: $totalRealOrdersCount',
+                                                accentColor: c.accent,
+                                              ),
+                                            ),
+                                            const SizedBox(width: 10),
+                                            Expanded(
+                                              child: _buildLtvTile(
+                                                context: context,
+                                                icon: Icons.print_outlined,
+                                                label:
+                                                    'Цикл $_punchCycle-й заправки',
+                                                value:
+                                                    '$punchProgress / $_punchCycle',
+                                                subtitle: isNextFree
+                                                    ? 'Бесплатных: $completedPunchCycles • След. БЕСПЛАТНО!'
+                                                    : 'Бесплатных уже было: $completedPunchCycles',
+                                                accentColor: isNextFree
+                                                    ? c.success
+                                                    : c.warning,
+                                                highlightBorder: isNextFree,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      const SizedBox(height: 10),
+                                      IntrinsicHeight(
+                                        child: Row(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.stretch,
+                                          children: [
+                                            Expanded(
+                                              child: _buildLtvTile(
+                                                context: context,
+                                                icon: totalDebt > 0
+                                                    ? Icons
+                                                        .warning_amber_rounded
+                                                    : Icons
+                                                        .verified_outlined,
+                                                label: 'Текущий долг',
+                                                value:
+                                                    '${formatOrderAmount(totalDebt)} TMT',
+                                                subtitle: totalDebt > 0
+                                                    ? 'Незакрытых заказов: ${debtOrders.length}'
+                                                    : 'Долгов нет',
+                                                accentColor: totalDebt > 0
+                                                    ? c.danger
+                                                    : c.success,
+                                                highlightBorder: totalDebt > 0,
+                                              ),
+                                            ),
+                                            const SizedBox(width: 10),
+                                            Expanded(
+                                              child: _buildLtvTile(
+                                                context: context,
+                                                icon: Icons.schedule_rounded,
+                                                label: 'Последний визит',
+                                                value: _formatLastActive(
+                                                  lastVisitTs,
                                                 ),
-                                                const SizedBox(width: 12),
-                                                Expanded(
-                                                  child: Column(
-                                                    crossAxisAlignment:
-                                                        CrossAxisAlignment
-                                                            .start,
-                                                    children: [
-                                                      Text(
-                                                        'Карта заправок',
-                                                        style: TextStyle(
-                                                          fontWeight:
-                                                              FontWeight.bold,
-                                                          fontSize: 16,
-                                                          color: context.appColors.textPrimary,
+                                                subtitle: lastVisitSource
+                                                        .isNotEmpty
+                                                    ? lastVisitSource
+                                                    : 'Нет визитов и заказов',
+                                                accentColor: c.textSecondary,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+
+                                      if (totalDebt > 0) ...[
+                                        const SizedBox(height: 12),
+                                        Container(
+                                          padding: const EdgeInsets.all(14),
+                                          decoration: BoxDecoration(
+                                            color: c.danger.withOpacity(0.12),
+                                            borderRadius:
+                                                BorderRadius.circular(12),
+                                            border: Border.all(
+                                              color: c.danger,
+                                              width: 1.5,
+                                            ),
+                                          ),
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.stretch,
+                                            children: [
+                                              Row(
+                                                children: [
+                                                  Icon(
+                                                    Icons.money_off_csred,
+                                                    color: c.danger,
+                                                  ),
+                                                  const SizedBox(width: 8),
+                                                  Expanded(
+                                                    child: Text(
+                                                      'НЕЗАКРЫТЫЙ ДОЛГ: ${formatOrderAmount(totalDebt)} TMT',
+                                                      style: TextStyle(
+                                                        fontWeight:
+                                                            FontWeight.w900,
+                                                        fontSize: 15,
+                                                        color: c.danger,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                              if (_canManageDebts) ...[
+                                                const SizedBox(height: 8),
+                                                ...debtOrders.map((dDoc) {
+                                                  final dData = dDoc.data()
+                                                      as Map<String, dynamic>;
+                                                  final dVal =
+                                                      getOrderDebt(dData);
+                                                  final dTitle = (dData[
+                                                              'problem'] ??
+                                                          dData[
+                                                              'device_type'] ??
+                                                          'Заказ')
+                                                      .toString();
+                                                  return Padding(
+                                                    padding:
+                                                        const EdgeInsets.only(
+                                                      top: 6,
+                                                    ),
+                                                    child: Row(
+                                                      children: [
+                                                        Expanded(
+                                                          child: Text(
+                                                            '$dTitle — ${formatOrderAmount(dVal)} TMT',
+                                                            maxLines: 1,
+                                                            overflow:
+                                                                TextOverflow
+                                                                    .ellipsis,
+                                                            style: TextStyle(
+                                                              fontSize: 13,
+                                                              fontWeight:
+                                                                  FontWeight
+                                                                      .w600,
+                                                              color:
+                                                                  c.textPrimary,
+                                                            ),
+                                                          ),
+                                                        ),
+                                                        const SizedBox(
+                                                          width: 8,
+                                                        ),
+                                                        ElevatedButton(
+                                                          style: ElevatedButton
+                                                              .styleFrom(
+                                                            backgroundColor:
+                                                                c.success,
+                                                            foregroundColor:
+                                                                Colors.white,
+                                                            padding:
+                                                                const EdgeInsets
+                                                                    .symmetric(
+                                                              horizontal: 10,
+                                                              vertical: 6,
+                                                            ),
+                                                            minimumSize:
+                                                                Size.zero,
+                                                          ),
+                                                          onPressed: () =>
+                                                              showPayDebtDialog(
+                                                            context: context,
+                                                            orderId: dDoc.id,
+                                                            orderData: dData,
+                                                            staffPhone:
+                                                                _myPhone,
+                                                            staffName: _myName,
+                                                          ),
+                                                          child: const Text(
+                                                            'Оплатил долг',
+                                                            style: TextStyle(
+                                                              fontSize: 11,
+                                                              fontWeight:
+                                                                  FontWeight
+                                                                      .bold,
+                                                            ),
+                                                          ),
+                                                        ),
+                                                      ],
+                                                    ),
+                                                  );
+                                                }),
+                                              ],
+                                            ],
+                                          ),
+                                        ),
+                                      ],
+
+                                      const SizedBox(height: 20),
+
+                                      // --- БЛОК УПРАВЛЕНИЯ PUNCH-КАРТОЙ ---
+                                      Card(
+                                        elevation: isNextFree ? 2 : 0,
+                                        color: c.surface,
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius: BorderRadius.circular(
+                                            AppTheme.radiusCard,
+                                          ),
+                                          side: BorderSide(
+                                            color: isNextFree
+                                                ? c.success
+                                                : c.border,
+                                            width: isNextFree ? 1.8 : 1,
+                                          ),
+                                        ),
+                                        child: Padding(
+                                          padding: const EdgeInsets.all(16.0),
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              Row(
+                                                mainAxisAlignment:
+                                                    MainAxisAlignment
+                                                        .spaceBetween,
+                                                children: [
+                                                  Expanded(
+                                                    child: Row(
+                                                      children: [
+                                                        Icon(
+                                                          Icons.print,
+                                                          color: isNextFree
+                                                              ? c.success
+                                                              : c.warning,
+                                                        ),
+                                                        const SizedBox(
+                                                          width: 12,
+                                                        ),
+                                                        Expanded(
+                                                          child: Column(
+                                                            crossAxisAlignment:
+                                                                CrossAxisAlignment
+                                                                    .start,
+                                                            children: [
+                                                              Text(
+                                                                'Карта заправок',
+                                                                style:
+                                                                    TextStyle(
+                                                                  fontWeight:
+                                                                      FontWeight
+                                                                          .bold,
+                                                                  fontSize: 16,
+                                                                  color: c
+                                                                      .textPrimary,
+                                                                ),
+                                                              ),
+                                                              const SizedBox(
+                                                                height: 2,
+                                                              ),
+                                                              Text(
+                                                                'На круге: $punchProgress/$_punchCycle • Всего: $currentRefills шт. • Бесплатных: $completedPunchCycles',
+                                                                style:
+                                                                    TextStyle(
+                                                                  fontSize: 12,
+                                                                  color: c
+                                                                      .textSecondary,
+                                                                ),
+                                                              ),
+                                                            ],
+                                                          ),
+                                                        ),
+                                                      ],
+                                                    ),
+                                                  ),
+                                                  if (_canManageDebts) ...[
+                                                    const SizedBox(width: 8),
+                                                    Container(
+                                                      decoration: BoxDecoration(
+                                                        color: c.surfaceSubtle,
+                                                        borderRadius:
+                                                            BorderRadius
+                                                                .circular(20),
+                                                        border: Border.all(
+                                                          color: c.border,
                                                         ),
                                                       ),
-                                                      const SizedBox(height: 2),
-                                                      Text(
-                                                        'На круге: $progress/$_punchCycle • Всего: $currentRefills шт. • Закрыто карт: $completedCards',
-                                                        style: TextStyle(
-                                                          fontSize: 12,
-                                                          color: isDark
-                                                              ? context.appColors.textSecondary
-                                                              : Colors
-                                                                  .blueGrey[700],
+                                                      child: Row(
+                                                        mainAxisSize:
+                                                            MainAxisSize.min,
+                                                        children: [
+                                                          IconButton(
+                                                            tooltip:
+                                                                '-1 заправка',
+                                                            icon: Icon(
+                                                              Icons.remove,
+                                                              color: c.danger,
+                                                            ),
+                                                            onPressed:
+                                                                currentRefills >
+                                                                        0
+                                                                    ? () =>
+                                                                        _updateCartridgeRefills(
+                                                                          -1,
+                                                                        )
+                                                                    : null,
+                                                          ),
+                                                          Text(
+                                                            '$currentRefills',
+                                                            style: TextStyle(
+                                                              fontWeight:
+                                                                  FontWeight
+                                                                      .bold,
+                                                              fontSize: 16,
+                                                              color:
+                                                                  c.textPrimary,
+                                                            ),
+                                                          ),
+                                                          IconButton(
+                                                            tooltip:
+                                                                '+1 заправка',
+                                                            icon: Icon(
+                                                              Icons.add,
+                                                              color: c.success,
+                                                            ),
+                                                            onPressed: () =>
+                                                                _updateCartridgeRefills(
+                                                              1,
+                                                            ),
+                                                          ),
+                                                        ],
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ],
+                                              ),
+                                              if (isNextFree) ...[
+                                                const SizedBox(height: 10),
+                                                Container(
+                                                  width: double.infinity,
+                                                  padding: const EdgeInsets
+                                                      .symmetric(
+                                                    horizontal: 10,
+                                                    vertical: 8,
+                                                  ),
+                                                  decoration: BoxDecoration(
+                                                    color: c.success,
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                      8,
+                                                    ),
+                                                  ),
+                                                  child: const Row(
+                                                    children: [
+                                                      Icon(
+                                                        Icons.card_giftcard,
+                                                        color: Colors.white,
+                                                        size: 18,
+                                                      ),
+                                                      SizedBox(width: 8),
+                                                      Expanded(
+                                                        child: Text(
+                                                          'Следующая заправка — БЕСПЛАТНО!',
+                                                          style: TextStyle(
+                                                            color: Colors.white,
+                                                            fontWeight:
+                                                                FontWeight.bold,
+                                                            fontSize: 13,
+                                                          ),
                                                         ),
                                                       ),
                                                     ],
                                                   ),
                                                 ),
                                               ],
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+
+                                      const SizedBox(height: 24),
+
+                                      // --- БЛОК СЛУЖЕБНЫХ ЗАМЕТОК ---
+                                      Row(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.spaceBetween,
+                                        children: [
+                                          Text(
+                                            'СЛУЖЕБНЫЕ ЗАМЕТКИ',
+                                            style: TextStyle(
+                                              fontSize: 12.5,
+                                              fontWeight: FontWeight.bold,
+                                              color: c.textSecondary,
+                                              letterSpacing: 1.0,
                                             ),
                                           ),
-                                          if (_canManageDebts) ...[
-                                            const SizedBox(width: 8),
-                                            Container(
-                                              decoration: BoxDecoration(
-                                                color: context.appColors.border,
-                                                borderRadius:
-                                                    BorderRadius.circular(20),
+                                          TextButton.icon(
+                                            onPressed: _showAddCommentDialog,
+                                            icon: const Icon(
+                                              Icons.add_comment,
+                                              size: 18,
+                                            ),
+                                            label: const Text('Оценить'),
+                                          ),
+                                        ],
+                                      ),
+
+                                      if (commentDocs.isEmpty)
+                                        Padding(
+                                          padding: const EdgeInsets.all(12.0),
+                                          child: Text(
+                                            'Пока нет комментариев о клиенте.',
+                                            style: TextStyle(
+                                              color: c.textSecondary,
+                                              fontStyle: FontStyle.italic,
+                                            ),
+                                          ),
+                                        )
+                                      else
+                                        ListView.builder(
+                                          shrinkWrap: true,
+                                          physics:
+                                              const NeverScrollableScrollPhysics(),
+                                          itemCount: commentDocs.length,
+                                          itemBuilder: (context, index) {
+                                            final commentData =
+                                                commentDocs[index].data()
+                                                    as Map<String, dynamic>;
+                                            final stars =
+                                                ((commentData['stars'] ?? 5)
+                                                        as num)
+                                                    .toInt();
+                                            final text =
+                                                (commentData['text'] ?? '')
+                                                    .toString();
+                                            final author =
+                                                (commentData['author'] ??
+                                                        'Админ')
+                                                    .toString();
+
+                                            String dateStr = '';
+                                            if (commentData['created_at']
+                                                is Timestamp) {
+                                              final dt = (commentData[
+                                                      'created_at']
+                                                  as Timestamp)
+                                                  .toDate();
+                                              dateStr = DateFormat(
+                                                'dd.MM.yy HH:mm',
+                                              ).format(dt);
+                                            }
+
+                                            final Color badgeColor = stars >= 4
+                                                ? c.success
+                                                : (stars >= 3
+                                                    ? c.warning
+                                                    : c.danger);
+
+                                            return Card(
+                                              elevation: 0,
+                                              color: c.surface,
+                                              margin: const EdgeInsets.only(
+                                                bottom: 8,
                                               ),
-                                              child: Row(
-                                                mainAxisSize: MainAxisSize.min,
-                                                children: [
-                                                  IconButton(
-                                                    tooltip: '-1 заправка',
-                                                    icon: const Icon(
-                                                      Icons.remove,
-                                                      color: Colors.redAccent,
-                                                    ),
-                                                    onPressed: currentRefills > 0
-                                                        ? () =>
-                                                            _updateCartridgeRefills(
-                                                                -1)
-                                                        : null,
+                                              shape: RoundedRectangleBorder(
+                                                borderRadius:
+                                                    BorderRadius.circular(8),
+                                                side: BorderSide(
+                                                  color: c.border,
+                                                ),
+                                              ),
+                                              child: ListTile(
+                                                leading: Container(
+                                                  padding:
+                                                      const EdgeInsets.all(8),
+                                                  decoration: BoxDecoration(
+                                                    color: badgeColor
+                                                        .withOpacity(0.14),
+                                                    shape: BoxShape.circle,
                                                   ),
-                                                  Text(
-                                                    '$currentRefills',
-                                                    style: const TextStyle(
+                                                  child: Text(
+                                                    stars.toString(),
+                                                    style: TextStyle(
                                                       fontWeight:
                                                           FontWeight.bold,
-                                                      fontSize: 16,
+                                                      color: badgeColor,
                                                     ),
                                                   ),
-                                                  IconButton(
-                                                    tooltip: '+1 заправка',
-                                                    icon: const Icon(
-                                                      Icons.add,
-                                                      color: Colors.green,
-                                                    ),
-                                                    onPressed: () =>
-                                                        _updateCartridgeRefills(
-                                                            1),
-                                                  ),
-                                                ],
-                                              ),
-                                            ),
-                                          ],
-                                        ],
-                                      ),
-                                      if (isNextFree) ...[
-                                        const SizedBox(height: 10),
-                                        Container(
-                                          width: double.infinity,
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 10,
-                                            vertical: 8,
-                                          ),
-                                          decoration: BoxDecoration(
-                                            color: Colors.green[700],
-                                            borderRadius:
-                                                BorderRadius.circular(8),
-                                          ),
-                                          child: const Row(
-                                            children: [
-                                              Icon(Icons.card_giftcard,
-                                                  color: Colors.white, size: 18),
-                                              SizedBox(width: 8),
-                                              Expanded(
-                                                child: Text(
-                                                  'Следующая заправка — БЕСПЛАТНО!',
+                                                ),
+                                                title: Text(
+                                                  text,
                                                   style: TextStyle(
-                                                    color: Colors.white,
-                                                    fontWeight: FontWeight.bold,
-                                                    fontSize: 13,
+                                                    fontSize: 14,
+                                                    color: c.textPrimary,
+                                                  ),
+                                                ),
+                                                subtitle: Text(
+                                                  '$author • $dateStr',
+                                                  style: TextStyle(
+                                                    fontSize: 11,
+                                                    color: c.textSecondary,
                                                   ),
                                                 ),
                                               ),
-                                            ],
-                                          ),
+                                            );
+                                          },
                                         ),
-                                      ],
-                                    ],
-                                  ),
-                                ),
-                              );
-                            },
-                          ),
 
-                          const SizedBox(height: 24),
-                          
-                          // --- БЛОК ОТЗЫВОВ МАСТЕРОВ ---
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Text('СЛУЖЕБНЫЕ ЗАМЕТКИ', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: context.appColors.textSecondary)),
-                              TextButton.icon(
-                                onPressed: _showAddCommentDialog, 
-                                icon: const Icon(Icons.add_comment, size: 18), 
-                                label: const Text('Оценить')
-                              )
+                                      const SizedBox(height: 24),
+
+                                      // --- ИСТОРИЯ ЗАКАЗОВ ---
+                                      Text(
+                                        'ИСТОРИЯ ЗАКАЗОВ (${orders.length})',
+                                        style: TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.bold,
+                                          color: c.textSecondary,
+                                          letterSpacing: 1.0,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 8),
+
+                                      if (orders.isEmpty)
+                                        Text(
+                                          'Нет истории заказов',
+                                          style: TextStyle(
+                                            color: c.textSecondary,
+                                          ),
+                                        )
+                                      else
+                                        ListView.builder(
+                                          shrinkWrap: true,
+                                          physics:
+                                              const NeverScrollableScrollPhysics(),
+                                          itemCount: orders.length,
+                                          itemBuilder: (context, i) {
+                                            final oDoc = orders[i];
+                                            final oData = oDoc.data()
+                                                as Map<String, dynamic>;
+                                            final oStatus =
+                                                (oData['status'] ?? 'unknown')
+                                                    .toString();
+                                            final bool isDelayedParent =
+                                                isOrderJustDelayed(oData);
+                                            final bool isStore =
+                                                oData['is_from_store'] == true;
+
+                                            final double orderTotal =
+                                                getOrderTotalPrice(oData);
+                                            final double orderPaid =
+                                                getOrderPaidCash(oData);
+                                            final double orderBonuses =
+                                                getOrderBonusesUsed(oData);
+                                            final double orderDebt =
+                                                getOrderDebt(oData);
+
+                                            Color sColor = c.textSecondary;
+                                            if (isDelayedParent) {
+                                              sColor = c.warning;
+                                            } else if (oStatus == 'new' ||
+                                                oStatus ==
+                                                    'awaiting_approval') {
+                                              sColor = c.accentText;
+                                            } else if (oStatus ==
+                                                'in_progress') {
+                                              sColor = c.warning;
+                                            } else if (oStatus == 'completed') {
+                                              sColor = c.success;
+                                            } else if (oStatus == 'canceled') {
+                                              sColor = c.danger;
+                                            }
+
+                                            final String orderNum =
+                                                _formatOrderNumber(
+                                              oDoc.id,
+                                              oData,
+                                            );
+                                            final String statusLabel =
+                                                _orderStatusLabel(
+                                              oStatus,
+                                              isDelayedParent,
+                                            );
+                                            final String titleText = isStore
+                                                ? 'Заказ из магазина ($orderNum)'
+                                                : '${(oData['device_type'] ?? 'Заказ').toString()} • $orderNum';
+
+                                            final String amountText;
+                                            if (isDelayedParent) {
+                                              amountText = 'Перенесён';
+                                            } else if (oStatus == 'completed') {
+                                              if (orderTotal > 0 &&
+                                                  orderBonuses > 0) {
+                                                amountText =
+                                                    '${formatOrderAmount(orderPaid)} TMT + ${formatOrderAmount(orderBonuses)} Б';
+                                              } else {
+                                                amountText =
+                                                    '${formatOrderAmount(orderTotal)} TMT';
+                                              }
+                                            } else if (orderTotal > 0) {
+                                              amountText =
+                                                  '${formatOrderAmount(orderTotal)} TMT';
+                                            } else {
+                                              amountText = statusLabel;
+                                            }
+
+                                            final ts = (oData['completed_at'] ??
+                                                    oData['created_at'])
+                                                as Timestamp?;
+                                            final dateLabel = ts != null
+                                                ? DateFormat('dd.MM.yy')
+                                                    .format(ts.toDate())
+                                                : '';
+
+                                            return Card(
+                                              color: c.surface,
+                                              elevation: 0,
+                                              margin: const EdgeInsets.only(
+                                                bottom: 8,
+                                              ),
+                                              shape: RoundedRectangleBorder(
+                                                borderRadius:
+                                                    BorderRadius.circular(
+                                                  AppTheme.radiusCard,
+                                                ),
+                                                side: BorderSide(
+                                                  color: orderDebt > 0
+                                                      ? c.danger
+                                                          .withOpacity(0.55)
+                                                      : c.border,
+                                                ),
+                                              ),
+                                              child: InkWell(
+                                                onTap: () {
+                                                  Navigator.push(
+                                                    context,
+                                                    MaterialPageRoute(
+                                                      builder: (_) =>
+                                                          OrderDetailsScreen(
+                                                        orderId: oDoc.id,
+                                                        orderData: oData,
+                                                        fromProfile: true,
+                                                      ),
+                                                    ),
+                                                  );
+                                                },
+                                                borderRadius:
+                                                    BorderRadius.circular(
+                                                  AppTheme.radiusCard,
+                                                ),
+                                                child: ListTile(
+                                                  leading: Icon(
+                                                    isStore
+                                                        ? Icons
+                                                            .local_mall_outlined
+                                                        : Icons
+                                                            .build_circle_outlined,
+                                                    color: sColor,
+                                                  ),
+                                                  title: Text(
+                                                    titleText,
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: TextStyle(
+                                                      fontWeight:
+                                                          FontWeight.w700,
+                                                      color: c.textPrimary,
+                                                    ),
+                                                  ),
+                                                  subtitle: Text(
+                                                    '${(oData['problem'] ?? statusLabel).toString()}${dateLabel.isNotEmpty ? ' • $dateLabel' : ''}',
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: TextStyle(
+                                                      color: c.textSecondary,
+                                                    ),
+                                                  ),
+                                                  trailing: Row(
+                                                    mainAxisSize:
+                                                        MainAxisSize.min,
+                                                    children: [
+                                                      Column(
+                                                        mainAxisAlignment:
+                                                            MainAxisAlignment
+                                                                .center,
+                                                        crossAxisAlignment:
+                                                            CrossAxisAlignment
+                                                                .end,
+                                                        children: [
+                                                          Text(
+                                                            amountText,
+                                                            style: AppTheme
+                                                                .displayStyle(
+                                                              fontSize: 13.5,
+                                                              fontWeight:
+                                                                  FontWeight
+                                                                      .w800,
+                                                              color: isDelayedParent
+                                                                  ? c.warning
+                                                                  : (oStatus ==
+                                                                          'canceled'
+                                                                      ? c.danger
+                                                                      : c.success),
+                                                            ),
+                                                          ),
+                                                          if (orderDebt > 0)
+                                                            Text(
+                                                              'Долг ${formatOrderAmount(orderDebt)} TMT',
+                                                              style: TextStyle(
+                                                                fontSize: 11,
+                                                                fontWeight:
+                                                                    FontWeight
+                                                                        .w700,
+                                                                color: c.danger,
+                                                              ),
+                                                            ),
+                                                        ],
+                                                      ),
+                                                      const SizedBox(width: 4),
+                                                      Icon(
+                                                        Icons
+                                                            .chevron_right_rounded,
+                                                        color: c.textSecondary,
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ),
+                                              ),
+                                            );
+                                          },
+                                        ),
+                                    ],
+                                  );
+                                },
+                              ),
+                              const SizedBox(height: 36),
                             ],
                           ),
-                          
-                          if (!snapshot.hasData || snapshot.data!.docs.isEmpty)
-                            Padding(
-                              padding: EdgeInsets.all(16.0),
-                              child: Text('Пока нет комментариев о клиенте.', style: TextStyle(color: context.appColors.textSecondary, fontStyle: FontStyle.italic)),
-                            )
-                          else
-                            ListView.builder(
-                              shrinkWrap: true,
-                              physics: const NeverScrollableScrollPhysics(),
-                              itemCount: snapshot.data!.docs.length,
-                              itemBuilder: (context, index) {
-                                final sortedDocs = snapshot.data!.docs.toList();
-                                sortedDocs.sort((a, b) {
-                                  final aTime = (a.data() as Map<String, dynamic>)['created_at'] as Timestamp?;
-                                  final bTime = (b.data() as Map<String, dynamic>)['created_at'] as Timestamp?;
-                                  if (aTime == null || bTime == null) return 0;
-                                  return bTime.compareTo(aTime);
-                                });
-
-                                final commentData = sortedDocs[index].data() as Map<String, dynamic>;
-                                final stars = commentData['stars'] as int? ?? 5;
-                                final text = commentData['text'] ?? '';
-                                final author = commentData['author'] ?? 'Админ';
-                                
-                                String dateStr = '';
-                                if (commentData['created_at'] != null) {
-                                   final dt = (commentData['created_at'] as Timestamp).toDate();
-                                   dateStr = DateFormat('dd.MM.yy HH:mm').format(dt);
-                                }
-
-                                return Card(
-                                  color: context.appColors.surface,
-                                  margin: const EdgeInsets.only(bottom: 8),
-                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8), side: BorderSide(color: context.appColors.border)),
-                                  child: ListTile(
-                                    leading: Container(
-                                      padding: const EdgeInsets.all(6),
-                                      decoration: BoxDecoration(color: stars >= 4 ? Colors.green[100] : (stars >= 3 ? context.appColors.warning.withOpacity(0.12) : Colors.red[100]), shape: BoxShape.circle),
-                                      child: Text(stars.toString(), style: TextStyle(fontWeight: FontWeight.bold, color: stars >= 4 ? Colors.green[800] : (stars >= 3 ? context.appColors.warning : Colors.red[800]))),
-                                    ),
-                                    title: Text(text, style: TextStyle(fontSize: 14, color: context.appColors.textPrimary)),
-                                    subtitle: Text('$author • $dateStr', style: TextStyle(fontSize: 11, color: context.appColors.textSecondary)),
-                                  ),
-                                );
-                              },
-                            ),
-
-                          const SizedBox(height: 24),
-
-                          // --- БЛОК ФИНАНСОВ И ИСТОРИИ (С РАСЧЕТОМ LTV) ---
-                          Text('ИСТОРИЯ ЗАКАЗОВ', style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: context.appColors.textSecondary)),
-                          const SizedBox(height: 8),
-                          StreamBuilder<QuerySnapshot>(
-                            stream: FirebaseFirestore.instance.collection('orders').where('phone', isEqualTo: phone).snapshots(),
-                            builder: (context, orderSnap) {
-                              if (orderSnap.connectionState == ConnectionState.waiting) return const CircularProgressIndicator();
-                              
-                              final orders = orderSnap.hasData ? orderSnap.data!.docs.toList() : [];
-                              
-                              // Считаем LTV (общую сумму) и общий долг клиента
-                              double totalSpent = 0;
-                              double totalDebt = 0;
-                              final List<QueryDocumentSnapshot> debtOrders = [];
-
-                              for (var o in orders) {
-                                final oData = o.data() as Map<String, dynamic>;
-                                if (oData['status'] == 'completed') {
-                                  totalSpent += parseOrderAmount(oData['price_num'] ?? oData['price']);
-                                  final d = getOrderDebt(oData);
-                                  if (d > 0) {
-                                    totalDebt += d;
-                                    debtOrders.add(o);
-                                  }
-                                }
-                              }
-
-                              orders.sort((a, b) {
-                                  final aTime = (a.data() as Map<String, dynamic>)['created_at'] as Timestamp?;
-                                  final bTime = (b.data() as Map<String, dynamic>)['created_at'] as Timestamp?;
-                                  if (aTime == null || bTime == null) return 0;
-                                  return bTime.compareTo(aTime);
-                              });
-
-                              return Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  // Мини-статистика по клиенту
-                                  Row(
-                                    children: [
-                                      Expanded(
-                                        child: Container(
-                                          padding: const EdgeInsets.all(12),
-                                          decoration: BoxDecoration(
-                                            color: context.appColors.accent.withOpacity(isDark ? 0.14 : 0.08),
-                                            borderRadius: BorderRadius.circular(AppTheme.radiusControl),
-                                            border: Border.all(color: context.appColors.accent.withOpacity(0.3)),
-                                          ),
-                                          child: Column(
-                                            crossAxisAlignment: CrossAxisAlignment.start,
-                                            children: [
-                                              Text('Баланс бонусов', style: TextStyle(fontSize: 11.5, color: context.appColors.textSecondary)),
-                                              const SizedBox(height: 2),
-                                              Text(
-                                                '$currentBonuses Б',
-                                                style: AppTheme.displayStyle(fontSize: 18, fontWeight: FontWeight.w800, color: context.appColors.accentText),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Expanded(
-                                        child: Container(
-                                          padding: const EdgeInsets.all(12),
-                                          decoration: BoxDecoration(
-                                            color: context.appColors.success.withOpacity(isDark ? 0.14 : 0.08),
-                                            borderRadius: BorderRadius.circular(AppTheme.radiusControl),
-                                            border: Border.all(color: context.appColors.success.withOpacity(0.3)),
-                                          ),
-                                          child: Column(
-                                            crossAxisAlignment: CrossAxisAlignment.start,
-                                            children: [
-                                              Text('Принес сервису', style: TextStyle(fontSize: 11.5, color: context.appColors.textSecondary)),
-                                              const SizedBox(height: 2),
-                                              Text(
-                                                '${totalSpent.toStringAsFixed(0)} TMT',
-                                                style: AppTheme.displayStyle(fontSize: 18, fontWeight: FontWeight.w800, color: context.appColors.success),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 12),
-
-                                  if (totalDebt > 0) ...[
-                                    Container(
-                                      padding: const EdgeInsets.all(14),
-                                      margin: const EdgeInsets.only(bottom: 12),
-                                      decoration: BoxDecoration(
-                                        color: context.appColors.danger.withOpacity(0.12),
-                                        borderRadius: BorderRadius.circular(12),
-                                        border: Border.all(color: Colors.red, width: 1.5),
-                                      ),
-                                      child: Column(
-                                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                                        children: [
-                                          Row(
-                                            children: [
-                                              const Icon(Icons.money_off_csred, color: Colors.red),
-                                              const SizedBox(width: 8),
-                                              Expanded(
-                                                child: Text(
-                                                  'НЕЗАКРЫТЫЙ ДОЛГ: ${formatOrderAmount(totalDebt)} TMT',
-                                                  style: TextStyle(
-                                                    fontWeight: FontWeight.w900,
-                                                    fontSize: 15,
-                                                    color: context.appColors.danger,
-                                                  ),
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                          if (_canManageDebts) ...[
-                                            const SizedBox(height: 8),
-                                            ...debtOrders.map((dDoc) {
-                                              final dData = dDoc.data() as Map<String, dynamic>;
-                                              final dVal = getOrderDebt(dData);
-                                              final dTitle = (dData['problem'] ?? dData['device_type'] ?? 'Заказ').toString();
-                                              return Padding(
-                                                padding: const EdgeInsets.only(top: 6),
-                                                child: Row(
-                                                  children: [
-                                                    Expanded(
-                                                      child: Text(
-                                                        '$dTitle — ${formatOrderAmount(dVal)} TMT',
-                                                        maxLines: 1,
-                                                        overflow: TextOverflow.ellipsis,
-                                                        style: TextStyle(
-                                                          fontSize: 13,
-                                                          fontWeight: FontWeight.w600,
-                                                          color: context.appColors.textPrimary,
-                                                        ),
-                                                      ),
-                                                    ),
-                                                    const SizedBox(width: 8),
-                                                    ElevatedButton(
-                                                      style: ElevatedButton.styleFrom(
-                                                        backgroundColor: Colors.green[600],
-                                                        foregroundColor: Colors.white,
-                                                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                                                        minimumSize: Size.zero,
-                                                      ),
-                                                      onPressed: () => showPayDebtDialog(
-                                                        context: context,
-                                                        orderId: dDoc.id,
-                                                        orderData: dData,
-                                                        staffPhone: _myPhone,
-                                                        staffName: _myName,
-                                                      ),
-                                                      child: const Text('Оплатил долг', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-                                                    ),
-                                                  ],
-                                                ),
-                                              );
-                                            }),
-                                          ],
-                                        ],
-                                      ),
-                                    ),
-                                  ],
-
-                                  if (orders.isEmpty) 
-                                    Text('Нет истории заказов', style: TextStyle(color: context.appColors.textSecondary))
-                                  else
-                                    ListView.builder(
-                                      shrinkWrap: true,
-                                      physics: const NeverScrollableScrollPhysics(),
-                                      itemCount: orders.length,
-                                      itemBuilder: (context, i) {
-                                        final oData = orders[i].data() as Map<String, dynamic>;
-                                        final oStatus = oData['status'] ?? 'unknown';
-                                        
-                                        final c = context.appColors;
-                                        Color sColor = c.textSecondary;
-                                        if (oStatus == 'new') sColor = c.accentText;
-                                        if (oStatus == 'in_progress') sColor = c.warning;
-                                        if (oStatus == 'completed') sColor = c.success;
-
-                                        return Card(
-                                          color: c.surface,
-                                          elevation: 0,
-                                          margin: const EdgeInsets.only(bottom: 8),
-                                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppTheme.radiusCard), side: BorderSide(color: c.border)),
-                                          child: InkWell(
-                                            onTap: () {
-                                              Navigator.push(
-                                                context,
-                                                MaterialPageRoute(
-                                                  builder: (_) => OrderDetailsScreen(
-                                                    orderId: orders[i].id,
-                                                    orderData: oData,
-                                                    fromProfile: true,
-                                                  ),
-                                                ),
-                                              );
-                                            },
-                                            borderRadius: BorderRadius.circular(AppTheme.radiusCard),
-                                            child: ListTile(
-                                              leading: Icon(Icons.build_circle_outlined, color: sColor),
-                                              title: Text(oData['device_type'] ?? 'Устройство', style: TextStyle(fontWeight: FontWeight.w700, color: c.textPrimary)),
-                                              subtitle: Text(oData['problem'] ?? '', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: c.textSecondary)),
-                                              trailing: Row(
-                                                mainAxisSize: MainAxisSize.min,
-                                                children: [
-                                                  Text('${oData['price'] ?? '?'} TMT', style: AppTheme.displayStyle(fontSize: 14, fontWeight: FontWeight.w800, color: c.success)),
-                                                  const SizedBox(width: 6),
-                                                  Icon(Icons.chevron_right_rounded, color: c.textSecondary),
-                                                ],
-                                              ),
-                                            ),
-                                          ),
-                                        );
-                                      }
-                                    ),
-                                ],
-                              );
-                            }
-                          ),
-                          const SizedBox(height: 40),
-                        ],
+                        ),
                       ),
-                    ),
-                  ),
-                ],
+                    ],
+                  );
+                },
               );
-            }
-          );
-        }
-      ),
+            },
+          ),
+        ),
       ),
     );
   }
 }
-

@@ -27,11 +27,102 @@ String formatOrderAmount(double value) {
   );
 }
 
-/// Возвращает актуальную сумму долга по заказу (учитывает и новый has_debt/debt_amount_num, и старый String).
+/// Возвращает true, если заказ является чистым переносом-родителем
+/// (не должен дважды учитываться в выручке, долгах и счётчиках выполненных).
+bool isOrderJustDelayed(Map<String, dynamic> data) {
+  return data['is_just_delayed'] == true;
+}
+
+/// Возвращает фактически учтённые бонусы по заказу.
+/// Для перенесённых (is_just_delayed / bonuses_transferred) и возвращённых (bonuses_refunded) — 0.
+double getOrderBonusesUsed(Map<String, dynamic> data) {
+  if (isOrderJustDelayed(data)) return 0.0;
+  if (data['bonuses_transferred'] == true || data['bonuses_refunded'] == true) {
+    return 0.0;
+  }
+  final double val = parseOrderAmount(data['bonuses_used']);
+  return val > 0.009 ? val : 0.0;
+}
+
+/// Общая сумма заказа (total_price) с аккуратным fallback на subtotal / price_num / price
+/// для старых заказов без новых полей. Для is_just_delayed == true всегда 0.
+double getOrderTotalPrice(Map<String, dynamic> data) {
+  if (isOrderJustDelayed(data)) return 0.0;
+  if (data['total_price'] != null) {
+    final double v = parseOrderAmount(data['total_price']);
+    return v > 0 ? v : 0.0;
+  }
+  if (data['subtotal'] != null) {
+    final double v = parseOrderAmount(data['subtotal']);
+    return v > 0 ? v : 0.0;
+  }
+  final double bonuses = getOrderBonusesUsed(data);
+  if (data['cash_due'] != null) {
+    final double cash = parseOrderAmount(data['cash_due']);
+    final double sum = (cash > 0 ? cash : 0.0) + bonuses;
+    return sum > 0 ? sum : 0.0;
+  }
+  final double legacy = parseOrderAmount(data['price_num'] ?? data['price']);
+  return legacy > 0 ? legacy : 0.0;
+}
+
+/// Сумма к оплате деньгами (cash_due = max(0, total_price - bonuses_used))
+/// с fallback для старых заказов. Для is_just_delayed == true всегда 0.
+double getOrderCashDue(Map<String, dynamic> data) {
+  if (isOrderJustDelayed(data)) return 0.0;
+  if (data['cash_due'] != null) {
+    final double v = parseOrderAmount(data['cash_due']);
+    return v > 0 ? v : 0.0;
+  }
+  final double total = getOrderTotalPrice(data);
+  final double bonuses = getOrderBonusesUsed(data);
+  final double due = ((total - bonuses) * 100).round() / 100.0;
+  return due > 0.009 ? due : 0.0;
+}
+
+/// Фактически внесённая денежная оплата (paid_cash) с аккуратным fallback на paid_amount.
+/// Для is_just_delayed == true и заказов, оплаченных бонусами на 100% (cash_due == 0), всегда 0.
+double getOrderPaidCash(Map<String, dynamic> data) {
+  if (isOrderJustDelayed(data)) return 0.0;
+  final double cashDue = getOrderCashDue(data);
+  if (cashDue <= 0.009) return 0.0;
+
+  if (data['paid_cash'] != null) {
+    final double v = parseOrderAmount(data['paid_cash']);
+    return v > 0 ? v : 0.0;
+  }
+  if (data['paid_amount_num'] != null || data['paid_amount'] != null) {
+    final double v =
+        parseOrderAmount(data['paid_amount_num'] ?? data['paid_amount']);
+    return v > 0 ? v : 0.0;
+  }
+  if (data['status'] == 'completed') {
+    if (data['has_debt'] == true) {
+      final double storedDebt =
+          parseOrderAmount(data['debt_amount_num'] ?? data['debt_amount']);
+      final double fallbackPaid =
+          ((cashDue - storedDebt) * 100).round() / 100.0;
+      return fallbackPaid > 0.009 ? fallbackPaid : 0.0;
+    }
+    return cashDue;
+  }
+  return 0.0;
+}
+
+/// Возвращает актуальную сумму долга по заказу строго от денежного остатка (cash_due - paid_cash).
+/// - Перенесённые заказы (is_just_delayed == true) и отменённые не дают долг.
+/// - Заказы, оплаченные бонусами на 100% (cash_due == 0), никогда не попадают в должники.
+/// - При явном закрытии долга (has_debt == false) возвращает 0.
 double getOrderDebt(Map<String, dynamic> data) {
+  if (isOrderJustDelayed(data)) return 0.0;
+  if (data['status'] == 'canceled') return 0.0;
   if (data['has_debt'] == false) return 0.0;
-  final double debt =
-      parseOrderAmount(data['debt_amount_num'] ?? data['debt_amount']);
+
+  final double cashDue = getOrderCashDue(data);
+  if (cashDue <= 0.009) return 0.0;
+
+  final double paidCash = getOrderPaidCash(data);
+  final double debt = ((cashDue - paidCash) * 100).round() / 100.0;
   return debt > 0.009 ? debt : 0.0;
 }
 
@@ -216,11 +307,7 @@ Future<bool> showPayDebtDialog({
                             );
                           }
 
-                          final double currentPaid = parseOrderAmount(
-                            current['paid_cash'] ??
-                                current['paid_amount_num'] ??
-                                current['paid_amount'],
-                          );
+                          final double currentPaid = getOrderPaidCash(current);
                           final double newPaid =
                               ((currentPaid + payValue) * 100).round() / 100.0;
                           double newDebt =

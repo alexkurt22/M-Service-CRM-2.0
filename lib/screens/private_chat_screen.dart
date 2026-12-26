@@ -57,13 +57,32 @@ class _PrivateChatScreenState extends State<PrivateChatScreen> {
 
   // Защита от повторных записей is_read при каждом скролле
   final Set<String> _markedReadIds = {};
+  late Stream<QuerySnapshot> _messagesStream;
 
   bool get _isClientChat => widget.roomId.startsWith('private_');
+
+  Stream<QuerySnapshot> _createMessagesStream(String roomId) {
+    return FirebaseFirestore.instance
+        .collection('chat_rooms')
+        .doc(roomId)
+        .collection('messages')
+        .orderBy('created_at', descending: true)
+        .snapshots();
+  }
 
   @override
   void initState() {
     super.initState();
+    _messagesStream = _createMessagesStream(widget.roomId);
     _loadMyData();
+  }
+
+  @override
+  void didUpdateWidget(covariant PrivateChatScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.roomId != widget.roomId) {
+      _messagesStream = _createMessagesStream(widget.roomId);
+    }
   }
 
   @override
@@ -773,12 +792,7 @@ class _PrivateChatScreenState extends State<PrivateChatScreen> {
         children: [
           Expanded(
             child: StreamBuilder<QuerySnapshot>(
-              stream: FirebaseFirestore.instance
-                  .collection('chat_rooms')
-                  .doc(widget.roomId)
-                  .collection('messages')
-                  .orderBy('created_at', descending: true)
-                  .snapshots(),
+              stream: _messagesStream,
               builder: (context, snapshot) {
                 if (!snapshot.hasData) {
                   return const Center(child: CircularProgressIndicator());
