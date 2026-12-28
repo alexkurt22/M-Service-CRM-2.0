@@ -67,8 +67,12 @@ class CashOperationType {
   static const String settleField = 'settle_field';
   static const String encashment = 'encashment';
   static const String safeInit = 'safe_init';
+  static const String safeRefundableExpense = 'safe_refundable_expense';
+  static const String safeRefundReturn = 'safe_refund_return';
+  static const String safeEnvelopeSpend = 'safe_envelope_spend';
+  static const String safeBillPayment = 'safe_bill_payment';
 
-  static String label(String type) {
+  static String label(String type, {String? masterName}) {
     switch (type) {
       case income:
         return 'Приход';
@@ -81,11 +85,20 @@ class CashOperationType {
       case transfer:
         return 'Перевод';
       case settleField:
-        return 'Принятие кассы';
+        final clean = (masterName ?? '').trim();
+        return clean.isNotEmpty ? 'Закрытие кассы • $clean' : 'Закрытие кассы';
       case encashment:
         return 'Закрытие кассы';
       case safeInit:
         return 'Начальный остаток Сейфа';
+      case safeRefundableExpense:
+        return 'Возвратный расход';
+      case safeRefundReturn:
+        return 'Возврат в Сейф';
+      case safeEnvelopeSpend:
+        return 'Расход из конверта';
+      case safeBillPayment:
+        return 'Обязательный платёж';
       default:
         return 'Операция';
     }
@@ -1419,4 +1432,1348 @@ Future<void> cancelFieldCashHandover({
       nextState.toFirestoreMap(updatedBy: normPhone),
     );
   });
+}
+
+// ============================================================================
+// УМНЫЙ СЕЙФ (Этап 5.10): ВОЗВРАТНЫЕ РАСХОДЫ, КОНВЕРТЫ, ОБЯЗАТЕЛЬНЫЕ ПЛАТЕЖИ
+// ============================================================================
+
+const List<String> _ruMonthsNominative = [
+  'Январь',
+  'Февраль',
+  'Март',
+  'Апрель',
+  'Май',
+  'Июнь',
+  'Июль',
+  'Август',
+  'Сентябрь',
+  'Октябрь',
+  'Ноябрь',
+  'Декабрь',
+];
+
+const List<String> _ruMonthsGenitive = [
+  'января',
+  'февраля',
+  'марта',
+  'апреля',
+  'мая',
+  'июня',
+  'июля',
+  'августа',
+  'сентября',
+  'октября',
+  'ноября',
+  'декабря',
+];
+
+const List<String> _ruWeekdaysCapitalized = [
+  'Понедельник',
+  'Вторник',
+  'Среда',
+  'Четверг',
+  'Пятница',
+  'Суббота',
+  'Воскресенье',
+];
+
+/// Возвращает ключ месяца формата `YYYY-MM` (например, `2026-12`).
+String formatSafeMonthKey(DateTime dt) =>
+    '${dt.year}-${dt.month.toString().padLeft(2, '0')}';
+
+/// Превращает `YYYY-MM` в читаемую русскую подпись (`Декабрь 2026`).
+String formatSafeMonthKeyLabel(String monthKey) {
+  final parts = monthKey.trim().split('-');
+  if (parts.length == 2) {
+    final year = int.tryParse(parts[0]);
+    final month = int.tryParse(parts[1]);
+    if (year != null && month != null && month >= 1 && month <= 12) {
+      return '${_ruMonthsNominative[month - 1]} $year';
+    }
+  }
+  return monthKey;
+}
+
+/// Заголовок дня для ленты операций (как в чате):
+/// `Сегодня, 28 декабря — Понедельник` / `27 декабря — Воскресенье`.
+String formatCashHistoryDayHeader(DateTime day, {DateTime? now}) {
+  final ref = now ?? DateTime.now();
+  final bool isToday =
+      day.year == ref.year && day.month == ref.month && day.day == ref.day;
+  final String monthName = _ruMonthsGenitive[day.month - 1];
+  final String weekday = _ruWeekdaysCapitalized[day.weekday - 1];
+  if (isToday) {
+    return 'Сегодня, ${day.day} $monthName — $weekday';
+  }
+  if (day.year != ref.year) {
+    return '${day.day} $monthName ${day.year} — $weekday';
+  }
+  return '${day.day} $monthName — $weekday';
+}
+
+bool isTimestampInCalendarMonth(Timestamp? ts, DateTime ref) {
+  if (ts == null) return false;
+  final dt = ts.toDate();
+  return dt.year == ref.year && dt.month == ref.month;
+}
+
+DocumentReference<Map<String, dynamic>> safeConfigDocRef(
+  FirebaseFirestore db,
+) =>
+    db.collection('settings').doc('safe_config');
+
+CollectionReference<Map<String, dynamic>> safeRefundableExpensesColRef(
+  FirebaseFirestore db,
+) =>
+    db.collection('safe_refundable_expenses');
+
+CollectionReference<Map<String, dynamic>> safeMonthlyBillsColRef(
+  FirebaseFirestore db,
+) =>
+    db.collection('safe_monthly_bills');
+
+/// Статус возвратного расхода из Сейфа.
+class SafeRefundableStatus {
+  static const String open = 'open';
+  static const String returned = 'returned';
+}
+
+/// Статус помесячной записи обязательного платежа.
+class SafeMonthlyBillStatus {
+  static const String unpaid = 'unpaid';
+  static const String paidCash = 'paid_cash';
+  static const String paidNonCash = 'paid_non_cash';
+}
+
+/// Возвратный расход из Сейфа (`safe_refundable_expenses/{id}`).
+class SafeRefundableExpense {
+  final String id;
+  final double amount;
+  final double returnedAmount;
+  final String comment;
+  final String status;
+  final String? sourceOperationId;
+  final String createdByPhone;
+  final String createdByName;
+  final Timestamp? createdAt;
+  final Timestamp? returnedAt;
+
+  const SafeRefundableExpense({
+    required this.id,
+    required this.amount,
+    required this.returnedAmount,
+    required this.comment,
+    required this.status,
+    this.sourceOperationId,
+    required this.createdByPhone,
+    required this.createdByName,
+    this.createdAt,
+    this.returnedAt,
+  });
+
+  double get remainingAmount {
+    final rem = roundCashAmount(amount - returnedAmount);
+    return rem > 0.009 ? rem : 0.0;
+  }
+
+  bool get isOpen =>
+      status == SafeRefundableStatus.open && remainingAmount > 0.009;
+
+  factory SafeRefundableExpense.fromDoc(String id, Map<String, dynamic> data) {
+    final amt = roundCashAmount(parseOrderAmount(data['amount']));
+    final ret = roundCashAmount(parseOrderAmount(data['returned_amount']));
+    final rawStatus = (data['status'] ?? SafeRefundableStatus.open).toString();
+    return SafeRefundableExpense(
+      id: id,
+      amount: amt > 0 ? amt : 0.0,
+      returnedAmount: ret > 0 ? ret : 0.0,
+      comment: (data['comment'] ?? '').toString().trim(),
+      status: rawStatus,
+      sourceOperationId: data['source_operation_id']?.toString(),
+      createdByPhone: (data['created_by_phone'] ?? '').toString().trim(),
+      createdByName: (data['created_by_name'] ?? 'Сотрудник').toString().trim(),
+      createdAt: data['created_at'] is Timestamp
+          ? data['created_at'] as Timestamp
+          : null,
+      returnedAt: data['returned_at'] is Timestamp
+          ? data['returned_at'] as Timestamp
+          : null,
+    );
+  }
+}
+
+/// Ручной накопительный конверт в Сейфе (`settings/safe_config.envelopes[id]`).
+class SafeEnvelope {
+  final String id;
+  final String title;
+  final double reservedAmount;
+  final double? targetAmount;
+  final Timestamp? createdAt;
+  final Timestamp? updatedAt;
+
+  const SafeEnvelope({
+    required this.id,
+    required this.title,
+    required this.reservedAmount,
+    this.targetAmount,
+    this.createdAt,
+    this.updatedAt,
+  });
+
+  factory SafeEnvelope.fromMap(String id, Map<String, dynamic> data) {
+    final reserved = roundCashAmount(parseOrderAmount(data['reserved_amount']));
+    final rawTarget = data['target_amount'];
+    final double? parsedTarget = rawTarget != null
+        ? roundCashAmount(parseOrderAmount(rawTarget))
+        : null;
+    return SafeEnvelope(
+      id: id,
+      title: (data['title'] ?? 'Конверт').toString().trim(),
+      reservedAmount: reserved > 0 ? reserved : 0.0,
+      targetAmount:
+          (parsedTarget != null && parsedTarget > 0.009) ? parsedTarget : null,
+      createdAt: data['created_at'] is Timestamp
+          ? data['created_at'] as Timestamp
+          : null,
+      updatedAt: data['updated_at'] is Timestamp
+          ? data['updated_at'] as Timestamp
+          : null,
+    );
+  }
+
+  SafeEnvelope copyWith({
+    String? title,
+    double? reservedAmount,
+    double? targetAmount,
+    bool clearTarget = false,
+    Timestamp? updatedAt,
+  }) {
+    return SafeEnvelope(
+      id: id,
+      title: title ?? this.title,
+      reservedAmount: roundCashAmount(reservedAmount ?? this.reservedAmount),
+      targetAmount:
+          clearTarget ? null : (targetAmount ?? this.targetAmount),
+      createdAt: createdAt,
+      updatedAt: updatedAt ?? this.updatedAt,
+    );
+  }
+
+  Map<String, dynamic> toFirestoreMap() {
+    return {
+      'id': id,
+      'title': title.trim(),
+      'reserved_amount': roundCashAmount(reservedAmount < 0 ? 0.0 : reservedAmount),
+      if (targetAmount != null && targetAmount! > 0.009)
+        'target_amount': roundCashAmount(targetAmount!),
+      if (createdAt != null) 'created_at': createdAt,
+      'updated_at': updatedAt ?? Timestamp.now(),
+    };
+  }
+}
+
+/// Шаблон обязательного ежемесячного платежа (`settings/safe_config.bill_templates[id]`).
+class SafeBillTemplate {
+  final String id;
+  final String title;
+  final double amount;
+  final bool isActive;
+  final Timestamp? createdAt;
+  final Timestamp? updatedAt;
+
+  const SafeBillTemplate({
+    required this.id,
+    required this.title,
+    required this.amount,
+    required this.isActive,
+    this.createdAt,
+    this.updatedAt,
+  });
+
+  factory SafeBillTemplate.fromMap(String id, Map<String, dynamic> data) {
+    final amt = roundCashAmount(parseOrderAmount(data['amount']));
+    return SafeBillTemplate(
+      id: id,
+      title: (data['title'] ?? 'Платёж').toString().trim(),
+      amount: amt > 0 ? amt : 0.0,
+      isActive: data['is_active'] != false,
+      createdAt: data['created_at'] is Timestamp
+          ? data['created_at'] as Timestamp
+          : null,
+      updatedAt: data['updated_at'] is Timestamp
+          ? data['updated_at'] as Timestamp
+          : null,
+    );
+  }
+
+  SafeBillTemplate copyWith({
+    String? title,
+    double? amount,
+    bool? isActive,
+    Timestamp? updatedAt,
+  }) {
+    return SafeBillTemplate(
+      id: id,
+      title: title ?? this.title,
+      amount: roundCashAmount(amount ?? this.amount),
+      isActive: isActive ?? this.isActive,
+      createdAt: createdAt,
+      updatedAt: updatedAt ?? this.updatedAt,
+    );
+  }
+
+  Map<String, dynamic> toFirestoreMap() {
+    return {
+      'id': id,
+      'title': title.trim(),
+      'amount': roundCashAmount(amount < 0 ? 0.0 : amount),
+      'is_active': isActive,
+      if (createdAt != null) 'created_at': createdAt,
+      'updated_at': updatedAt ?? Timestamp.now(),
+    };
+  }
+}
+
+/// Единая конфигурация Умного Сейфа (`settings/safe_config`).
+class SafeConfigState {
+  final Map<String, SafeEnvelope> envelopesById;
+  final Map<String, SafeBillTemplate> billTemplatesById;
+
+  const SafeConfigState({
+    required this.envelopesById,
+    required this.billTemplatesById,
+  });
+
+  factory SafeConfigState.empty() => const SafeConfigState(
+        envelopesById: <String, SafeEnvelope>{},
+        billTemplatesById: <String, SafeBillTemplate>{},
+      );
+
+  factory SafeConfigState.fromDoc(Map<String, dynamic>? data) {
+    if (data == null) return SafeConfigState.empty();
+
+    final Map<String, SafeEnvelope> envs = {};
+    final rawEnvs = data['envelopes'];
+    if (rawEnvs is Map) {
+      rawEnvs.forEach((key, val) {
+        final id = key.toString().trim();
+        if (id.isNotEmpty && val is Map) {
+          envs[id] = SafeEnvelope.fromMap(id, Map<String, dynamic>.from(val));
+        }
+      });
+    }
+
+    final Map<String, SafeBillTemplate> tmpls = {};
+    final rawTmpls = data['bill_templates'];
+    if (rawTmpls is Map) {
+      rawTmpls.forEach((key, val) {
+        final id = key.toString().trim();
+        if (id.isNotEmpty && val is Map) {
+          tmpls[id] =
+              SafeBillTemplate.fromMap(id, Map<String, dynamic>.from(val));
+        }
+      });
+    }
+
+    return SafeConfigState(
+      envelopesById: envs,
+      billTemplatesById: tmpls,
+    );
+  }
+
+  List<SafeEnvelope> get envelopes {
+    final list = envelopesById.values.toList();
+    list.sort((a, b) {
+      final aMs = a.createdAt?.millisecondsSinceEpoch ?? 0;
+      final bMs = b.createdAt?.millisecondsSinceEpoch ?? 0;
+      if (aMs != bMs) return aMs.compareTo(bMs);
+      return a.title.toLowerCase().compareTo(b.title.toLowerCase());
+    });
+    return list;
+  }
+
+  List<SafeBillTemplate> get billTemplates {
+    final list = billTemplatesById.values.toList();
+    list.sort((a, b) {
+      if (a.isActive != b.isActive) return a.isActive ? -1 : 1;
+      final aMs = a.createdAt?.millisecondsSinceEpoch ?? 0;
+      final bMs = b.createdAt?.millisecondsSinceEpoch ?? 0;
+      if (aMs != bMs) return aMs.compareTo(bMs);
+      return a.title.toLowerCase().compareTo(b.title.toLowerCase());
+    });
+    return list;
+  }
+
+  double get totalEnvelopesReserved {
+    double sum = 0.0;
+    for (final e in envelopesById.values) {
+      sum += e.reservedAmount;
+    }
+    return roundCashAmount(sum);
+  }
+
+  Map<String, dynamic> toFirestoreMap({required String updatedBy}) {
+    return {
+      'envelopes': envelopesById.map((k, v) => MapEntry(k, v.toFirestoreMap())),
+      'bill_templates':
+          billTemplatesById.map((k, v) => MapEntry(k, v.toFirestoreMap())),
+      'updated_by': updatedBy,
+      'updated_at': FieldValue.serverTimestamp(),
+    };
+  }
+}
+
+/// Конкретная помесячная запись обязательного платежа (`safe_monthly_bills/{templateId}_{YYYY-MM}`).
+class SafeMonthlyBill {
+  final String id;
+  final String templateId;
+  final String title;
+  final String monthKey;
+  final double amount;
+  final String status;
+  final Timestamp? paidAt;
+  final double? paidAmount;
+  final String? paidByPhone;
+  final String? paidByName;
+  final String? cashOperationId;
+  final Timestamp? createdAt;
+
+  const SafeMonthlyBill({
+    required this.id,
+    required this.templateId,
+    required this.title,
+    required this.monthKey,
+    required this.amount,
+    required this.status,
+    this.paidAt,
+    this.paidAmount,
+    this.paidByPhone,
+    this.paidByName,
+    this.cashOperationId,
+    this.createdAt,
+  });
+
+  bool get isUnpaid => status == SafeMonthlyBillStatus.unpaid;
+  bool get isPaidCash => status == SafeMonthlyBillStatus.paidCash;
+  bool get isPaidNonCash => status == SafeMonthlyBillStatus.paidNonCash;
+  double get effectivePaidAmount =>
+      paidAmount != null && paidAmount! > 0 ? paidAmount! : amount;
+
+  factory SafeMonthlyBill.fromDoc(String id, Map<String, dynamic> data) {
+    final amt = roundCashAmount(parseOrderAmount(data['amount']));
+    final rawPaidAmt = data['paid_amount'];
+    final double? pAmt = rawPaidAmt != null
+        ? roundCashAmount(parseOrderAmount(rawPaidAmt))
+        : null;
+    return SafeMonthlyBill(
+      id: id,
+      templateId: (data['template_id'] ?? '').toString().trim(),
+      title: (data['title'] ?? 'Обязательный платёж').toString().trim(),
+      monthKey: (data['month_key'] ?? '').toString().trim(),
+      amount: amt > 0 ? amt : 0.0,
+      status: (data['status'] ?? SafeMonthlyBillStatus.unpaid).toString(),
+      paidAt:
+          data['paid_at'] is Timestamp ? data['paid_at'] as Timestamp : null,
+      paidAmount: pAmt,
+      paidByPhone: data['paid_by_phone']?.toString(),
+      paidByName: data['paid_by_name']?.toString(),
+      cashOperationId: data['cash_operation_id']?.toString(),
+      createdAt: data['created_at'] is Timestamp
+          ? data['created_at'] as Timestamp
+          : null,
+    );
+  }
+}
+
+/// Возвратный расход из Сейфа:
+/// вычитается ТОЛЬКО из физического `safe_cash` (не трогает конверты),
+/// создаёт открытый документ в `safe_refundable_expenses` и запись в `cash_operations`.
+Future<void> recordSafeRefundableExpense({
+  required FirebaseFirestore db,
+  required double amount,
+  required String comment,
+  required String staffPhone,
+  required String staffName,
+}) async {
+  final double safeAmount = roundCashAmount(amount);
+  if (safeAmount <= 0.009) {
+    throw const CashWalletException('Введите корректную сумму больше 0 TMT.');
+  }
+  final String cleanComment = comment.trim();
+  if (cleanComment.isEmpty) {
+    throw const CashWalletException('Укажите комментарий к возвратному расходу.');
+  }
+
+  final walletsRef = cashWalletsDocRef(db);
+  final opRef = cashOperationsColRef(db).doc();
+  final refundRef = safeRefundableExpensesColRef(db).doc();
+  final String actorPhone = staffPhone.trim();
+  final String actorName =
+      staffName.trim().isNotEmpty ? staffName.trim() : 'Сотрудник';
+
+  await db.runTransaction((tx) async {
+    final snap = await tx.get(walletsRef);
+    final state = CashWalletsState.fromDoc(snap.data());
+    final double before = state.safeCash;
+    final double available = before > 0 ? before : 0.0;
+    if (safeAmount > available + 0.009) {
+      throw CashWalletException(
+        'Недостаточно средств в Сейфе: доступно ${formatCashAmount(available)} TMT',
+      );
+    }
+
+    double after = roundCashAmount(before - safeAmount);
+    if (after < 0) after = 0.0;
+    final nextState = state.copyWith(safeCash: after);
+
+    tx.set(walletsRef, nextState.toFirestoreMap(updatedBy: actorPhone));
+
+    tx.set(opRef, {
+      'type': CashOperationType.safeRefundableExpense,
+      'wallet': CashWalletType.safeCash,
+      'wallet_label': CashWalletType.label(CashWalletType.safeCash),
+      'payment_method': CashPaymentMethod.cash,
+      'direction': 'out',
+      'amount': safeAmount,
+      'delta': -safeAmount,
+      'balance_before': before,
+      'balance_after': after,
+      'is_refundable': true,
+      'refundable_expense_id': refundRef.id,
+      'comment': 'Возвратный расход: $cleanComment',
+      'created_by_phone': actorPhone,
+      'created_by_name': actorName,
+      'created_at': FieldValue.serverTimestamp(),
+    });
+
+    tx.set(refundRef, {
+      'amount': safeAmount,
+      'returned_amount': 0.0,
+      'comment': cleanComment,
+      'status': SafeRefundableStatus.open,
+      'source_operation_id': opRef.id,
+      'returns_history': <Map<String, dynamic>>[],
+      'created_by_phone': actorPhone,
+      'created_by_name': actorName,
+      'created_at': FieldValue.serverTimestamp(),
+      'updated_at': FieldValue.serverTimestamp(),
+    });
+  });
+}
+
+/// Возврат средств по открытому возвратному расходу (полный или частичный).
+/// - `fromDailyCash == true`: списывает из Общей кассы (с проверкой на минус) и прибавляет в Физический Сейф.
+/// - `fromDailyCash == false`: напрямую прибавляет в Физический Сейф (Общую кассу не трогает).
+Future<void> returnSafeRefundableExpense({
+  required FirebaseFirestore db,
+  required String expenseId,
+  required double amount,
+  required bool fromDailyCash,
+  required String comment,
+  required String staffPhone,
+  required String staffName,
+}) async {
+  final double safeAmount = roundCashAmount(amount);
+  if (safeAmount <= 0.009) {
+    throw const CashWalletException('Введите сумму возврата больше 0 TMT.');
+  }
+
+  final walletsRef = cashWalletsDocRef(db);
+  final refundRef = safeRefundableExpensesColRef(db).doc(expenseId);
+  final opsCol = cashOperationsColRef(db);
+  final safeOpRef = opsCol.doc();
+  final dailyOpRef = fromDailyCash ? opsCol.doc() : null;
+  final String? groupId = fromDailyCash ? safeOpRef.id : null;
+  final String actorPhone = staffPhone.trim();
+  final String actorName =
+      staffName.trim().isNotEmpty ? staffName.trim() : 'Сотрудник';
+  final String userNote = comment.trim();
+
+  await db.runTransaction((tx) async {
+    // 1. Все чтения строго ДО записей
+    final walletsSnap = await tx.get(walletsRef);
+    final refundSnap = await tx.get(refundRef);
+
+    if (!refundSnap.exists || refundSnap.data() == null) {
+      throw const CashWalletException('Возвратный расход не найден.');
+    }
+
+    final expense = SafeRefundableExpense.fromDoc(expenseId, refundSnap.data()!);
+    if (!expense.isOpen) {
+      throw const CashWalletException('Этот возвратный расход уже полностью возвращён.');
+    }
+
+    final double remaining = expense.remainingAmount;
+    if (safeAmount > remaining + 0.009) {
+      throw CashWalletException(
+        'Сумма возврата не может превышать остаток (${formatCashAmount(remaining)} TMT).',
+      );
+    }
+
+    final state = CashWalletsState.fromDoc(walletsSnap.data());
+    final double safeBefore = state.safeCash;
+    final double safeAfter = roundCashAmount(safeBefore + safeAmount);
+
+    double dailyBefore = state.dailyCash;
+    double dailyAfter = dailyBefore;
+
+    if (fromDailyCash) {
+      final double dailyAvailable = dailyBefore > 0 ? dailyBefore : 0.0;
+      if (safeAmount > dailyAvailable + 0.009) {
+        throw CashWalletException(
+          'В Общей кассе недостаточно средств: доступно ${formatCashAmount(dailyAvailable)} TMT',
+        );
+      }
+      dailyAfter = roundCashAmount(dailyBefore - safeAmount);
+      if (dailyAfter < 0) dailyAfter = 0.0;
+    }
+
+    final nextState = state.copyWith(
+      dailyCash: dailyAfter,
+      safeCash: safeAfter,
+    );
+
+    final double newReturned =
+        roundCashAmount(expense.returnedAmount + safeAmount);
+    final bool isFullyReturned = newReturned >= expense.amount - 0.009;
+    final double clampedReturned =
+        isFullyReturned ? expense.amount : newReturned;
+
+    final rawHistory = refundSnap.data()!['returns_history'];
+    final List<dynamic> history =
+        rawHistory is List ? List<dynamic>.from(rawHistory) : <dynamic>[];
+    history.add({
+      'amount': safeAmount,
+      'source': fromDailyCash ? 'daily_cash' : 'direct',
+      if (userNote.isNotEmpty) 'comment': userNote,
+      'by_phone': actorPhone,
+      'by_name': actorName,
+      'operation_id': safeOpRef.id,
+      'returned_at': Timestamp.now(),
+    });
+
+    final String baseDesc = expense.comment.isNotEmpty
+        ? expense.comment
+        : 'возвратный расход';
+    final String noteSuffix = userNote.isNotEmpty ? ' • $userNote' : '';
+
+    // 2. Атомарные записи
+    tx.set(walletsRef, nextState.toFirestoreMap(updatedBy: actorPhone));
+
+    tx.update(refundRef, {
+      'returned_amount': clampedReturned,
+      'status': isFullyReturned
+          ? SafeRefundableStatus.returned
+          : SafeRefundableStatus.open,
+      if (isFullyReturned) 'returned_at': FieldValue.serverTimestamp(),
+      'returns_history': history,
+      'updated_at': FieldValue.serverTimestamp(),
+    });
+
+    if (fromDailyCash && dailyOpRef != null) {
+      tx.set(dailyOpRef, {
+        'type': CashOperationType.safeRefundReturn,
+        'wallet': CashWalletType.dailyCash,
+        'wallet_label': CashWalletType.label(CashWalletType.dailyCash),
+        'payment_method': CashPaymentMethod.cash,
+        'direction': 'out',
+        'amount': safeAmount,
+        'delta': -safeAmount,
+        'balance_before': dailyBefore,
+        'balance_after': dailyAfter,
+        'return_source': 'daily_cash',
+        'refundable_expense_id': expenseId,
+        'related_group_id': groupId,
+        'comment': 'Возврат в Сейф ($baseDesc)$noteSuffix',
+        'created_by_phone': actorPhone,
+        'created_by_name': actorName,
+        'created_at': FieldValue.serverTimestamp(),
+      });
+    }
+
+    tx.set(safeOpRef, {
+      'type': CashOperationType.safeRefundReturn,
+      'wallet': CashWalletType.safeCash,
+      'wallet_label': CashWalletType.label(CashWalletType.safeCash),
+      'payment_method': CashPaymentMethod.cash,
+      'direction': 'in',
+      'amount': safeAmount,
+      'delta': safeAmount,
+      'balance_before': safeBefore,
+      'balance_after': safeAfter,
+      'return_source': fromDailyCash ? 'daily_cash' : 'direct',
+      'refundable_expense_id': expenseId,
+      if (groupId != null) 'related_group_id': groupId,
+      'comment': fromDailyCash
+          ? 'Возврат из Общей кассы ($baseDesc)$noteSuffix'
+          : 'Возврат напрямую в Сейф ($baseDesc)$noteSuffix',
+      'created_by_phone': actorPhone,
+      'created_by_name': actorName,
+      'created_at': FieldValue.serverTimestamp(),
+    });
+  });
+}
+
+/// Создание или редактирование конверта в `settings/safe_config`.
+Future<String> upsertSafeEnvelope({
+  required FirebaseFirestore db,
+  String? envelopeId,
+  required String title,
+  double? targetAmount,
+  required String staffPhone,
+}) async {
+  final String cleanTitle = title.trim();
+  if (cleanTitle.isEmpty) {
+    throw const CashWalletException('Введите название конверта.');
+  }
+  final double? cleanTarget = (targetAmount != null && targetAmount > 0.009)
+      ? roundCashAmount(targetAmount)
+      : null;
+
+  final configRef = safeConfigDocRef(db);
+  final String id = (envelopeId != null && envelopeId.trim().isNotEmpty)
+      ? envelopeId.trim()
+      : 'env_${DateTime.now().microsecondsSinceEpoch}';
+
+  await db.runTransaction((tx) async {
+    final snap = await tx.get(configRef);
+    final config = SafeConfigState.fromDoc(snap.data());
+    final updatedEnvs = Map<String, SafeEnvelope>.from(config.envelopesById);
+    final existing = updatedEnvs[id];
+
+    updatedEnvs[id] = SafeEnvelope(
+      id: id,
+      title: cleanTitle,
+      reservedAmount: existing?.reservedAmount ?? 0.0,
+      targetAmount: cleanTarget,
+      createdAt: existing?.createdAt ?? Timestamp.now(),
+      updatedAt: Timestamp.now(),
+    );
+
+    final nextConfig = SafeConfigState(
+      envelopesById: updatedEnvs,
+      billTemplatesById: config.billTemplatesById,
+    );
+    tx.set(configRef, nextConfig.toFirestoreMap(updatedBy: staffPhone.trim()));
+  });
+
+  return id;
+}
+
+/// Удаление конверта: бронь автоматически освобождается в общий пул, физический остаток не меняется.
+Future<void> deleteSafeEnvelope({
+  required FirebaseFirestore db,
+  required String envelopeId,
+  required String staffPhone,
+}) async {
+  final configRef = safeConfigDocRef(db);
+  await db.runTransaction((tx) async {
+    final snap = await tx.get(configRef);
+    final config = SafeConfigState.fromDoc(snap.data());
+    if (!config.envelopesById.containsKey(envelopeId)) return;
+
+    final updatedEnvs = Map<String, SafeEnvelope>.from(config.envelopesById)
+      ..remove(envelopeId);
+    final nextConfig = SafeConfigState(
+      envelopesById: updatedEnvs,
+      billTemplatesById: config.billTemplatesById,
+    );
+    tx.set(configRef, nextConfig.toFirestoreMap(updatedBy: staffPhone.trim()));
+  });
+}
+
+/// Отложить (забронировать) сумму в конверт из нераспределённых средств сейфа
+/// (`Всего средств сейфа − сумма всех конвертов`). Физические купюры не списываются.
+Future<void> reserveToSafeEnvelope({
+  required FirebaseFirestore db,
+  required String envelopeId,
+  required double amount,
+  required List<String> openRefundableExpenseIds,
+  required String staffPhone,
+}) async {
+  final double safeAmount = roundCashAmount(amount);
+  if (safeAmount <= 0.009) {
+    throw const CashWalletException('Введите сумму больше 0 TMT.');
+  }
+
+  final walletsRef = cashWalletsDocRef(db);
+  final configRef = safeConfigDocRef(db);
+  final refundCol = safeRefundableExpensesColRef(db);
+  final uniqueRefundIds = openRefundableExpenseIds.toSet().take(40).toList();
+
+  await db.runTransaction((tx) async {
+    final walletsSnap = await tx.get(walletsRef);
+    final configSnap = await tx.get(configRef);
+    double pendingRefunds = 0.0;
+    for (final rid in uniqueRefundIds) {
+      final rSnap = await tx.get(refundCol.doc(rid));
+      if (rSnap.exists && rSnap.data() != null) {
+        final exp = SafeRefundableExpense.fromDoc(rid, rSnap.data()!);
+        if (exp.isOpen) {
+          pendingRefunds += exp.remainingAmount;
+        }
+      }
+    }
+
+    final wallets = CashWalletsState.fromDoc(walletsSnap.data());
+    final config = SafeConfigState.fromDoc(configSnap.data());
+    final envelope = config.envelopesById[envelopeId];
+    if (envelope == null) {
+      throw const CashWalletException('Конверт не найден.');
+    }
+
+    final double totalSafeFunds =
+        roundCashAmount(wallets.safeCash + pendingRefunds);
+    final double unallocated =
+        roundCashAmount(totalSafeFunds - config.totalEnvelopesReserved);
+    final double available = unallocated > 0 ? unallocated : 0.0;
+
+    if (safeAmount > available + 0.009) {
+      throw CashWalletException(
+        'Недостаточно нераспределённых средств сейфа: доступно ${formatCashAmount(available)} TMT',
+      );
+    }
+
+    final updatedEnvs = Map<String, SafeEnvelope>.from(config.envelopesById);
+    updatedEnvs[envelopeId] = envelope.copyWith(
+      reservedAmount: roundCashAmount(envelope.reservedAmount + safeAmount),
+      updatedAt: Timestamp.now(),
+    );
+
+    final nextConfig = SafeConfigState(
+      envelopesById: updatedEnvs,
+      billTemplatesById: config.billTemplatesById,
+    );
+    tx.set(configRef, nextConfig.toFirestoreMap(updatedBy: staffPhone.trim()));
+  });
+}
+
+/// Убрать бронь из конверта обратно в общий пул сейфа (физический сейф не меняется).
+Future<void> releaseFromSafeEnvelope({
+  required FirebaseFirestore db,
+  required String envelopeId,
+  required double amount,
+  required String staffPhone,
+}) async {
+  final double safeAmount = roundCashAmount(amount);
+  if (safeAmount <= 0.009) {
+    throw const CashWalletException('Введите сумму больше 0 TMT.');
+  }
+
+  final configRef = safeConfigDocRef(db);
+  await db.runTransaction((tx) async {
+    final configSnap = await tx.get(configRef);
+    final config = SafeConfigState.fromDoc(configSnap.data());
+    final envelope = config.envelopesById[envelopeId];
+    if (envelope == null) {
+      throw const CashWalletException('Конверт не найден.');
+    }
+    if (safeAmount > envelope.reservedAmount + 0.009) {
+      throw CashWalletException(
+        'В конверте доступно только ${formatCashAmount(envelope.reservedAmount)} TMT',
+      );
+    }
+
+    double nextReserved = roundCashAmount(envelope.reservedAmount - safeAmount);
+    if (nextReserved < 0.01) nextReserved = 0.0;
+
+    final updatedEnvs = Map<String, SafeEnvelope>.from(config.envelopesById);
+    updatedEnvs[envelopeId] = envelope.copyWith(
+      reservedAmount: nextReserved,
+      updatedAt: Timestamp.now(),
+    );
+    final nextConfig = SafeConfigState(
+      envelopesById: updatedEnvs,
+      billTemplatesById: config.billTemplatesById,
+    );
+    tx.set(configRef, nextConfig.toFirestoreMap(updatedBy: staffPhone.trim()));
+  });
+}
+
+/// «Выдать / Списать» из конверта: реальный невозвратный расход,
+/// атомарно списывает сумму И из конверта, И из физического Сейфа.
+Future<void> spendFromSafeEnvelope({
+  required FirebaseFirestore db,
+  required String envelopeId,
+  required double amount,
+  required String comment,
+  required String staffPhone,
+  required String staffName,
+}) async {
+  final double safeAmount = roundCashAmount(amount);
+  if (safeAmount <= 0.009) {
+    throw const CashWalletException('Введите сумму больше 0 TMT.');
+  }
+
+  final walletsRef = cashWalletsDocRef(db);
+  final configRef = safeConfigDocRef(db);
+  final opRef = cashOperationsColRef(db).doc();
+  final String actorPhone = staffPhone.trim();
+  final String actorName =
+      staffName.trim().isNotEmpty ? staffName.trim() : 'Сотрудник';
+  final String note = comment.trim();
+
+  await db.runTransaction((tx) async {
+    final walletsSnap = await tx.get(walletsRef);
+    final configSnap = await tx.get(configRef);
+
+    final wallets = CashWalletsState.fromDoc(walletsSnap.data());
+    final config = SafeConfigState.fromDoc(configSnap.data());
+    final envelope = config.envelopesById[envelopeId];
+    if (envelope == null) {
+      throw const CashWalletException('Конверт не найден.');
+    }
+    if (safeAmount > envelope.reservedAmount + 0.009) {
+      throw CashWalletException(
+        'В конверте отложено только ${formatCashAmount(envelope.reservedAmount)} TMT',
+      );
+    }
+    final double physicalAvailable =
+        wallets.safeCash > 0 ? wallets.safeCash : 0.0;
+    if (safeAmount > physicalAvailable + 0.009) {
+      throw CashWalletException(
+        'Физически в Сейфе доступно только ${formatCashAmount(physicalAvailable)} TMT',
+      );
+    }
+
+    double nextReserved = roundCashAmount(envelope.reservedAmount - safeAmount);
+    if (nextReserved < 0.01) nextReserved = 0.0;
+
+    final double safeBefore = wallets.safeCash;
+    double safeAfter = roundCashAmount(safeBefore - safeAmount);
+    if (safeAfter < 0) safeAfter = 0.0;
+
+    final updatedEnvs = Map<String, SafeEnvelope>.from(config.envelopesById);
+    updatedEnvs[envelopeId] = envelope.copyWith(
+      reservedAmount: nextReserved,
+      updatedAt: Timestamp.now(),
+    );
+
+    final nextWallets = wallets.copyWith(safeCash: safeAfter);
+    final nextConfig = SafeConfigState(
+      envelopesById: updatedEnvs,
+      billTemplatesById: config.billTemplatesById,
+    );
+
+    tx.set(walletsRef, nextWallets.toFirestoreMap(updatedBy: actorPhone));
+    tx.set(configRef, nextConfig.toFirestoreMap(updatedBy: actorPhone));
+    tx.set(opRef, {
+      'type': CashOperationType.safeEnvelopeSpend,
+      'wallet': CashWalletType.safeCash,
+      'wallet_label': CashWalletType.label(CashWalletType.safeCash),
+      'payment_method': CashPaymentMethod.cash,
+      'direction': 'out',
+      'amount': safeAmount,
+      'delta': -safeAmount,
+      'balance_before': safeBefore,
+      'balance_after': safeAfter,
+      'envelope_id': envelope.id,
+      'envelope_title': envelope.title,
+      'comment':
+          'Конверт «${envelope.title}»${note.isNotEmpty ? ': $note' : ''}',
+      'created_by_phone': actorPhone,
+      'created_by_name': actorName,
+      'created_at': FieldValue.serverTimestamp(),
+    });
+  });
+}
+
+/// Создание или редактирование шаблона обязательного платежа месяца.
+Future<String> upsertSafeBillTemplate({
+  required FirebaseFirestore db,
+  String? templateId,
+  required String title,
+  required double amount,
+  bool isActive = true,
+  required String staffPhone,
+}) async {
+  final String cleanTitle = title.trim();
+  if (cleanTitle.isEmpty) {
+    throw const CashWalletException('Введите название обязательного платежа.');
+  }
+  final double safeAmount = roundCashAmount(amount);
+  if (safeAmount <= 0.009) {
+    throw const CashWalletException('Введите ежемесячную сумму больше 0 TMT.');
+  }
+
+  final configRef = safeConfigDocRef(db);
+  final String id = (templateId != null && templateId.trim().isNotEmpty)
+      ? templateId.trim()
+      : 'bill_${DateTime.now().microsecondsSinceEpoch}';
+  final String currentMonthKey = formatSafeMonthKey(DateTime.now());
+  final currentBillRef =
+      safeMonthlyBillsColRef(db).doc('${id}_$currentMonthKey');
+
+  await db.runTransaction((tx) async {
+    final configSnap = await tx.get(configRef);
+    final currentBillSnap = await tx.get(currentBillRef);
+
+    final config = SafeConfigState.fromDoc(configSnap.data());
+    final updatedTmpls =
+        Map<String, SafeBillTemplate>.from(config.billTemplatesById);
+    final existing = updatedTmpls[id];
+
+    updatedTmpls[id] = SafeBillTemplate(
+      id: id,
+      title: cleanTitle,
+      amount: safeAmount,
+      isActive: existing != null ? isActive : true,
+      createdAt: existing?.createdAt ?? Timestamp.now(),
+      updatedAt: Timestamp.now(),
+    );
+
+    final nextConfig = SafeConfigState(
+      envelopesById: config.envelopesById,
+      billTemplatesById: updatedTmpls,
+    );
+    tx.set(configRef, nextConfig.toFirestoreMap(updatedBy: staffPhone.trim()));
+
+    // Если на текущий месяц уже есть неоплаченный счёт по этому шаблону — обновим название/сумму
+    if (currentBillSnap.exists && currentBillSnap.data() != null) {
+      final billData = currentBillSnap.data()!;
+      if ((billData['status'] ?? '') == SafeMonthlyBillStatus.unpaid) {
+        tx.update(currentBillRef, {
+          'title': cleanTitle,
+          'amount': safeAmount,
+          'updated_at': FieldValue.serverTimestamp(),
+        });
+      }
+    }
+  });
+
+  if (isActive) {
+    await syncSafeMonthlyBills(db: db);
+  }
+  return id;
+}
+
+/// Включение/выключение шаблона обязательного платежа.
+Future<void> toggleSafeBillTemplate({
+  required FirebaseFirestore db,
+  required String templateId,
+  required bool isActive,
+  required String staffPhone,
+}) async {
+  final configRef = safeConfigDocRef(db);
+  await db.runTransaction((tx) async {
+    final snap = await tx.get(configRef);
+    final config = SafeConfigState.fromDoc(snap.data());
+    final existing = config.billTemplatesById[templateId];
+    if (existing == null) return;
+
+    final updatedTmpls =
+        Map<String, SafeBillTemplate>.from(config.billTemplatesById);
+    updatedTmpls[templateId] = existing.copyWith(
+      isActive: isActive,
+      updatedAt: Timestamp.now(),
+    );
+
+    final nextConfig = SafeConfigState(
+      envelopesById: config.envelopesById,
+      billTemplatesById: updatedTmpls,
+    );
+    tx.set(configRef, nextConfig.toFirestoreMap(updatedBy: staffPhone.trim()));
+  });
+
+  if (isActive) {
+    await syncSafeMonthlyBills(db: db);
+  }
+}
+
+/// Удаление шаблона обязательного платежа (и опционально его неоплаченных счетов).
+Future<void> deleteSafeBillTemplate({
+  required FirebaseFirestore db,
+  required String templateId,
+  bool removeUnpaidBills = true,
+  required String staffPhone,
+}) async {
+  final configRef = safeConfigDocRef(db);
+  await db.runTransaction((tx) async {
+    final snap = await tx.get(configRef);
+    final config = SafeConfigState.fromDoc(snap.data());
+    if (!config.billTemplatesById.containsKey(templateId)) return;
+
+    final updatedTmpls =
+        Map<String, SafeBillTemplate>.from(config.billTemplatesById)
+          ..remove(templateId);
+    final nextConfig = SafeConfigState(
+      envelopesById: config.envelopesById,
+      billTemplatesById: updatedTmpls,
+    );
+    tx.set(configRef, nextConfig.toFirestoreMap(updatedBy: staffPhone.trim()));
+  });
+
+  if (removeUnpaidBills) {
+    final billsSnap = await safeMonthlyBillsColRef(db).get();
+    final batch = db.batch();
+    bool hasDeletes = false;
+    for (final doc in billsSnap.docs) {
+      final data = doc.data();
+      if ((data['template_id'] ?? '').toString() == templateId &&
+          (data['status'] ?? '') == SafeMonthlyBillStatus.unpaid) {
+        batch.delete(doc.reference);
+        hasDeletes = true;
+      }
+    }
+    if (hasDeletes) {
+      await batch.commit();
+    }
+  }
+}
+
+/// Перевести Конверт -> в Обязательные платежи месяца:
+/// создаётся активный шаблон с указанной ежемесячной суммой, конверт удаляется,
+/// его бронь возвращается в общий пул (физический сейф не меняется).
+Future<void> convertEnvelopeToBillTemplate({
+  required FirebaseFirestore db,
+  required String envelopeId,
+  required double monthlyAmount,
+  required String staffPhone,
+}) async {
+  final double safeAmount = roundCashAmount(monthlyAmount);
+  if (safeAmount <= 0.009) {
+    throw const CashWalletException('Введите ежемесячную сумму больше 0 TMT.');
+  }
+
+  final configRef = safeConfigDocRef(db);
+  final String newTemplateId = 'bill_${DateTime.now().microsecondsSinceEpoch}';
+
+  await db.runTransaction((tx) async {
+    final snap = await tx.get(configRef);
+    final config = SafeConfigState.fromDoc(snap.data());
+    final env = config.envelopesById[envelopeId];
+    if (env == null) {
+      throw const CashWalletException('Конверт не найден.');
+    }
+
+    final updatedEnvs = Map<String, SafeEnvelope>.from(config.envelopesById)
+      ..remove(envelopeId);
+    final updatedTmpls =
+        Map<String, SafeBillTemplate>.from(config.billTemplatesById);
+    updatedTmpls[newTemplateId] = SafeBillTemplate(
+      id: newTemplateId,
+      title: env.title,
+      amount: safeAmount,
+      isActive: true,
+      createdAt: Timestamp.now(),
+      updatedAt: Timestamp.now(),
+    );
+
+    final nextConfig = SafeConfigState(
+      envelopesById: updatedEnvs,
+      billTemplatesById: updatedTmpls,
+    );
+    tx.set(configRef, nextConfig.toFirestoreMap(updatedBy: staffPhone.trim()));
+  });
+
+  await syncSafeMonthlyBills(db: db);
+}
+
+/// Перевести Обязательный платёж месяца -> в Конверт:
+/// создаётся конверт с тем же названием, шаблон платежа отключается (`is_active: false`).
+Future<void> convertBillTemplateToEnvelope({
+  required FirebaseFirestore db,
+  required String templateId,
+  required String staffPhone,
+}) async {
+  final configRef = safeConfigDocRef(db);
+  final String newEnvId = 'env_${DateTime.now().microsecondsSinceEpoch}';
+
+  await db.runTransaction((tx) async {
+    final snap = await tx.get(configRef);
+    final config = SafeConfigState.fromDoc(snap.data());
+    final tmpl = config.billTemplatesById[templateId];
+    if (tmpl == null) {
+      throw const CashWalletException('Шаблон платежа не найден.');
+    }
+
+    final updatedEnvs = Map<String, SafeEnvelope>.from(config.envelopesById);
+    updatedEnvs[newEnvId] = SafeEnvelope(
+      id: newEnvId,
+      title: tmpl.title,
+      reservedAmount: 0.0,
+      targetAmount: null,
+      createdAt: Timestamp.now(),
+      updatedAt: Timestamp.now(),
+    );
+
+    final updatedTmpls =
+        Map<String, SafeBillTemplate>.from(config.billTemplatesById);
+    updatedTmpls[templateId] = tmpl.copyWith(
+      isActive: false,
+      updatedAt: Timestamp.now(),
+    );
+
+    final nextConfig = SafeConfigState(
+      envelopesById: updatedEnvs,
+      billTemplatesById: updatedTmpls,
+    );
+    tx.set(configRef, nextConfig.toFirestoreMap(updatedBy: staffPhone.trim()));
+  });
+}
+
+/// Идемпотентная синхронизация обязательных платежей месяца (`safe_monthly_bills/{templateId}_{YYYY-MM}`)
+/// с точным правилом 5-го числа (0 составных индексов Firestore):
+/// - Неоплаченные прошлые месяцы никогда не удаляются.
+/// - Если нет неоплаченных прошлых месяцев по шаблону -> с 1-го числа (`day >= 1`) создаётся строка на текущий месяц.
+/// - Если есть неоплаченный прошлый месяц:
+///   - `day <= 5` (1–5 число) — тихое окно, строка нового месяца ещё НЕ создаётся;
+///   - `day >= 6` (после 5-го) — создаётся строка на текущий месяц (обе видны, обязательства растут на X2).
+Future<void> syncSafeMonthlyBills({
+  required FirebaseFirestore db,
+  DateTime? now,
+}) async {
+  final DateTime refNow = now ?? DateTime.now();
+  final String currentMonthKey = formatSafeMonthKey(refNow);
+
+  final configSnap = await safeConfigDocRef(db).get();
+  final config = SafeConfigState.fromDoc(configSnap.data());
+  final activeTemplates =
+      config.billTemplates.where((t) => t.isActive && t.amount > 0.009).toList();
+  if (activeTemplates.isEmpty) return;
+
+  final billsSnap = await safeMonthlyBillsColRef(db).get();
+  final existingBills = billsSnap.docs
+      .map((d) => SafeMonthlyBill.fromDoc(d.id, d.data()))
+      .toList();
+  final existingIds = existingBills.map((b) => b.id).toSet();
+
+  final billsCol = safeMonthlyBillsColRef(db);
+
+  for (final template in activeTemplates) {
+    final String targetBillId = '${template.id}_$currentMonthKey';
+    if (existingIds.contains(targetBillId)) continue;
+
+    final bool hasUnpaidPastMonth = existingBills.any(
+      (b) =>
+          b.templateId == template.id &&
+          b.isUnpaid &&
+          b.monthKey.isNotEmpty &&
+          b.monthKey.compareTo(currentMonthKey) < 0,
+    );
+
+    if (hasUnpaidPastMonth && refNow.day <= 5) {
+      // Тихое окно с 1-го по 5-е число при наличии долга за прошлый месяц
+      continue;
+    }
+
+    // Идемпотентное создание внутри транзакции (защита от дублей при параллельном открытии)
+    final billRef = billsCol.doc(targetBillId);
+    await db.runTransaction((tx) async {
+      final snap = await tx.get(billRef);
+      if (snap.exists) return;
+      tx.set(billRef, {
+        'template_id': template.id,
+        'title': template.title,
+        'month_key': currentMonthKey,
+        'amount': roundCashAmount(template.amount),
+        'status': SafeMonthlyBillStatus.unpaid,
+        'paid_at': null,
+        'paid_amount': null,
+        'created_at': FieldValue.serverTimestamp(),
+        'updated_at': FieldValue.serverTimestamp(),
+      });
+    });
+  }
+}
+
+/// Оплата обязательного платежа месяца:
+/// - `payWithSafeCash == true`: атомарно списывает из физического Сейфа (с проверкой на минус),
+///   пишет запись в `cash_operations`, помечает `paid_cash`.
+/// - `payWithSafeCash == false`: помечает `paid_non_cash`, наличные в Сейфе НЕ трогает.
+Future<void> paySafeMonthlyBill({
+  required FirebaseFirestore db,
+  required String billId,
+  required double actualAmount,
+  required bool payWithSafeCash,
+  required String comment,
+  required String staffPhone,
+  required String staffName,
+}) async {
+  final double safeAmount = roundCashAmount(actualAmount);
+  if (safeAmount <= 0.009) {
+    throw const CashWalletException('Введите сумму оплаты больше 0 TMT.');
+  }
+
+  final walletsRef = cashWalletsDocRef(db);
+  final billRef = safeMonthlyBillsColRef(db).doc(billId);
+  final opRef = payWithSafeCash ? cashOperationsColRef(db).doc() : null;
+  final String actorPhone = staffPhone.trim();
+  final String actorName =
+      staffName.trim().isNotEmpty ? staffName.trim() : 'Сотрудник';
+  final String userNote = comment.trim();
+
+  await db.runTransaction((tx) async {
+    final billSnap = await tx.get(billRef);
+    final walletsSnap = payWithSafeCash ? await tx.get(walletsRef) : null;
+
+    if (!billSnap.exists || billSnap.data() == null) {
+      throw const CashWalletException('Запись платежа не найдена.');
+    }
+
+    final bill = SafeMonthlyBill.fromDoc(billId, billSnap.data()!);
+    if (!bill.isUnpaid) {
+      throw const CashWalletException('Этот платёж уже оплачен.');
+    }
+
+    if (payWithSafeCash && walletsSnap != null && opRef != null) {
+      final wallets = CashWalletsState.fromDoc(walletsSnap.data());
+      final double safeBefore = wallets.safeCash;
+      final double available = safeBefore > 0 ? safeBefore : 0.0;
+      if (safeAmount > available + 0.009) {
+        throw CashWalletException(
+          'Физически в Сейфе недостаточно средств: доступно ${formatCashAmount(available)} TMT',
+        );
+      }
+
+      double safeAfter = roundCashAmount(safeBefore - safeAmount);
+      if (safeAfter < 0) safeAfter = 0.0;
+      final nextWallets = wallets.copyWith(safeCash: safeAfter);
+
+      final monthLabel = formatSafeMonthKeyLabel(bill.monthKey);
+      final noteSuffix = userNote.isNotEmpty ? ' • $userNote' : '';
+
+      tx.set(walletsRef, nextWallets.toFirestoreMap(updatedBy: actorPhone));
+      tx.set(opRef, {
+        'type': CashOperationType.safeBillPayment,
+        'wallet': CashWalletType.safeCash,
+        'wallet_label': CashWalletType.label(CashWalletType.safeCash),
+        'payment_method': CashPaymentMethod.cash,
+        'direction': 'out',
+        'amount': safeAmount,
+        'delta': -safeAmount,
+        'balance_before': safeBefore,
+        'balance_after': safeAfter,
+        'bill_id': bill.id,
+        'bill_month_key': bill.monthKey,
+        'comment': 'Обязательный платёж: ${bill.title} ($monthLabel)$noteSuffix',
+        'created_by_phone': actorPhone,
+        'created_by_name': actorName,
+        'created_at': FieldValue.serverTimestamp(),
+      });
+
+      tx.update(billRef, {
+        'status': SafeMonthlyBillStatus.paidCash,
+        'paid_amount': safeAmount,
+        'paid_at': FieldValue.serverTimestamp(),
+        'paid_by_phone': actorPhone,
+        'paid_by_name': actorName,
+        'cash_operation_id': opRef.id,
+        'updated_at': FieldValue.serverTimestamp(),
+      });
+    } else {
+      tx.update(billRef, {
+        'status': SafeMonthlyBillStatus.paidNonCash,
+        'paid_amount': safeAmount,
+        'paid_at': FieldValue.serverTimestamp(),
+        'paid_by_phone': actorPhone,
+        'paid_by_name': actorName,
+        'updated_at': FieldValue.serverTimestamp(),
+      });
+    }
+  });
+
+  // После оплаты прошлого месяца в дни 1..5 может потребоваться создать текущий месяц
+  await syncSafeMonthlyBills(db: db);
 }
