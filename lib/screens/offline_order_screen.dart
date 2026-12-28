@@ -18,6 +18,7 @@ class _OfflineOrderScreenState extends State<OfflineOrderScreen> {
   final TextEditingController _nameController = TextEditingController();
   final TextEditingController _phoneController = TextEditingController();
   final TextEditingController _addressController = TextEditingController();
+  final TextEditingController _addressMapUrlController = TextEditingController();
   final TextEditingController _issueController = TextEditingController();
 
   static const String _fallbackDefaultCategory = 'Компьютерная техника';
@@ -99,6 +100,7 @@ class _OfflineOrderScreenState extends State<OfflineOrderScreen> {
     _nameController.dispose();
     _phoneController.dispose();
     _addressController.dispose();
+    _addressMapUrlController.dispose();
     _issueController.dispose();
     super.dispose();
   }
@@ -144,6 +146,7 @@ class _OfflineOrderScreenState extends State<OfflineOrderScreen> {
       _phoneController.text = shortPhone;
       _nameController.text = data['name'] ?? '';
       _addressController.text = (data['address'] ?? '').toString();
+      _addressMapUrlController.text = (data['address_map_url'] ?? '').toString();
       _isClientSelectedFromDb = true; // Блокируем поле имени
       _suggestedClients = [];
     });
@@ -164,6 +167,7 @@ class _OfflineOrderScreenState extends State<OfflineOrderScreen> {
     }
     String clientName = _nameController.text.trim();
     String clientAddress = _addressController.text.trim();
+    String clientAddressMapUrl = _addressMapUrlController.text.trim();
     String problemDesc = _issueController.text.trim();
 
     try {
@@ -207,6 +211,8 @@ class _OfflineOrderScreenState extends State<OfflineOrderScreen> {
           'client_name': clientName,
           'phone': finalPhone,
           if (clientAddress.isNotEmpty) 'address': clientAddress,
+          if (clientAddressMapUrl.isNotEmpty)
+            'address_map_url': clientAddressMapUrl,
           'category': effectiveCategory,
           'device_type': effectiveDeviceType,
           'problem': problemDesc,
@@ -234,23 +240,37 @@ class _OfflineOrderScreenState extends State<OfflineOrderScreen> {
             'name': clientName,
             'phone': finalPhone,
             if (clientAddress.isNotEmpty) 'address': clientAddress,
+            if (clientAddressMapUrl.isNotEmpty)
+              'address_map_url': clientAddressMapUrl,
             'is_approved': true,
             'is_offline': true,
             'created_at': FieldValue.serverTimestamp(),
             'source': 'Оффлайн',
           }, SetOptions(merge: true));
-        } else if (clientAddress.isNotEmpty) {
+        } else {
           final existingDoc = clientQuery.docs.first;
-          final existingAddr = (existingDoc.data()['address'] ?? '').toString().trim();
-          if (existingAddr.isEmpty) {
+          final Map<String, dynamic> profilePatch = {};
+          if (clientAddress.isNotEmpty) {
+            profilePatch['address'] = clientAddress;
+          }
+          if (clientAddressMapUrl.isNotEmpty) {
+            profilePatch['address_map_url'] = clientAddressMapUrl;
+          }
+          if (profilePatch.isNotEmpty) {
             await existingDoc.reference
-                .set({'address': clientAddress}, SetOptions(merge: true));
+                .set(profilePatch, SetOptions(merge: true));
           }
         }
-      } else if (clientAddress.isNotEmpty) {
-        final existingAddr = (directClient.data()?['address'] ?? '').toString().trim();
-        if (existingAddr.isEmpty) {
-          await clientRef.set({'address': clientAddress}, SetOptions(merge: true));
+      } else {
+        final Map<String, dynamic> profilePatch = {};
+        if (clientAddress.isNotEmpty) {
+          profilePatch['address'] = clientAddress;
+        }
+        if (clientAddressMapUrl.isNotEmpty) {
+          profilePatch['address_map_url'] = clientAddressMapUrl;
+        }
+        if (profilePatch.isNotEmpty) {
+          await clientRef.set(profilePatch, SetOptions(merge: true));
         }
       }
 
@@ -337,6 +357,7 @@ class _OfflineOrderScreenState extends State<OfflineOrderScreen> {
                                     _nameController.clear();
                                     _phoneController.clear();
                                     _addressController.clear();
+                                    _addressMapUrlController.clear();
                                   });
                                 },
                                 tooltip: 'Сбросить выбор клиента',
@@ -407,13 +428,25 @@ class _OfflineOrderScreenState extends State<OfflineOrderScreen> {
                     
                     const SizedBox(height: 16),
 
-                    // --- 2.5. АДРЕС (НЕОБЯЗАТЕЛЬНО) ---
+                    // --- 2.5. АДРЕС И ССЫЛКА GOOGLE КАРТ (НЕОБЯЗАТЕЛЬНО) ---
                     TextFormField(
                       controller: _addressController,
                       style: TextStyle(color: context.appColors.textPrimary),
                       decoration: InputDecoration(
                         labelText: 'Адрес (необязательно)',
                         prefixIcon: Icon(Icons.location_on_outlined, color: context.appColors.textSecondary),
+                        filled: true,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextFormField(
+                      controller: _addressMapUrlController,
+                      keyboardType: TextInputType.url,
+                      style: TextStyle(color: context.appColors.textPrimary),
+                      decoration: InputDecoration(
+                        labelText: 'Google Карты / координаты (необязательно)',
+                        hintText: 'https://maps.app.goo.gl/... или 37.95, 58.38',
+                        prefixIcon: Icon(Icons.map_outlined, color: context.appColors.textSecondary),
                         filled: true,
                       ),
                     ),

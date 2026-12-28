@@ -17,6 +17,7 @@ import '../utils/cash_wallet_helper.dart';
 import '../utils/chat_helper.dart';
 import '../utils/debt_helper.dart';
 import '../utils/loyalty_helper.dart';
+import '../utils/map_url_helper.dart';
 import '../utils/order_number_helper.dart';
 import '../utils/phone_helper.dart';
 import '../utils/store_helper.dart';
@@ -58,8 +59,9 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
   String _myRole = 'Сотрудник';
   List<dynamic> _myPermissions = [];
 
-  // Подтянутый адрес и данные лояльности клиента
+  // Подтянутый адрес, карта и данные лояльности клиента
   String _clientProfileAddress = '';
+  String _clientProfileMapUrl = '';
   int _clientRefills = 0;
   int _clientBonuses = 0;
   int _punchCycle = 5;
@@ -77,18 +79,19 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
   final Map<int, int> _storeItemWarranties = {};
   bool _didInitWarrantyState = false;
 
-  // Опция «Напомнить позже» (сохраняется прямо в документе заказа)
+  // Опция «Созвониться позже» (сохраняется прямо в документе заказа: remind_at + reminder_at)
   bool _reminderEnabled = false;
   DateTime? _reminderDateTime;
   bool _didInitReminderState = false;
   bool _isSavingReminder = false;
   final TextEditingController _reminderNoteCtrl = TextEditingController();
+  Timer? _reminderNowTimer;
+  DateTime _nowTick = DateTime.now();
 
   // Контроллеры и состояния для встроенных чекбоксов закрытия
   bool _isTimely = false;
   bool _isDelayed = false;
   bool _isCanceled = false;
-  bool _remindAfterClose = false;
 
   // Способ оплаты и целевой кошелёк при закрытии заказа
   String _closingPaymentMethod = CashPaymentMethod.cash;
@@ -98,8 +101,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
   Stream<QuerySnapshot>? _clientOtherOrdersStream;
 
   final TextEditingController _jobDetailsCtrl = TextEditingController();
-  final TextEditingController _priceCtrl = TextEditingController();
   final TextEditingController _paidCtrl = TextEditingController();
+  final TextEditingController _debtCtrl = TextEditingController();
   final TextEditingController _crmBonusesCtrl = TextEditingController();
   final TextEditingController _delayNextTaskCtrl = TextEditingController();
   final TextEditingController _delayReasonCtrl = TextEditingController();
@@ -170,6 +173,17 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     return _clientProfileAddress.trim();
   }
 
+  String get _effectiveMapUrl {
+    final orderUrl = (_orderData['address_map_url'] ?? '').toString().trim();
+    if (orderUrl.isNotEmpty) return orderUrl;
+    return _clientProfileMapUrl.trim();
+  }
+
+  Timestamp? _extractReminderTimestamp(Map<String, dynamic> data) {
+    final raw = data['remind_at'] ?? data['reminder_at'];
+    return raw is Timestamp ? raw : null;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -181,6 +195,9 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     _loadUserData();
     _loadClientAddressFallback();
     _loadLoyaltySettings();
+    _reminderNowTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (mounted) setState(() => _nowTick = DateTime.now());
+    });
     final initialPhone = (_orderData['phone'] ?? '').toString().trim();
     if (initialPhone.isNotEmpty) {
       _clientOtherOrdersStream = FirebaseFirestore.instance
@@ -212,9 +229,9 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     bool force = false,
   }) {
     if (!force && _didInitReminderState) return;
-    final ts = data['reminder_at'];
+    final ts = _extractReminderTimestamp(data);
     final bool isDone = data['reminder_done'] == true;
-    if (ts is Timestamp && !isDone) {
+    if (ts != null && !isDone) {
       _reminderEnabled = true;
       _reminderDateTime = ts.toDate();
       _reminderNoteCtrl.text = (data['reminder_note'] ?? '').toString().trim();
@@ -286,21 +303,31 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     try {
       final note = _reminderNoteCtrl.text.trim();
       final ts = Timestamp.fromDate(_reminderDateTime!);
+      final String myNorm =
+          normalizeTmPhone(_myPhone ?? '') ?? (_myPhone ?? '').trim();
       await FirebaseFirestore.instance
           .collection('orders')
           .doc(widget.orderId)
           .update({
+        'remind_at': ts,
         'reminder_at': ts,
         'reminder_note': note,
         'reminder_done': false,
+        'push_sent': false,
+        'last_reminded_at': FieldValue.delete(),
         'reminder_updated_by': _myName,
+        if (myNorm.isNotEmpty) 'reminder_updated_by_phone': myNorm,
       });
       if (mounted) {
         setState(() {
+          _orderData['remind_at'] = ts;
           _orderData['reminder_at'] = ts;
           _orderData['reminder_note'] = note;
           _orderData['reminder_done'] = false;
+          _orderData['push_sent'] = false;
+          _orderData.remove('last_reminded_at');
           _reminderEnabled = true;
+          _nowTick = DateTime.now();
         });
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -335,12 +362,14 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
           .doc(widget.orderId)
           .update({
         'reminder_done': true,
+        'push_sent': true,
         'reminder_completed_at': FieldValue.serverTimestamp(),
         'reminder_completed_by': _myName,
       });
       if (mounted) {
         setState(() {
           _orderData['reminder_done'] = true;
+          _orderData['push_sent'] = true;
           _reminderEnabled = false;
         });
         ScaffoldMessenger.of(context).showSnackBar(
@@ -373,16 +402,23 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
           .collection('orders')
           .doc(widget.orderId)
           .update({
+        'remind_at': FieldValue.delete(),
         'reminder_at': FieldValue.delete(),
         'reminder_note': FieldValue.delete(),
         'reminder_done': FieldValue.delete(),
+        'push_sent': FieldValue.delete(),
+        'last_reminded_at': FieldValue.delete(),
         'reminder_updated_by': FieldValue.delete(),
+        'reminder_updated_by_phone': FieldValue.delete(),
       });
       if (mounted) {
         setState(() {
+          _orderData.remove('remind_at');
           _orderData.remove('reminder_at');
           _orderData.remove('reminder_note');
           _orderData.remove('reminder_done');
+          _orderData.remove('push_sent');
+          _orderData.remove('last_reminded_at');
           _reminderEnabled = false;
           _reminderDateTime = null;
           _reminderNoteCtrl.clear();
@@ -405,49 +441,207 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     }
   }
 
+  Future<void> _snoozeReminder() async {
+    if (!_canActOnOrder || _isSavingReminder) return;
+    final ctrl = TextEditingController();
+    String? errorText;
+
+    final int? minutes = await showDialog<int>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (dialogCtx, setDlgState) {
+          final c = dialogCtx.appColors;
+          void submit() {
+            final parsed = int.tryParse(ctrl.text.trim()) ?? 0;
+            if (parsed <= 0) {
+              setDlgState(
+                () => errorText = 'Введите количество минут больше 0',
+              );
+              return;
+            }
+            Navigator.pop(ctx, parsed);
+          }
+
+          return AlertDialog(
+            title: Row(
+              children: [
+                Icon(Icons.snooze_rounded, color: c.accentText),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Отложить напоминание',
+                    style: AppTheme.displayStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w700,
+                      color: c.textPrimary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            content: TextField(
+              controller: ctrl,
+              autofocus: true,
+              keyboardType: TextInputType.number,
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+              style: TextStyle(color: c.textPrimary),
+              onChanged: (_) {
+                if (errorText != null) setDlgState(() => errorText = null);
+              },
+              onSubmitted: (_) => submit(),
+              decoration: InputDecoration(
+                labelText: 'На сколько минут отложить?',
+                hintText: '10, 15, 20...',
+                suffixText: 'мин',
+                errorText: errorText,
+                prefixIcon: const Icon(Icons.schedule_rounded),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: Text('Отмена', style: TextStyle(color: c.textSecondary)),
+              ),
+              ElevatedButton(
+                onPressed: submit,
+                child: const Text('Отложить'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+
+    Future.delayed(const Duration(milliseconds: 250), ctrl.dispose);
+    if (minutes == null || minutes <= 0 || !mounted) return;
+
+    final c = context.appColors;
+    setState(() => _isSavingReminder = true);
+    try {
+      final nextDt = DateTime.now().add(Duration(minutes: minutes));
+      final ts = Timestamp.fromDate(nextDt);
+      await FirebaseFirestore.instance
+          .collection('orders')
+          .doc(widget.orderId)
+          .update({
+        'remind_at': ts,
+        'reminder_at': ts,
+        'reminder_done': false,
+        'push_sent': false,
+        'last_reminded_at': FieldValue.delete(),
+      });
+      if (mounted) {
+        setState(() {
+          _orderData['remind_at'] = ts;
+          _orderData['reminder_at'] = ts;
+          _orderData['reminder_done'] = false;
+          _orderData['push_sent'] = false;
+          _orderData.remove('last_reminded_at');
+          _reminderDateTime = nextDt;
+          _reminderEnabled = true;
+          _nowTick = DateTime.now();
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Напоминание отложено на $minutes мин (до ${DateFormat('HH:mm').format(nextDt)})',
+            ),
+            backgroundColor: c.accent,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Не удалось отложить напоминание: $e'),
+            backgroundColor: c.danger,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isSavingReminder = false);
+    }
+  }
+
   Widget _buildActiveReminderBanner() {
-    final ts = _orderData['reminder_at'];
-    if (ts is! Timestamp || _orderData['reminder_done'] == true) {
+    final ts = _extractReminderTimestamp(_orderData);
+    if (ts == null || _orderData['reminder_done'] == true) {
       return const SizedBox.shrink();
     }
     final c = context.appColors;
     final DateTime dt = ts.toDate();
-    final bool isOverdue = dt.isBefore(DateTime.now());
+    final bool isDue = !dt.isAfter(_nowTick);
     final String note = (_orderData['reminder_note'] ?? '').toString().trim();
-    final Color tone = isOverdue ? c.danger : c.warning;
+
+    // Если время напоминания ЕЩЁ НЕ НАСТУПИЛО — не показываем назойливых кнопок «Выполнено / Убрать»,
+    // а выводим спокойную плашку о запланированном созвоне (редактирование/удаление в блоке «Созвониться позже»).
+    if (!isDue) {
+      return Container(
+        margin: const EdgeInsets.only(top: 12),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+        decoration: BoxDecoration(
+          color: c.surfaceSubtle,
+          borderRadius: BorderRadius.circular(AppTheme.radiusCard),
+          border: Border.all(color: c.border, width: 1),
+        ),
+        child: Row(
+          children: [
+            Icon(Icons.schedule_rounded, color: c.accentText, size: 20),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Запланирован созвон: ${DateFormat('dd.MM.yyyy в HH:mm').format(dt)}',
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                      color: c.textPrimary,
+                    ),
+                  ),
+                  if (note.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      note,
+                      style: TextStyle(fontSize: 12.5, color: c.textSecondary),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
 
     return Container(
       margin: const EdgeInsets.only(top: 12),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: tone.withOpacity(0.11),
+        color: c.danger.withOpacity(0.11),
         borderRadius: BorderRadius.circular(AppTheme.radiusCard),
-        border: Border.all(color: tone.withOpacity(0.6), width: 1.3),
+        border: Border.all(color: c.danger.withOpacity(0.65), width: 1.4),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Icon(
-                isOverdue ? Icons.alarm_on_rounded : Icons.alarm_rounded,
-                color: tone,
-                size: 22,
-              ),
+              Icon(Icons.alarm_on_rounded, color: c.danger, size: 22),
               const SizedBox(width: 8),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      isOverdue
-                          ? 'ПРОСРОЧЕННОЕ НАПОМИНАНИЕ'
-                          : 'НАПОМИНАНИЕ ПО ЗАКАЗУ',
+                      'ПОРА СОЗВОНИТЬСЯ',
                       style: AppTheme.displayStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w800,
                         letterSpacing: 0.5,
-                        color: tone,
+                        color: c.danger,
                       ),
                     ),
                     const SizedBox(height: 2),
@@ -487,32 +681,32 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                     foregroundColor: Colors.white,
                     visualDensity: VisualDensity.compact,
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 8,
+                      horizontal: 14,
+                      vertical: 9,
                     ),
                   ),
                   onPressed: _isSavingReminder ? null : _completeReminder,
-                  icon: const Icon(Icons.check_circle_outline, size: 17),
+                  icon: const Icon(Icons.check_circle_outline, size: 18),
                   label: const Text(
                     'Выполнено',
-                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
                   ),
                 ),
                 OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(
-                    foregroundColor: c.danger,
-                    side: BorderSide(color: c.danger.withOpacity(0.6)),
+                    foregroundColor: c.accentText,
+                    side: BorderSide(color: c.accent.withOpacity(0.6)),
                     visualDensity: VisualDensity.compact,
                     padding: const EdgeInsets.symmetric(
                       horizontal: 12,
-                      vertical: 8,
+                      vertical: 9,
                     ),
                   ),
-                  onPressed: _isSavingReminder ? null : _removeReminder,
-                  icon: const Icon(Icons.close_rounded, size: 17),
+                  onPressed: _isSavingReminder ? null : _snoozeReminder,
+                  icon: const Icon(Icons.snooze_rounded, size: 17),
                   label: const Text(
-                    'Убрать',
-                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                    'Отложить',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
                   ),
                 ),
               ],
@@ -527,25 +721,9 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     if (!_canActOnOrder) return const SizedBox.shrink();
     final c = context.appColors;
     final bool hasSavedReminder =
-        _orderData['reminder_at'] is Timestamp &&
+        _extractReminderTimestamp(_orderData) != null &&
             _orderData['reminder_done'] != true;
     final now = DateTime.now();
-
-    final List<MapEntry<String, DateTime>> datePresets = [
-      MapEntry('Через 2 ч', now.add(const Duration(hours: 2))),
-      MapEntry(
-          'Завтра 10:00', DateTime(now.year, now.month, now.day + 1, 10, 0)),
-      MapEntry(
-          'Через 3 дня', DateTime(now.year, now.month, now.day + 3, 10, 0)),
-      MapEntry(
-          'Через неделю', DateTime(now.year, now.month, now.day + 7, 10, 0)),
-    ];
-
-    const List<String> notePresets = [
-      'Позвонить клиенту',
-      'Уточнить по запчасти',
-      'Проверить оплату',
-    ];
 
     return Card(
       elevation: 0,
@@ -554,7 +732,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(AppTheme.radiusCard),
         side: BorderSide(
-          color: _reminderEnabled ? c.warning.withOpacity(0.55) : c.border,
+          color: _reminderEnabled ? c.accent.withOpacity(0.55) : c.border,
           width: 1,
         ),
       ),
@@ -565,13 +743,13 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
           children: [
             CheckboxListTile(
               value: _reminderEnabled,
-              activeColor: c.warning,
+              activeColor: c.accent,
               secondary: Icon(
-                Icons.alarm_add_outlined,
-                color: _reminderEnabled ? c.warning : c.textSecondary,
+                Icons.phone_callback_outlined,
+                color: _reminderEnabled ? c.accentText : c.textSecondary,
               ),
               title: Text(
-                'Напомнить позже',
+                'Созвониться позже',
                 style: AppTheme.displayStyle(
                   fontSize: 15,
                   fontWeight: FontWeight.w700,
@@ -581,7 +759,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
               subtitle: Text(
                 _reminderDateTime != null
                     ? 'На ${DateFormat('dd.MM.yyyy в HH:mm').format(_reminderDateTime!)}'
-                    : 'Выберите дату, время и короткую заметку',
+                    : 'Выберите дату, время и тему напоминания',
                 style: TextStyle(fontSize: 12, color: c.textSecondary),
               ),
               onChanged: (val) async {
@@ -612,31 +790,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: datePresets.map((preset) {
-                        return ActionChip(
-                          label: Text(
-                            preset.key,
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: c.textPrimary,
-                            ),
-                          ),
-                          backgroundColor: c.surfaceSubtle,
-                          side: BorderSide(color: c.border),
-                          onPressed: () {
-                            setState(() {
-                              _reminderEnabled = true;
-                              _reminderDateTime = preset.value;
-                            });
-                          },
-                        );
-                      }).toList(),
-                    ),
-                    const SizedBox(height: 10),
+                    // 1-я строчка: 2 поля рядом — Выбор даты и Выбор времени
                     Row(
                       children: [
                         Expanded(
@@ -661,13 +815,14 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                               _reminderDateTime != null
                                   ? DateFormat('HH:mm')
                                       .format(_reminderDateTime!)
-                                  : 'Время',
+                                  : 'Выбрать время',
                             ),
                           ),
                         ),
                       ],
                     ),
                     const SizedBox(height: 10),
+                    // 2-я строчка: поле «Тема напоминания»
                     TextField(
                       controller: _reminderNoteCtrl,
                       maxLength: 140,
@@ -675,34 +830,11 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                       minLines: 1,
                       style: TextStyle(color: c.textPrimary),
                       decoration: const InputDecoration(
-                        labelText: 'Текст напоминания',
-                        hintText: 'Например: Позвонить клиенту',
+                        labelText: 'Тема напоминания',
                         prefixIcon: Icon(Icons.edit_note_rounded),
                       ),
                     ),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: notePresets.map((text) {
-                        return ActionChip(
-                          label: Text(
-                            text,
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              color: c.textSecondary,
-                            ),
-                          ),
-                          backgroundColor: c.surfaceSubtle,
-                          side: BorderSide(color: c.border),
-                          onPressed: () {
-                            setState(() {
-                              _reminderNoteCtrl.text = text;
-                            });
-                          },
-                        );
-                      }).toList(),
-                    ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 8),
                     Row(
                       children: [
                         Expanded(
@@ -732,7 +864,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                             onPressed:
                                 _isSavingReminder ? null : _removeReminder,
                             child: Text(
-                              'Убрать',
+                              'Отменить',
                               style: TextStyle(color: c.danger),
                             ),
                           ),
@@ -1516,8 +1648,10 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
       }
       if (mounted && clientData != null) {
         final addr = (clientData['address'] ?? '').toString().trim();
+        final mapUrl = (clientData['address_map_url'] ?? '').toString().trim();
         setState(() {
           if (addr.isNotEmpty) _clientProfileAddress = addr;
+          if (mapUrl.isNotEmpty) _clientProfileMapUrl = mapUrl;
           _clientRefills = getClientRefills(clientData);
           _clientBonuses = getClientBonuses(clientData);
           _isClientOffline = isClientWithoutApp(clientData);
@@ -1543,6 +1677,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
   @override
   void dispose() {
     _orderSub?.cancel();
+    _reminderNowTimer?.cancel();
     for (var opt in _options) {
       opt['description']?.dispose();
       opt['price']?.dispose();
@@ -1550,8 +1685,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     _internalNotesCtrl.dispose();
     _reminderNoteCtrl.dispose();
     _jobDetailsCtrl.dispose();
-    _priceCtrl.dispose();
     _paidCtrl.dispose();
+    _debtCtrl.dispose();
     _crmBonusesCtrl.dispose();
     _delayNextTaskCtrl.dispose();
     _delayReasonCtrl.dispose();
@@ -1659,61 +1794,99 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
   }
 
   void _showEditAddressDialog() {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     final addrCtrl = TextEditingController(text: _effectiveAddress);
+    final mapUrlCtrl = TextEditingController(text: _effectiveMapUrl);
 
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(
-          _effectiveAddress.isEmpty ? 'Добавить адрес' : 'Изменить адрес',
+          (_effectiveAddress.isEmpty && _effectiveMapUrl.isEmpty)
+              ? 'Добавить адрес и карту'
+              : 'Изменить адрес и карту',
           style: TextStyle(
             color: context.appColors.textPrimary,
             fontWeight: FontWeight.bold,
           ),
         ),
-        content: TextField(
-          controller: addrCtrl,
-          maxLines: 3,
-          autofocus: true,
-          style: TextStyle(color: context.appColors.textPrimary),
-          decoration: const InputDecoration(
-            labelText: 'Адрес клиента',
-            hintText: 'Например: 11 мкр, дом 15, кв 42',
+        content: SizedBox(
+          width: 420,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: addrCtrl,
+                  maxLines: 3,
+                  autofocus: true,
+                  style: TextStyle(color: context.appColors.textPrimary),
+                  decoration: const InputDecoration(
+                    labelText: 'Письменный адрес клиента',
+                    hintText: 'Например: 11 мкр, дом 15, кв 42',
+                    prefixIcon: Icon(Icons.location_on_outlined),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: mapUrlCtrl,
+                  keyboardType: TextInputType.url,
+                  style: TextStyle(color: context.appColors.textPrimary),
+                  decoration: const InputDecoration(
+                    labelText: 'Ссылка Google Карт / координаты',
+                    hintText: 'https://maps.app.goo.gl/... или 37.95, 58.38',
+                    prefixIcon: Icon(Icons.map_outlined),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: Text('Отмена', style: TextStyle(color: context.appColors.textSecondary)),
+            child: Text('Отмена',
+                style: TextStyle(color: context.appColors.textSecondary)),
           ),
           ElevatedButton(
             onPressed: () async {
               final newAddr = addrCtrl.text.trim();
+              final newMapUrl = mapUrlCtrl.text.trim();
               Navigator.pop(ctx);
               setState(() => _isLoading = true);
               try {
                 await FirebaseFirestore.instance
                     .collection('orders')
                     .doc(widget.orderId)
-                    .update({'address': newAddr});
+                    .update({
+                  'address': newAddr,
+                  'address_map_url': newMapUrl,
+                });
 
                 final phone = (_orderData['phone'] ?? '').toString().trim();
                 if (phone.isNotEmpty) {
                   await FirebaseFirestore.instance
                       .collection('clients')
                       .doc(phone)
-                      .set({'address': newAddr}, SetOptions(merge: true));
+                      .set(
+                    {
+                      'address': newAddr,
+                      'address_map_url': newMapUrl,
+                    },
+                    SetOptions(merge: true),
+                  );
                 }
 
                 if (mounted) {
                   setState(() {
                     _orderData['address'] = newAddr;
+                    _orderData['address_map_url'] = newMapUrl;
                     _clientProfileAddress = newAddr;
+                    _clientProfileMapUrl = newMapUrl;
                   });
                   ScaffoldMessenger.of(context).showSnackBar(
                     const SnackBar(
-                      content: Text('Адрес обновлён в заказе и профиле клиента!'),
+                      content:
+                          Text('Адрес и карта обновлены в заказе и профиле!'),
                       backgroundColor: Colors.green,
                     ),
                   );
@@ -1739,7 +1912,6 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
   }
 
   void _showEditOrderDialog() {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     final deviceCtrl =
         TextEditingController(text: _orderData['device_type'] ?? '');
     final problemCtrl =
@@ -1761,7 +1933,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
             TextField(
               controller: deviceCtrl,
               decoration: const InputDecoration(
-                labelText: 'Устройство / Категория',
+                labelText: 'Категория',
               ),
             ),
             const SizedBox(height: 12),
@@ -1836,12 +2008,14 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final addrPart =
         _effectiveAddress.isNotEmpty ? '\n📍 Адрес: $_effectiveAddress' : '';
+    final mapPart =
+        _effectiveMapUrl.isNotEmpty ? '\n🗺️ Карта: $_effectiveMapUrl' : '';
     final String orderText = '''
 🛒 ЗАКАЗ #${widget.orderId.substring(0, 5).toUpperCase()}
-📱 Устройство: ${_orderData['device_type'] ?? 'Не указано'}
+📁 Категория: ${_orderData['device_type'] ?? 'Не указано'}
 ⚠️ Задача: ${_orderData['problem'] ?? 'Не указана'}
 👤 Клиент: ${_orderData['client_name'] ?? 'Без имени'}
-📞 Телефон: ${_orderData['phone'] ?? 'Не указан'}$addrPart
+📞 Телефон: ${_orderData['phone'] ?? 'Не указан'}$addrPart$mapPart
 💳 Оплата: ${_orderData['payment_method'] ?? 'Наличные'}
     '''
         .trim();
@@ -2231,15 +2405,20 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     }
   }
 
-  int _calcCrmMaxAllowedBonuses(double totalPrice) {
+  int _calcCrmMaxAllowedBonuses(double cashPlusDebt) {
     if (_isClientOffline ||
         _hasPrepaidBonuses ||
         _clientBonuses <= 0 ||
-        _maxDiscountPercent <= 0 ||
-        totalPrice <= 0) {
+        _maxDiscountPercent <= 0) {
       return 0;
     }
-    final byPercent = ((totalPrice * _maxDiscountPercent) / 100.0).floor();
+    if (_maxDiscountPercent >= 100) {
+      return _clientBonuses;
+    }
+    if (cashPlusDebt <= 0) return 0;
+    final byPercent =
+        ((cashPlusDebt * _maxDiscountPercent) / (100.0 - _maxDiscountPercent))
+            .floor();
     return math.min(_clientBonuses, math.max(0, byPercent));
   }
 
@@ -2254,11 +2433,6 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
           TextPosition(offset: _crmBonusesCtrl.text.length),
         );
       }
-      if (_isStoreOrder) {
-        final total = parseOrderAmount(_priceCtrl.text);
-        final nextCash = math.max(0.0, total - clamped);
-        _paidCtrl.text = formatOrderAmount(nextCash);
-      }
     });
   }
 
@@ -2267,15 +2441,14 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     required bool isDelayed,
     required bool isCanceled,
     String? jobDetails,
-    String? priceStr,
     String? paidStr,
+    String? debtStr,
     int refillsAdded = 0,
     int crmBonusesRequested = 0,
     int warrantyDays = 0,
     Map<int, int>? storeItemWarranties,
     String paymentMethod = CashPaymentMethod.cash,
     bool creditToAssignedMaster = false,
-    bool createFollowUpReminder = false,
     String? delayNextTask,
     String? delayReason,
     String? cancelReason,
@@ -2402,37 +2575,32 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
         }
 
         if (isTimely) {
-          double totalPrice;
+          // Новая математика закрытия без автоматического долга:
+          // paid_cash + manual_debt = cash_due; total_price = paid_cash + bonuses_used + manual_debt.
+          final double paidCash = (paidStr == null || paidStr.trim().isEmpty)
+              ? 0.0
+              : roundCashAmount(math.max(0.0, parseOrderAmount(paidStr)));
+          double manualDebt = (debtStr == null || debtStr.trim().isEmpty)
+              ? 0.0
+              : roundCashAmount(math.max(0.0, parseOrderAmount(debtStr)));
+          if (manualDebt < 0.01) manualDebt = 0.0;
+
           int bonusesUsed;
-          double cashDue;
-
           if (orderHasPrepaid) {
-            if (transferStoreBonuses) {
-              // При переносе заказа магазина бонусы переносятся в новый заказ,
-              // поэтому на закрываемой части они не дублируются
-              bonusesUsed = 0;
-              cashDue = math.max(0.0, parseOrderAmount(priceStr));
-              totalPrice = cashDue;
-            } else {
-              // Бонусы уже были списаны ранее (в корзине магазина) — повторно НЕ списываем!
-              bonusesUsed = existingBonusesUsed;
-              cashDue = math.max(0.0, parseOrderAmount(priceStr));
-              final double storedTotal = parseOrderAmount(
-                freshOrder['total_price'] ?? freshOrder['subtotal'],
-              );
-              totalPrice = storedTotal > 0 ? storedTotal : (cashDue + bonusesUsed);
-            }
+            // Бонусы уже были списаны ранее (в корзине магазина) — повторно НЕ списываем!
+            bonusesUsed = transferStoreBonuses ? 0 : existingBonusesUsed;
           } else {
-            // Обычный заказ на услуги: опциональное списание бонусов в CRM
-            totalPrice = math.max(0.0, parseOrderAmount(priceStr));
             bonusesUsed = 0;
-
             if (crmBonusesRequested > 0 &&
                 clientRef != null &&
                 _maxDiscountPercent > 0) {
               final int freshBalance = getClientBonuses(clientData);
-              final int maxByPercent =
-                  ((totalPrice * _maxDiscountPercent) / 100.0).floor();
+              final double cashPlusDebt = roundCashAmount(paidCash + manualDebt);
+              final int maxByPercent = _maxDiscountPercent >= 100
+                  ? freshBalance
+                  : ((cashPlusDebt * _maxDiscountPercent) /
+                          (100.0 - _maxDiscountPercent))
+                      .floor();
               bonusesUsed = math.min(
                 crmBonusesRequested,
                 math.min(freshBalance, math.max(0, maxByPercent)),
@@ -2451,16 +2619,12 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                 });
               }
             }
-
-            cashDue = math.max(0.0, totalPrice - bonusesUsed);
           }
 
-          final double paidCash = (paidStr == null || paidStr.trim().isEmpty)
-              ? cashDue
-              : math.max(0.0, parseOrderAmount(paidStr));
-          double debt = ((cashDue - paidCash) * 100).round() / 100.0;
-          if (debt < 0.01) debt = 0.0;
-          final bool hasDebt = debt > 0.009;
+          final double cashDue = roundCashAmount(paidCash + manualDebt);
+          final double totalPrice =
+              roundCashAmount(paidCash + bonusesUsed + manualDebt);
+          final bool hasDebt = manualDebt > 0.009;
 
           updates['job_details'] =
               (jobDetails != null && jobDetails.trim().isNotEmpty)
@@ -2470,12 +2634,13 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
           updates['bonuses_used'] = bonusesUsed;
           updates['cash_due'] = cashDue;
           updates['paid_cash'] = paidCash;
+          updates['manual_debt'] = manualDebt;
           updates['price'] = formatOrderAmount(cashDue);
           updates['price_num'] = cashDue;
           updates['paid_amount'] = formatOrderAmount(paidCash);
           updates['paid_amount_num'] = paidCash;
-          updates['debt_amount'] = formatOrderAmount(debt);
-          updates['debt_amount_num'] = debt;
+          updates['debt_amount'] = formatOrderAmount(manualDebt);
+          updates['debt_amount_num'] = manualDebt;
           updates['has_debt'] = hasDebt;
           updates['is_just_delayed'] = false;
 
@@ -2629,6 +2794,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
               'client_name': _orderData['client_name'] ?? 'Без имени',
               'phone': _orderData['phone'] ?? '',
               if (_effectiveAddress.isNotEmpty) 'address': _effectiveAddress,
+              if (_effectiveMapUrl.isNotEmpty)
+                'address_map_url': _effectiveMapUrl,
               'device_type': 'Заказ из магазина',
               'source': 'store',
               'is_from_store': true,
@@ -2663,7 +2830,9 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
               'client_name': _orderData['client_name'] ?? 'Без имени',
               'phone': _orderData['phone'] ?? '',
               if (_effectiveAddress.isNotEmpty) 'address': _effectiveAddress,
-              'device_type': _orderData['device_type'] ?? 'Устройство',
+              if (_effectiveMapUrl.isNotEmpty)
+                'address_map_url': _effectiveMapUrl,
+              'device_type': _orderData['device_type'] ?? 'Категория',
               if (_orderData['category'] != null)
                 'category': _orderData['category'],
               if (_orderData['payment_method'] != null)
@@ -2705,10 +2874,6 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
           ),
         );
 
-        if (!isCanceled && isTimely && createFollowUpReminder) {
-          await _createFollowUpReminderTask();
-        }
-
         if (mounted) {
           Navigator.pop(context);
         }
@@ -2721,40 +2886,6 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
       }
     } finally {
       if (mounted) setState(() => _isLoading = false);
-    }
-  }
-
-  Future<void> _createFollowUpReminderTask() async {
-    if (!mounted) return;
-    final DateTime? picked = await showDatePicker(
-      context: context,
-      initialDate: DateTime.now().add(const Duration(days: 30)),
-      firstDate: DateTime.now(),
-      lastDate: DateTime.now().add(const Duration(days: 1000)),
-      helpText: 'Дата напоминания для связи с клиентом',
-      cancelText: 'Отмена',
-      confirmText: 'Создать',
-    );
-    if (picked != null) {
-      final String targetDesc = _isStoreOrder
-          ? 'Связаться по заказу из магазина. Телефон: ${_orderData['phone']}'
-          : 'Узнать как работает ${_orderData['device_type']} после ремонта. Телефон: ${_orderData['phone']}';
-      await FirebaseFirestore.instance.collection('tasks').add({
-        'title': 'Связь с клиентом: ${_orderData['client_name']}',
-        'description': targetDesc,
-        'due_date': Timestamp.fromDate(picked),
-        'is_completed': false,
-        'created_at': FieldValue.serverTimestamp(),
-        'assigned_to': (_myPhone ?? '').trim(),
-      });
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Напоминание создано!'),
-            backgroundColor: Colors.green,
-          ),
-        );
-      }
     }
   }
 
@@ -3983,7 +4114,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                           ),
                           const SizedBox(height: 12),
 
-                          // 4. Умный блок АДРЕСА (подхват из заказа / профиля + копировать + изменить)
+                          // 4. Умный блок АДРЕСА и GOOGLE КАРТ (письменный адрес и/или ссылка карты)
                           Container(
                             padding: const EdgeInsets.symmetric(
                               horizontal: 12,
@@ -3993,74 +4124,118 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                               color: context.appColors.surfaceSubtle,
                               borderRadius: BorderRadius.circular(10),
                             ),
-                            child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.center,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                Icon(
-                                  Icons.location_on,
-                                  size: 20,
-                                  color: _effectiveAddress.isNotEmpty
-                                      ? Colors.redAccent
-                                      : context.appColors.textSecondary,
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Text(
-                                    _effectiveAddress.isNotEmpty
-                                        ? _effectiveAddress
-                                        : 'Адрес не указан',
-                                    style: TextStyle(
-                                      fontSize: 14,
-                                      fontWeight: _effectiveAddress.isNotEmpty
-                                          ? FontWeight.w600
-                                          : FontWeight.normal,
-                                      color: _effectiveAddress.isNotEmpty
-                                          ? (context.appColors.textPrimary)
+                                Row(
+                                  crossAxisAlignment: CrossAxisAlignment.center,
+                                  children: [
+                                    Icon(
+                                      Icons.location_on,
+                                      size: 20,
+                                      color: (_effectiveAddress.isNotEmpty ||
+                                              _effectiveMapUrl.isNotEmpty)
+                                          ? Colors.redAccent
                                           : context.appColors.textSecondary,
                                     ),
-                                  ),
-                                ),
-                                if (_effectiveAddress.isNotEmpty)
-                                  IconButton(
-                                    tooltip: 'Копировать адрес',
-                                    icon: Icon(Icons.copy,
-                                        size: 18, color: context.appColors.accentText),
-                                    padding: EdgeInsets.zero,
-                                    constraints: const BoxConstraints(
-                                      minWidth: 34,
-                                      minHeight: 34,
-                                    ),
-                                    onPressed: () {
-                                      Clipboard.setData(
-                                        ClipboardData(text: _effectiveAddress),
-                                      );
-                                      ScaffoldMessenger.of(context)
-                                          .showSnackBar(
-                                        const SnackBar(
-                                          content: Text('Адрес скопирован!'),
-                                          duration: Duration(seconds: 2),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        _effectiveAddress.isNotEmpty
+                                            ? _effectiveAddress
+                                            : (_effectiveMapUrl.isNotEmpty
+                                                ? 'Указана точка на карте'
+                                                : 'Адрес не указан'),
+                                        style: TextStyle(
+                                          fontSize: 14,
+                                          fontWeight: (_effectiveAddress
+                                                      .isNotEmpty ||
+                                                  _effectiveMapUrl.isNotEmpty)
+                                              ? FontWeight.w600
+                                              : FontWeight.normal,
+                                          color: (_effectiveAddress
+                                                      .isNotEmpty ||
+                                                  _effectiveMapUrl.isNotEmpty)
+                                              ? context.appColors.textPrimary
+                                              : context.appColors.textSecondary,
                                         ),
-                                      );
-                                    },
-                                  ),
-                                IconButton(
-                                  tooltip: _effectiveAddress.isEmpty
-                                      ? 'Добавить адрес'
-                                      : 'Изменить адрес',
-                                  icon: Icon(
-                                    _effectiveAddress.isEmpty
-                                        ? Icons.add_location_alt_outlined
-                                        : Icons.edit_location_alt_outlined,
-                                    size: 20,
-                                    color: context.appColors.warning,
-                                  ),
-                                  padding: EdgeInsets.zero,
-                                  constraints: const BoxConstraints(
-                                    minWidth: 34,
-                                    minHeight: 34,
-                                  ),
-                                  onPressed: _showEditAddressDialog,
+                                      ),
+                                    ),
+                                    if (_effectiveAddress.isNotEmpty)
+                                      IconButton(
+                                        tooltip: 'Копировать адрес',
+                                        icon: Icon(Icons.copy,
+                                            size: 18,
+                                            color:
+                                                context.appColors.accentText),
+                                        padding: EdgeInsets.zero,
+                                        constraints: const BoxConstraints(
+                                          minWidth: 34,
+                                          minHeight: 34,
+                                        ),
+                                        onPressed: () {
+                                          Clipboard.setData(
+                                            ClipboardData(
+                                                text: _effectiveAddress),
+                                          );
+                                          ScaffoldMessenger.of(context)
+                                              .showSnackBar(
+                                            const SnackBar(
+                                              content: Text('Адрес скопирован!'),
+                                              duration: Duration(seconds: 2),
+                                            ),
+                                          );
+                                        },
+                                      ),
+                                    IconButton(
+                                      tooltip: (_effectiveAddress.isEmpty &&
+                                              _effectiveMapUrl.isEmpty)
+                                          ? 'Добавить адрес и карту'
+                                          : 'Изменить адрес и карту',
+                                      icon: Icon(
+                                        (_effectiveAddress.isEmpty &&
+                                                _effectiveMapUrl.isEmpty)
+                                            ? Icons.add_location_alt_outlined
+                                            : Icons.edit_location_alt_outlined,
+                                        size: 20,
+                                        color: context.appColors.warning,
+                                      ),
+                                      padding: EdgeInsets.zero,
+                                      constraints: const BoxConstraints(
+                                        minWidth: 34,
+                                        minHeight: 34,
+                                      ),
+                                      onPressed: _showEditAddressDialog,
+                                    ),
+                                  ],
                                 ),
+                                if (_effectiveMapUrl.isNotEmpty) ...[
+                                  const SizedBox(height: 8),
+                                  OutlinedButton.icon(
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: c.accentText,
+                                      side: BorderSide(
+                                        color: c.accent.withOpacity(0.55),
+                                      ),
+                                      visualDensity: VisualDensity.compact,
+                                    ),
+                                    onPressed: () => launchExternalMapUrl(
+                                      context,
+                                      _effectiveMapUrl,
+                                    ),
+                                    icon: const Icon(
+                                      Icons.directions_outlined,
+                                      size: 18,
+                                    ),
+                                    label: const Text(
+                                      'Открыть на карте / Маршрут',
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.w600,
+                                        fontSize: 13,
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ],
                             ),
                           ),
@@ -4117,7 +4292,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                     children: [
                                       Expanded(
                                         child: Text(
-                                          'Устройство: ${_orderData['device_type'] ?? 'Не указано'}',
+                                          'Категория: ${_orderData['device_type'] ?? 'Не указано'}',
                                           style: TextStyle(
                                             fontSize: 14,
                                             fontWeight: FontWeight.w600,
@@ -4832,19 +5007,9 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                     final checked = val ?? false;
                                     setState(() {
                                       _isTimely = checked;
-                                      if (!checked) {
-                                        _remindAfterClose = false;
-                                      }
                                       if (checked && !_didPrefillStoreClosing) {
                                         if (_isStoreOrder ||
                                             _hasPrepaidBonuses) {
-                                          if (_priceCtrl.text.trim().isEmpty) {
-                                            _priceCtrl.text = formatOrderAmount(
-                                              _hasPrepaidBonuses
-                                                  ? _orderCashDue
-                                                  : _orderTotalPrice,
-                                            );
-                                          }
                                           if (_paidCtrl.text.trim().isEmpty) {
                                             _paidCtrl.text =
                                                 formatOrderAmount(_orderCashDue);
@@ -5114,14 +5279,15 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                       margin: const EdgeInsets.only(bottom: 10),
                                       padding: const EdgeInsets.all(10),
                                       decoration: BoxDecoration(
-                                        color: context.appColors.warning.withOpacity(0.14),
+                                        color: context.appColors.warning
+                                            .withOpacity(0.14),
                                         borderRadius: BorderRadius.circular(10),
                                         border: Border.all(
-                                            color:
-                                                context.appColors.warning.withOpacity(0.5)),
+                                            color: context.appColors.warning
+                                                .withOpacity(0.5)),
                                       ),
                                       child: Text(
-                                        'Бонусы уже списаны в корзине ($_orderPrepaidBonuses). Сумма заказа: ${formatOrderAmount(_orderTotalPrice)} TMT. В поле ниже указан остаток к получению в кассу деньгами (${formatOrderAmount(_orderCashDue)} TMT) — повторного списания бонусов не будет.',
+                                        'Бонусы уже списаны в корзине ($_orderPrepaidBonuses). К получению деньгами: ${formatOrderAmount(_orderCashDue)} TMT — повторного списания бонусов не будет.',
                                         style: TextStyle(
                                           fontSize: 12,
                                           fontWeight: FontWeight.w600,
@@ -5130,13 +5296,15 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                       ),
                                     ),
                                   TextField(
-                                    controller: _priceCtrl,
+                                    controller: _paidCtrl,
                                     onChanged: (_) {
                                       if (_useClientBonuses) {
-                                        final double curTotal =
-                                            parseOrderAmount(_priceCtrl.text);
+                                        final double curCashPlusDebt =
+                                            parseOrderAmount(_paidCtrl.text) +
+                                                parseOrderAmount(_debtCtrl.text);
                                         final int maxA =
-                                            _calcCrmMaxAllowedBonuses(curTotal);
+                                            _calcCrmMaxAllowedBonuses(
+                                                curCashPlusDebt);
                                         if (_crmBonusesToUse > maxA) {
                                           _setCrmBonuses(maxA, maxA);
                                           return;
@@ -5152,26 +5320,70 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                       decimal: true,
                                     ),
                                     decoration: InputDecoration(
-                                      labelText: _hasPrepaidBonuses
-                                          ? 'К получению в кассу деньгами (TMT)'
-                                          : 'Итоговая цена (TMT)',
-                                      helperText: _hasPrepaidBonuses &&
-                                              _orderCashDue < 0.009
-                                          ? 'Заказ на 100% оплачен бонусами — можно закрыть с 0 TMT'
-                                          : (calcFreeRefills(
-                                                    currentRefills:
-                                                        _clientRefills,
-                                                    added: _refillsAdded,
-                                                    cycle: _punchCycle,
-                                                  ) >
-                                                  0
-                                              ? 'Для бесплатной заправки можно оставить 0 TMT'
-                                              : null),
+                                      labelText:
+                                          'Получено деньгами в кассу (TMT)',
                                       labelStyle: TextStyle(
                                         color: context.appColors.textSecondary,
                                       ),
-                                      prefixIcon: const Icon(Icons.money,
-                                          color: Colors.green),
+                                      prefixIcon: Icon(
+                                        Icons.account_balance_wallet,
+                                        color: context.appColors.success,
+                                      ),
+                                      helperText: _hasPrepaidBonuses &&
+                                              _orderCashDue < 0.009
+                                          ? 'Заказ оплачен бонусами — можно оставить 0 TMT'
+                                          : 'Может быть 0 (если оплатят позже или бесплатная заправка)',
+                                      helperMaxLines: 2,
+                                      helperStyle: TextStyle(
+                                        color: isDark
+                                            ? Colors.white38
+                                            : context.appColors.textSecondary,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 10),
+                                  TextField(
+                                    controller: _debtCtrl,
+                                    onChanged: (_) {
+                                      if (_useClientBonuses) {
+                                        final double curCashPlusDebt =
+                                            parseOrderAmount(_paidCtrl.text) +
+                                                parseOrderAmount(_debtCtrl.text);
+                                        final int maxA =
+                                            _calcCrmMaxAllowedBonuses(
+                                                curCashPlusDebt);
+                                        if (_crmBonusesToUse > maxA) {
+                                          _setCrmBonuses(maxA, maxA);
+                                          return;
+                                        }
+                                      }
+                                      setState(() {});
+                                    },
+                                    style: TextStyle(
+                                      color: context.appColors.textPrimary,
+                                    ),
+                                    keyboardType:
+                                        const TextInputType.numberWithOptions(
+                                      decimal: true,
+                                    ),
+                                    decoration: InputDecoration(
+                                      labelText:
+                                          'Сумма долга (TMT, необязательно)',
+                                      labelStyle: TextStyle(
+                                        color: context.appColors.textSecondary,
+                                      ),
+                                      prefixIcon: Icon(
+                                        Icons.money_off_csred_outlined,
+                                        color: context.appColors.danger,
+                                      ),
+                                      helperText:
+                                          'Оставьте пустым, если долга нет. Заполняется вручную.',
+                                      helperMaxLines: 2,
+                                      helperStyle: TextStyle(
+                                        color: isDark
+                                            ? Colors.white38
+                                            : context.appColors.textSecondary,
+                                      ),
                                     ),
                                   ),
 
@@ -5182,20 +5394,22 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                       _maxDiscountPercent > 0)
                                     Builder(
                                       builder: (_) {
-                                        final double enteredTotal =
-                                            parseOrderAmount(_priceCtrl.text);
+                                        final double enteredPaid =
+                                            parseOrderAmount(_paidCtrl.text);
+                                        final double enteredDebt =
+                                            parseOrderAmount(_debtCtrl.text);
                                         final int maxAllowed =
                                             _calcCrmMaxAllowedBonuses(
-                                                enteredTotal);
+                                                enteredPaid + enteredDebt);
                                         final int appliedBonuses =
                                             _useClientBonuses
                                                 ? _crmBonusesToUse.clamp(
                                                     0, maxAllowed)
                                                 : 0;
-                                        final double cashToCollect = math.max(
-                                          0.0,
-                                          enteredTotal - appliedBonuses,
-                                        );
+                                        final double totalSumPreview =
+                                            roundCashAmount(enteredPaid +
+                                                enteredDebt +
+                                                appliedBonuses);
 
                                         return Container(
                                           margin:
@@ -5204,7 +5418,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                           decoration: BoxDecoration(
                                             color: isDark
                                                 ? context.appColors.surfaceSubtle
-                                                : context.appColors.warning.withOpacity(0.12),
+                                                : context.appColors.warning
+                                                    .withOpacity(0.12),
                                             borderRadius:
                                                 BorderRadius.circular(12),
                                             border: Border.all(
@@ -5221,14 +5436,16 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                                 contentPadding: EdgeInsets.zero,
                                                 secondary: Icon(
                                                   Icons.stars_rounded,
-                                                  color: context.appColors.warning,
+                                                  color:
+                                                      context.appColors.warning,
                                                 ),
                                                 title: Text(
                                                   'Списать бонусы клиента',
                                                   style: TextStyle(
                                                     fontWeight: FontWeight.bold,
                                                     fontSize: 13,
-                                                    color: context.appColors.textPrimary,
+                                                    color: context
+                                                        .appColors.textPrimary,
                                                   ),
                                                 ),
                                                 subtitle: Text(
@@ -5236,7 +5453,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                                   style: const TextStyle(
                                                       fontSize: 11),
                                                 ),
-                                                activeColor: context.appColors.warning,
+                                                activeColor:
+                                                    context.appColors.warning,
                                                 value: _useClientBonuses,
                                                 onChanged: (val) {
                                                   setState(() {
@@ -5250,26 +5468,17 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                                       _crmBonusesToUse = 0;
                                                       _crmBonusesCtrl.clear();
                                                     }
-                                                    if (_isStoreOrder) {
-                                                      final nextCash = math.max(
-                                                        0.0,
-                                                        enteredTotal -
-                                                            _crmBonusesToUse,
-                                                      );
-                                                      _paidCtrl.text =
-                                                          formatOrderAmount(
-                                                              nextCash);
-                                                    }
                                                   });
                                                 },
                                               ),
                                               if (_useClientBonuses) ...[
-                                                if (enteredTotal <= 0)
+                                                if (maxAllowed <= 0)
                                                   Text(
-                                                    'Введите общую цену выше, чтобы рассчитать доступную сумму бонусов.',
+                                                    'Введите сумму оплаты или долга выше, чтобы рассчитать доступные бонусы.',
                                                     style: TextStyle(
                                                       fontSize: 11,
-                                                      color: context.appColors.textSecondary,
+                                                      color: context.appColors
+                                                          .textSecondary,
                                                     ),
                                                   )
                                                 else ...[
@@ -5367,12 +5576,13 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                                               8),
                                                     ),
                                                     child: Text(
-                                                      'Бонусами: $appliedBonuses • В кассу деньгами: ${formatOrderAmount(cashToCollect)} TMT',
+                                                      'Итого по заказу: ${formatOrderAmount(totalSumPreview)} TMT (Бонусы: $appliedBonuses${enteredDebt > 0 ? ' • Долг: ${formatOrderAmount(enteredDebt)}' : ''})',
                                                       style: TextStyle(
                                                         fontSize: 12,
                                                         fontWeight:
                                                             FontWeight.w900,
-                                                        color: context.appColors.success,
+                                                        color: context
+                                                            .appColors.success,
                                                       ),
                                                     ),
                                                   ),
@@ -5383,36 +5593,6 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                         );
                                       },
                                     ),
-                                  const SizedBox(height: 8),
-                                  TextField(
-                                    controller: _paidCtrl,
-                                    style: TextStyle(
-                                      color: context.appColors.textPrimary,
-                                    ),
-                                    keyboardType:
-                                        const TextInputType.numberWithOptions(
-                                      decimal: true,
-                                    ),
-                                    decoration: InputDecoration(
-                                      labelText:
-                                          'Получено деньгами в кассу (TMT)',
-                                      labelStyle: TextStyle(
-                                        color: context.appColors.textSecondary,
-                                      ),
-                                      prefixIcon: Icon(
-                                        Icons.account_balance_wallet,
-                                        color: context.appColors.accentText,
-                                      ),
-                                      helperText:
-                                          'Если пусто — считается оплачено деньгами полностью; меньше денежного остатка — разница уйдёт в долг',
-                                      helperMaxLines: 2,
-                                      helperStyle: TextStyle(
-                                        color: isDark
-                                            ? Colors.white38
-                                            : context.appColors.textSecondary,
-                                      ),
-                                    ),
-                                  ),
                                   const SizedBox(height: 12),
 
                                   // ВЫБОР СПОСОБА ОПЛАТЫ И КОШЕЛЬКА КАССЫ
@@ -5421,6 +5601,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                       final bool isCash = CashPaymentMethod.isCash(
                                         _closingPaymentMethod,
                                       );
+                                      final bool isOwner =
+                                          isOwnerRole(_myRole);
                                       final String rawAssignedPhone =
                                           (_orderData['assigned_to'] ?? '')
                                               .toString()
@@ -5434,29 +5616,35 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                       final String myNorm =
                                           normalizeTmPhone(_myPhone ?? '') ??
                                               (_myPhone ?? '').trim();
-                                      final String assignedName =
-                                          (_orderData['assigned_name'] ??
-                                                  'Мастер')
+                                      final String rawAssignedName =
+                                          (_orderData['assigned_name'] ?? '')
                                               .toString()
                                               .trim();
+                                      final String targetMasterLabel =
+                                          rawAssignedName.isNotEmpty
+                                              ? rawAssignedName
+                                              : _myName;
+                                      // Владелец ВСЕГДА видит переключатель «В Общую кассу / В Кассу мастера»
+                                      // при оплате наличными (даже если назначил мастером самого себя!).
                                       final bool canToggleMasterWallet =
-                                          _isOfficeCash &&
-                                              isCash &&
-                                              assignedPhone.isNotEmpty &&
-                                              assignedPhone != myNorm;
+                                          isCash &&
+                                              (isOwner ||
+                                                  (_isOfficeCash &&
+                                                      assignedPhone.isNotEmpty &&
+                                                      assignedPhone != myNorm));
 
                                       String cashHint;
                                       if (!isCash) {
                                         cashHint =
                                             'Оплата («$_closingPaymentMethod») запишется справочно в «Безнал» — наличные кошельки не изменятся.';
-                                      } else if (_isOfficeCash) {
+                                      } else if (isOwner || _isOfficeCash) {
                                         cashHint = (canToggleMasterWallet &&
                                                 _closingCreditToMaster)
-                                            ? 'Наличные поступят в Выездную кассу ($assignedName).'
-                                            : 'Наличные поступят в Дневную кассу.';
+                                            ? 'Наличные поступят в Кассу мастера ($targetMasterLabel) — на руках до сдачи.'
+                                            : 'Наличные поступят в Общую кассу (в офисе).';
                                       } else {
                                         cashHint =
-                                            'Наличные поступят в вашу Выездную кассу.';
+                                            'Наличные поступят в вашу Кассу мастера.';
                                       }
 
                                       return Container(
@@ -5550,7 +5738,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                                               : c.border,
                                                     ),
                                                     label: Text(
-                                                      'Дневная касса',
+                                                      'В Общую кассу',
                                                       style: TextStyle(
                                                         fontSize: 12,
                                                         fontWeight:
@@ -5580,7 +5768,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                                               : c.border,
                                                     ),
                                                     label: Text(
-                                                      'Выездная касса ($assignedName)',
+                                                      'В Кассу мастера ($targetMasterLabel)',
                                                       style: TextStyle(
                                                         fontSize: 12,
                                                         fontWeight:
@@ -5698,38 +5886,6 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                         );
                                       },
                                     ),
-                                  const SizedBox(height: 8),
-                                  CheckboxListTile(
-                                    contentPadding: EdgeInsets.zero,
-                                    secondary: Icon(
-                                      Icons.notifications_active_outlined,
-                                      color: _remindAfterClose
-                                          ? context.appColors.warning
-                                          : context.appColors.textSecondary,
-                                    ),
-                                    title: Text(
-                                      'Напомнить позже',
-                                      style: TextStyle(
-                                        fontWeight: FontWeight.w600,
-                                        color: context.appColors.textPrimary,
-                                      ),
-                                    ),
-                                    subtitle: Text(
-                                      'Открыть выбор даты напоминания после закрытия заказа',
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        color: context.appColors.textSecondary,
-                                      ),
-                                    ),
-                                    value: _remindAfterClose,
-                                    activeColor: context.appColors.warning,
-                                    onChanged: _isCanceled
-                                        ? null
-                                        : (val) => setState(
-                                            () => _remindAfterClose =
-                                                val ?? false,
-                                          ),
-                                  ),
                                 ],
                               ),
                             ),
@@ -5828,7 +5984,6 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                 if (_isCanceled) {
                                   _isTimely = false;
                                   _isDelayed = false;
-                                  _remindAfterClose = false;
                                 }
                               });
                             },
@@ -5919,11 +6074,6 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                     );
                                     return;
                                   }
-                                  final int freeRefillsNow = calcFreeRefills(
-                                    currentRefills: _clientRefills,
-                                    added: _refillsAdded,
-                                    cycle: _punchCycle,
-                                  );
                                   if (_isTimely) {
                                     if (!_isStoreOrder &&
                                         _jobDetailsCtrl.text.trim().isEmpty) {
@@ -5931,20 +6081,6 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                         const SnackBar(
                                           content: Text(
                                               'Укажите детали выполненной работы'),
-                                          backgroundColor: Colors.red,
-                                        ),
-                                      );
-                                      return;
-                                    }
-                                    final bool allowZeroPrice =
-                                        freeRefillsNow > 0 ||
-                                            (_hasPrepaidBonuses &&
-                                                _orderCashDue < 0.009);
-                                    if (_priceCtrl.text.trim().isEmpty &&
-                                        !allowZeroPrice) {
-                                      ScaffoldMessenger.of(context).showSnackBar(
-                                        const SnackBar(
-                                          content: Text('Укажите итоговую цену'),
                                           backgroundColor: Colors.red,
                                         ),
                                       );
@@ -5996,10 +6132,13 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                     }
                                   }
 
-                                  final double enteredPrice =
-                                      parseOrderAmount(_priceCtrl.text);
+                                  final double enteredPaid =
+                                      parseOrderAmount(_paidCtrl.text);
+                                  final double enteredDebt =
+                                      parseOrderAmount(_debtCtrl.text);
                                   final int maxCrmBonuses =
-                                      _calcCrmMaxAllowedBonuses(enteredPrice);
+                                      _calcCrmMaxAllowedBonuses(
+                                          enteredPaid + enteredDebt);
                                   final int crmBonusesToApply =
                                       (_isTimely &&
                                               !_hasPrepaidBonuses &&
@@ -6013,10 +6152,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                     isDelayed: _isDelayed,
                                     isCanceled: _isCanceled,
                                     jobDetails: _jobDetailsCtrl.text.trim(),
-                                    priceStr: _priceCtrl.text.trim().isEmpty
-                                        ? '0'
-                                        : _priceCtrl.text.trim(),
                                     paidStr: _paidCtrl.text.trim(),
+                                    debtStr: _debtCtrl.text.trim(),
                                     refillsAdded: _isTimely ? _refillsAdded : 0,
                                     crmBonusesRequested: crmBonusesToApply,
                                     warrantyDays:
@@ -6029,9 +6166,6 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                     paymentMethod: _closingPaymentMethod,
                                     creditToAssignedMaster:
                                         _closingCreditToMaster,
-                                    createFollowUpReminder: _isTimely &&
-                                        !_isCanceled &&
-                                        _remindAfterClose,
                                     delayNextTask:
                                         _delayNextTaskCtrl.text.trim(),
                                     delayReason: _delayReasonCtrl.text.trim(),

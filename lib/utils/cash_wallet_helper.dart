@@ -42,12 +42,12 @@ class CashWalletType {
   static String label(String wallet, {String? masterName, String? paymentMethod}) {
     switch (wallet) {
       case dailyCash:
-        return 'Дневная касса';
+        return 'Общая касса';
       case safeCash:
         return 'Сейф';
       case fieldCash:
         final clean = (masterName ?? '').trim();
-        return clean.isNotEmpty ? 'Выездная ($clean)' : 'Выездная касса';
+        return clean.isNotEmpty ? 'Касса мастера ($clean)' : 'Касса мастеров';
       case cashless:
         final m = (paymentMethod ?? '').trim();
         return m.isNotEmpty ? 'Безнал ($m)' : 'Безнал (справочно)';
@@ -83,7 +83,7 @@ class CashOperationType {
       case settleField:
         return 'Принятие кассы';
       case encashment:
-        return 'Инкассация';
+        return 'Закрытие кассы';
       case safeInit:
         return 'Начальный остаток Сейфа';
       default:
@@ -174,12 +174,121 @@ class FieldCashHandoverRequest {
   }
 }
 
+/// Сводка текущей смены мастера (строго после `field_settled_at[phone]`).
+class MasterShiftSummary {
+  final double income;
+  final double expense;
+  final double net;
+  final Timestamp? effectiveSettledAt;
+  final List<Map<String, dynamic>> shiftOps;
+
+  const MasterShiftSummary({
+    required this.income,
+    required this.expense,
+    required this.net,
+    required this.effectiveSettledAt,
+    required this.shiftOps,
+  });
+}
+
+/// Вычисляет Приход, Расход, Итог и список операций текущей смены мастера
+/// строго после метки `field_settled_at[phone]` (с fallback на последнюю `settle_field` операцию).
+MasterShiftSummary computeMasterShiftSummary({
+  required String masterPhone,
+  required CashWalletsState wallets,
+  required List<Map<String, dynamic>> sortedOps,
+}) {
+  final normPhone = normalizeCashMasterPhone(masterPhone);
+  final double liveBalance = wallets.fieldBalanceOf(normPhone);
+  if (normPhone.isEmpty) {
+    return MasterShiftSummary(
+      income: 0.0,
+      expense: 0.0,
+      net: liveBalance,
+      effectiveSettledAt: null,
+      shiftOps: const [],
+    );
+  }
+
+  Timestamp? effectiveSettledAt = wallets.fieldSettledAtOf(normPhone);
+
+  // Fallback для мастеров, у которых касса сдавалась до появления поля field_settled_at
+  if (effectiveSettledAt == null) {
+    for (final op in sortedOps) {
+      if ((op['wallet'] ?? '').toString() != CashWalletType.fieldCash) continue;
+      if (normalizeCashMasterPhone((op['master_phone'] ?? '').toString()) !=
+          normPhone) {
+        continue;
+      }
+      if ((op['type'] ?? '').toString() == CashOperationType.settleField) {
+        final ts = op['created_at'] as Timestamp?;
+        if (ts != null &&
+            (effectiveSettledAt == null ||
+                ts.millisecondsSinceEpoch >
+                    effectiveSettledAt.millisecondsSinceEpoch)) {
+          effectiveSettledAt = ts;
+        }
+      }
+    }
+  }
+
+  final int settledMs = effectiveSettledAt?.millisecondsSinceEpoch ?? 0;
+  final List<Map<String, dynamic>> shiftOps = [];
+  double income = 0.0;
+  double expense = 0.0;
+
+  for (final op in sortedOps) {
+    if ((op['wallet'] ?? '').toString() != CashWalletType.fieldCash) continue;
+    if (normalizeCashMasterPhone((op['master_phone'] ?? '').toString()) !=
+        normPhone) {
+      continue;
+    }
+    if ((op['type'] ?? '').toString() == CashOperationType.settleField) {
+      continue;
+    }
+
+    final ts = op['created_at'] as Timestamp?;
+    // Оптимистичная локальная операция без серверного timestamp считается текущей
+    if (settledMs > 0 && ts != null && ts.millisecondsSinceEpoch <= settledMs) {
+      continue;
+    }
+
+    shiftOps.add(op);
+    final double delta = roundCashAmount(parseOrderAmount(op['delta']));
+    final double amt = roundCashAmount(parseOrderAmount(op['amount']));
+    final String dir = (op['direction'] ?? '').toString();
+    if (delta > 0.009 || (delta == 0 && dir == 'in')) {
+      income += delta > 0.009 ? delta : amt;
+    } else if (delta < -0.009 || (delta == 0 && dir == 'out')) {
+      expense += delta < -0.009 ? delta.abs() : amt;
+    }
+  }
+
+  income = roundCashAmount(income);
+  expense = roundCashAmount(expense);
+
+  // Если на руках > 0, но операций после сдачи нет (например, перенесённый остаток),
+  // показываем liveBalance в приходе, чтобы карточка оставалась арифметически честной.
+  if (shiftOps.isEmpty && liveBalance > 0.009) {
+    income = liveBalance;
+  }
+
+  return MasterShiftSummary(
+    income: income,
+    expense: expense,
+    net: liveBalance,
+    effectiveSettledAt: effectiveSettledAt,
+    shiftOps: shiftOps,
+  );
+}
+
 /// Текущее состояние живых наличных кошельков из `settings/cash_wallets`.
 class CashWalletsState {
   final double dailyCash;
   final double safeCash;
   final Map<String, double> fieldCash;
   final Map<String, String> fieldNames;
+  final Map<String, Timestamp> fieldSettledAt;
   final Map<String, FieldCashHandoverRequest> handoverRequests;
   final bool safeInitialized;
 
@@ -188,6 +297,7 @@ class CashWalletsState {
     required this.safeCash,
     required this.fieldCash,
     required this.fieldNames,
+    required this.fieldSettledAt,
     required this.handoverRequests,
     required this.safeInitialized,
   });
@@ -197,6 +307,7 @@ class CashWalletsState {
         safeCash: 0.0,
         fieldCash: <String, double>{},
         fieldNames: <String, String>{},
+        fieldSettledAt: <String, Timestamp>{},
         handoverRequests: <String, FieldCashHandoverRequest>{},
         safeInitialized: false,
       );
@@ -231,6 +342,17 @@ class CashWalletsState {
       });
     }
 
+    final Map<String, Timestamp> settledAtMap = {};
+    final rawSettled = data['field_settled_at'];
+    if (rawSettled is Map) {
+      rawSettled.forEach((key, val) {
+        final phone = normalizeCashMasterPhone(key.toString());
+        if (phone.isNotEmpty && val is Timestamp) {
+          settledAtMap[phone] = val;
+        }
+      });
+    }
+
     final Map<String, FieldCashHandoverRequest> handovers = {};
     final rawHandovers = data['handover_requests'];
     if (rawHandovers is Map) {
@@ -259,6 +381,7 @@ class CashWalletsState {
       safeCash: safe,
       fieldCash: field,
       fieldNames: names,
+      fieldSettledAt: settledAtMap,
       handoverRequests: handovers,
       safeInitialized: data['safe_initialized'] == true,
     );
@@ -268,6 +391,12 @@ class CashWalletsState {
     final key = normalizeCashMasterPhone(phone);
     if (key.isEmpty) return 0.0;
     return fieldCash[key] ?? 0.0;
+  }
+
+  Timestamp? fieldSettledAtOf(String phone) {
+    final key = normalizeCashMasterPhone(phone);
+    if (key.isEmpty) return null;
+    return fieldSettledAt[key];
   }
 
   FieldCashHandoverRequest? handoverRequestOf(String phone) {
@@ -292,6 +421,7 @@ class CashWalletsState {
     double? safeCash,
     Map<String, double>? fieldCash,
     Map<String, String>? fieldNames,
+    Map<String, Timestamp>? fieldSettledAt,
     Map<String, FieldCashHandoverRequest>? handoverRequests,
     bool? safeInitialized,
   }) {
@@ -300,18 +430,29 @@ class CashWalletsState {
       safeCash: roundCashAmount(safeCash ?? this.safeCash),
       fieldCash: fieldCash ?? Map<String, double>.from(this.fieldCash),
       fieldNames: fieldNames ?? Map<String, String>.from(this.fieldNames),
+      fieldSettledAt:
+          fieldSettledAt ?? Map<String, Timestamp>.from(this.fieldSettledAt),
       handoverRequests: handoverRequests ??
           Map<String, FieldCashHandoverRequest>.from(this.handoverRequests),
       safeInitialized: safeInitialized ?? this.safeInitialized,
     );
   }
 
-  Map<String, dynamic> toFirestoreMap({required String updatedBy}) {
+  Map<String, dynamic> toFirestoreMap({
+    required String updatedBy,
+    Map<String, dynamic>? fieldSettledAtOverrides,
+  }) {
+    final Map<String, dynamic> settledPayload =
+        fieldSettledAt.map((k, v) => MapEntry<String, dynamic>(k, v));
+    if (fieldSettledAtOverrides != null) {
+      settledPayload.addAll(fieldSettledAtOverrides);
+    }
     return {
       'daily_cash': roundCashAmount(dailyCash),
       'safe_cash': roundCashAmount(safeCash),
       'field_cash': fieldCash.map((k, v) => MapEntry(k, roundCashAmount(v))),
       'field_names': fieldNames,
+      'field_settled_at': settledPayload,
       'handover_requests': handoverRequests
           .map((k, v) => MapEntry(k, v.toFirestoreMap())),
       'safe_initialized': safeInitialized,
@@ -454,18 +595,24 @@ CashCreditResult applyPaymentInTransaction({
   late final CashWalletsState nextState;
 
   if (isOffice) {
-    if (creditToAssignedMaster && cleanAssignedPhone.isNotEmpty) {
+    final String resolvedTargetMasterPhone = cleanAssignedPhone.isNotEmpty
+        ? cleanAssignedPhone
+        : normalizeCashMasterPhone(cleanStaffPhone);
+    if (creditToAssignedMaster && resolvedTargetMasterPhone.isNotEmpty) {
       targetWallet = CashWalletType.fieldCash;
-      targetMasterPhone = cleanAssignedPhone;
-      targetMasterName = cleanAssignedName.isNotEmpty
-          ? cleanAssignedName
-          : (state.fieldNames[cleanAssignedPhone] ?? cleanAssignedPhone);
-      before = state.fieldBalanceOf(cleanAssignedPhone);
+      targetMasterPhone = resolvedTargetMasterPhone;
+      targetMasterName = cleanAssignedPhone.isNotEmpty
+          ? (cleanAssignedName.isNotEmpty
+              ? cleanAssignedName
+              : (state.fieldNames[resolvedTargetMasterPhone] ??
+                  resolvedTargetMasterPhone))
+          : cleanStaffName;
+      before = state.fieldBalanceOf(resolvedTargetMasterPhone);
       after = roundCashAmount(before + safeAmount);
       final updatedField = Map<String, double>.from(state.fieldCash)
-        ..[cleanAssignedPhone] = after;
+        ..[resolvedTargetMasterPhone] = after;
       final updatedNames = Map<String, String>.from(state.fieldNames)
-        ..[cleanAssignedPhone] = targetMasterName;
+        ..[resolvedTargetMasterPhone] = targetMasterName;
       nextState = state.copyWith(
         fieldCash: updatedField,
         fieldNames: updatedNames,
@@ -892,17 +1039,16 @@ Future<void> transferBetweenWallets({
   });
 }
 
-/// Принятие Выездной кассы у мастера:
-/// - `toSafe` → возвращается в Сейф (например, за купленные запчасти);
-/// - `salary` → вычитается на зарплату / % мастера;
-/// - остаток (`fieldBalance - toSafe - salary`) → автоматически падает в Дневную кассу;
-/// - Выездная касса мастера обнуляется.
+/// Принятие кассы у мастера:
+/// - итоговая сумма на руках переводится в Общую кассу (`daily_cash`);
+/// - баланс мастера (`field_cash[phone]`) обнуляется до `0`;
+/// - для мастера сохраняется метка времени `field_settled_at[phone] = FieldValue.serverTimestamp()`.
 Future<void> settleMasterFieldCash({
   required FirebaseFirestore db,
   required String masterPhone,
   required String masterName,
-  required double toSafe,
-  required double salary,
+  double toSafe = 0.0,
+  double salary = 0.0,
   required String comment,
   required String staffPhone,
   required String staffName,
@@ -976,7 +1122,9 @@ Future<void> settleMasterFieldCash({
     final parts = <String>[];
     if (safeToSafe > 0) parts.add('в Сейф: ${formatCashAmount(safeToSafe)} TMT');
     if (safeSalary > 0) parts.add('ЗП/%: ${formatCashAmount(safeSalary)} TMT');
-    if (toDaily > 0) parts.add('в Дневную: ${formatCashAmount(toDaily)} TMT');
+    if (toDaily > 0) {
+      parts.add('в Общую кассу: ${formatCashAmount(toDaily)} TMT');
+    }
     final String summaryParts = parts.join(' • ');
     final String userNote = comment.trim();
     final String fullComment =
@@ -988,7 +1136,12 @@ Future<void> settleMasterFieldCash({
 
     tx.set(
       walletsRef,
-      nextState.toFirestoreMap(updatedBy: actorPhone),
+      nextState.toFirestoreMap(
+        updatedBy: actorPhone,
+        fieldSettledAtOverrides: {
+          cleanMasterPhone: FieldValue.serverTimestamp(),
+        },
+      ),
     );
 
     // 1. Обнуление Выездной кассы мастера
@@ -1039,7 +1192,7 @@ Future<void> settleMasterFieldCash({
       });
     }
 
-    // 3. Зачисление остатка в Дневную кассу
+    // 3. Зачисление остатка в Общую кассу
     if (toDaily > 0.009) {
       tx.set(opsCol.doc(), {
         'type': CashOperationType.settleField,
@@ -1054,7 +1207,7 @@ Future<void> settleMasterFieldCash({
         'balance_before': dailyBefore,
         'balance_after': dailyAfter,
         'comment':
-            'Остаток кассы от $cleanMasterName${userNote.isNotEmpty ? ' — $userNote' : ''}',
+            'Принята касса от $cleanMasterName${userNote.isNotEmpty ? ' — $userNote' : ''}',
         'breakdown': breakdown,
         'related_group_id': groupId,
         'created_by_phone': actorPhone,
@@ -1106,7 +1259,7 @@ Future<void> performDailyEncashment({
     }
     if ((requestedTotal - dailyBefore).abs() > 0.01) {
       throw CashWalletException(
-        'Сумма в Сейф и изъятия (${formatCashAmount(requestedTotal)} TMT) должна совпадать с остатком Дневной кассы (${formatCashAmount(dailyBefore)} TMT).',
+        'Сумма в Сейф и изъятия (${formatCashAmount(requestedTotal)} TMT) должна совпадать с остатком Общей кассы (${formatCashAmount(dailyBefore)} TMT).',
       );
     }
 
@@ -1131,7 +1284,7 @@ Future<void> performDailyEncashment({
     }
     final String userNote = comment.trim();
     final String fullComment =
-        'Инкассация Дневной кассы (${parts.join(' • ')})${userNote.isNotEmpty ? ' — $userNote' : ''}';
+        'Закрытие общей кассы (${parts.join(' • ')})${userNote.isNotEmpty ? ' — $userNote' : ''}';
 
     final String actorPhone = staffPhone.trim();
     final String actorName =
@@ -1174,7 +1327,7 @@ Future<void> performDailyEncashment({
         'balance_before': safeBefore,
         'balance_after': safeAfter,
         'comment':
-            'Пополнение Сейфа при инкассации${userNote.isNotEmpty ? ' — $userNote' : ''}',
+            'Пополнение Сейфа при закрытии кассы${userNote.isNotEmpty ? ' — $userNote' : ''}',
         'breakdown': breakdown,
         'related_group_id': groupId,
         'created_by_phone': actorPhone,

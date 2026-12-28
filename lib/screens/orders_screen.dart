@@ -93,6 +93,16 @@ class _OrdersScreenState extends State<OrdersScreen> {
     return _myPermissions.contains(permission);
   }
 
+  bool get _isHistoryStatus =>
+      widget.status == 'archive' ||
+      widget.status == 'completed' ||
+      widget.status == 'canceled';
+
+  bool get _isHistoryBlocked =>
+      !_isLoadingUser &&
+      _isHistoryStatus &&
+      !canViewOrderHistory(_myRole, _myPermissions);
+
   @override
   void dispose() {
     _searchController.dispose();
@@ -333,13 +343,14 @@ class _OrdersScreenState extends State<OrdersScreen> {
             final String orderNumLabel = _formatOrderNumberLabel(doc.id, data);
             final bool hasDocNumber =
                 (data['doc_number'] ?? '').toString().trim().isNotEmpty;
-            final Timestamp? reminderTs = data['reminder_at'] as Timestamp?;
+            final Timestamp? reminderTs =
+                (data['remind_at'] ?? data['reminder_at']) as Timestamp?;
             final bool hasActiveReminder =
                 reminderTs != null && data['reminder_done'] != true;
             final DateTime? reminderDt =
                 hasActiveReminder ? reminderTs.toDate() : null;
             final bool isReminderOverdue =
-                reminderDt != null && reminderDt.isBefore(DateTime.now());
+                reminderDt != null && !reminderDt.isAfter(DateTime.now());
             final String reminderNote =
                 (data['reminder_note'] ?? '').toString().trim();
 
@@ -625,7 +636,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                                 if (hasActiveReminder && reminderDt != null)
                                   _buildPill(
                                     label:
-                                        '${isReminderOverdue ? 'Просрочено' : 'Напомнить'}: ${DateFormat('dd.MM HH:mm').format(reminderDt)}',
+                                        '${isReminderOverdue ? 'Пора созвониться' : 'Созвониться'}: ${DateFormat('dd.MM HH:mm').format(reminderDt)}',
                                     color:
                                         isReminderOverdue ? c.danger : c.warning,
                                     icon: isReminderOverdue
@@ -764,6 +775,44 @@ class _OrdersScreenState extends State<OrdersScreen> {
     );
   }
 
+  Widget _buildAccessDeniedState() {
+    final c = context.appColors;
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(28.0),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              Icons.lock_outline_rounded,
+              size: 64,
+              color: c.danger.withOpacity(0.75),
+            ),
+            const SizedBox(height: 16),
+            Text(
+              'Доступ к «Истории» закрыт',
+              textAlign: TextAlign.center,
+              style: AppTheme.displayStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w700,
+                color: c.textPrimary,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Просмотр истории выполненных и отменённых заказов доступен только Владельцу и сотрудникам с расширенными правами.',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: c.textSecondary,
+                fontSize: 14,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -774,75 +823,89 @@ class _OrdersScreenState extends State<OrdersScreen> {
       appBar: AppBar(
         title: Text(widget.title),
       ),
-      floatingActionButton:
-          widget.status == 'incoming' && _hasPermission('view_all_orders')
-              ? Padding(
-                  padding: EdgeInsets.only(
-                    bottom: MediaQuery.of(context).padding.bottom + 8.0,
-                  ),
-                  child: FloatingActionButton.extended(
-                    onPressed: () {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => const OfflineOrderScreen(),
-                        ),
-                      );
-                    },
-                    backgroundColor: c.accent,
-                    foregroundColor: Colors.white,
-                    icon: const Icon(Icons.add_rounded),
-                    label: const Text(
-                      'Оффлайн заказ',
-                      style: TextStyle(fontWeight: FontWeight.w600),
+      floatingActionButton: !_isHistoryBlocked &&
+              widget.status == 'incoming' &&
+              _hasPermission('view_all_orders')
+          ? Padding(
+              padding: EdgeInsets.only(
+                bottom: MediaQuery.of(context).padding.bottom + 8.0,
+              ),
+              child: FloatingActionButton.extended(
+                onPressed: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => const OfflineOrderScreen(),
                     ),
-                  ),
-                )
-              : null,
-      body: Column(
-        children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-            decoration: BoxDecoration(
-              color: c.surface,
-              border: Border(bottom: BorderSide(color: c.border, width: 1)),
-            ),
-            child: ResponsiveBody(
-              preset: ResponsivePreset.list,
-              child: TextField(
-                controller: _searchController,
-                style: TextStyle(color: c.textPrimary),
-                onChanged: (val) {
-                  setState(() {
-                    _searchQuery = val.trim();
-                  });
+                  );
                 },
-                decoration: InputDecoration(
-                  hintText: 'Поиск по № MS-..., задаче, телефону, имени или адресу...',
-                  prefixIcon: Icon(Icons.search_rounded, color: c.textSecondary),
-                  suffixIcon: _searchQuery.isNotEmpty
-                      ? IconButton(
-                          icon: Icon(Icons.clear_rounded, color: c.danger),
-                          onPressed: () {
-                            _searchController.clear();
-                            setState(() => _searchQuery = '');
-                          },
-                        )
-                      : null,
-                  isDense: true,
-                  contentPadding: const EdgeInsets.symmetric(vertical: 11),
+                backgroundColor: c.accent,
+                foregroundColor: Colors.white,
+                icon: const Icon(Icons.add_rounded),
+                label: const Text(
+                  'Оффлайн заказ',
+                  style: TextStyle(fontWeight: FontWeight.w600),
                 ),
               ),
-            ),
-          ),
-          Expanded(
-            child: ResponsiveBody(
-              preset: ResponsivePreset.list,
-              child: _buildOrdersList(widget.status, isDark),
-            ),
-          ),
-        ],
-      ),
+            )
+          : null,
+      body: _isLoadingUser
+          ? Center(child: CircularProgressIndicator(color: c.accent))
+          : _isHistoryBlocked
+              ? ResponsiveBody(
+                  preset: ResponsivePreset.list,
+                  child: _buildAccessDeniedState(),
+                )
+              : Column(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 16, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: c.surface,
+                        border: Border(
+                            bottom: BorderSide(color: c.border, width: 1)),
+                      ),
+                      child: ResponsiveBody(
+                        preset: ResponsivePreset.list,
+                        child: TextField(
+                          controller: _searchController,
+                          style: TextStyle(color: c.textPrimary),
+                          onChanged: (val) {
+                            setState(() {
+                              _searchQuery = val.trim();
+                            });
+                          },
+                          decoration: InputDecoration(
+                            hintText:
+                                'Поиск по № MS-..., задаче, телефону, имени или адресу...',
+                            prefixIcon: Icon(Icons.search_rounded,
+                                color: c.textSecondary),
+                            suffixIcon: _searchQuery.isNotEmpty
+                                ? IconButton(
+                                    icon: Icon(Icons.clear_rounded,
+                                        color: c.danger),
+                                    onPressed: () {
+                                      _searchController.clear();
+                                      setState(() => _searchQuery = '');
+                                    },
+                                  )
+                                : null,
+                            isDense: true,
+                            contentPadding:
+                                const EdgeInsets.symmetric(vertical: 11),
+                          ),
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: ResponsiveBody(
+                        preset: ResponsivePreset.list,
+                        child: _buildOrdersList(widget.status, isDark),
+                      ),
+                    ),
+                  ],
+                ),
     );
   }
 }

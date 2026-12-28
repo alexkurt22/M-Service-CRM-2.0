@@ -9,31 +9,37 @@ import '../utils/phone_helper.dart';
 import '../widgets/responsive_layout.dart';
 import 'private_chat_screen.dart';
 
-/// Единый хаб чатов CRM с чётким разграничением:
-/// 1. «Клиенты» (переписка поддержки и по заказам) — только при наличии права `manage_clients` / роли «Владелец».
-/// 2. «Команда» (общий чат сотрудников, групповые чаты и личные 1-на-1 диалоги без самого себя).
-class ChatsHubScreen extends StatefulWidget {
-  final int initialTab; // 0 = Клиенты, 1 = Команда
-
-  const ChatsHubScreen({super.key, this.initialTab = 0});
-
-  @override
-  State<ChatsHubScreen> createState() => _ChatsHubScreenState();
+/// Режим строго разделённого экрана чатов CRM (без верхнего переключения вкладок).
+enum ChatsScreenMode {
+  clients,
+  team,
 }
 
-class _ChatsHubScreenState extends State<ChatsHubScreen>
-    with TickerProviderStateMixin {
+/// Строго разделённый экран чатов CRM:
+/// - `ChatsScreenMode.clients` («Чат с клиентами») — только список клиентских чатов (без переключения на команду);
+/// - `ChatsScreenMode.team` («Чат команды») — только общий чат, группы и личные 1-на-1 диалоги команды (без переключения на клиентов).
+class _SeparatedChatsScreen extends StatefulWidget {
+  final ChatsScreenMode mode;
+
+  const _SeparatedChatsScreen({required this.mode});
+
+  @override
+  State<_SeparatedChatsScreen> createState() => _SeparatedChatsScreenState();
+}
+
+class _SeparatedChatsScreenState extends State<_SeparatedChatsScreen> {
   String _myPhone = '';
   String _myRole = 'Сотрудник';
   List<dynamic> _myPermissions = [];
   bool _isLoadingUser = true;
-  TabController? _tabController;
   StreamSubscription<QuerySnapshot>? _ordersSub;
   Map<String, Set<String>> _activeMastersByClient = {};
   late final Stream<QuerySnapshot> _chatRoomsStream;
   late final Stream<QuerySnapshot> _employeesStream;
 
-  bool get _canShowClientChatsTab =>
+  bool get _isClientsMode => widget.mode == ChatsScreenMode.clients;
+
+  bool get _canViewClientChats =>
       _myRole == 'Владелец' ||
       _myPermissions.contains('manage_clients') ||
       hasAssignedActiveOrderForEmployee(
@@ -54,13 +60,14 @@ class _ChatsHubScreenState extends State<ChatsHubScreen>
     _chatRoomsStream = db.collection('chat_rooms').snapshots();
     _employeesStream = db.collection('employees').snapshots();
     _loadMyData();
-    _startOrdersListener();
+    if (_isClientsMode) {
+      _startOrdersListener();
+    }
   }
 
   @override
   void dispose() {
     _ordersSub?.cancel();
-    _tabController?.dispose();
     super.dispose();
   }
 
@@ -73,27 +80,8 @@ class _ChatsHubScreenState extends State<ChatsHubScreen>
       final nextMap = buildActiveClientMastersMap(snap.docs);
       setState(() {
         _activeMastersByClient = nextMap;
-        _syncTabController();
       });
     }, onError: (_) {});
-  }
-
-  void _syncTabController() {
-    if (_canShowClientChatsTab) {
-      if (_tabController == null) {
-        final idx = widget.initialTab.clamp(0, 1);
-        _tabController = TabController(
-          length: 2,
-          vsync: this,
-          initialIndex: idx,
-        )..addListener(() {
-            if (mounted) setState(() {});
-          });
-      }
-    } else {
-      _tabController?.dispose();
-      _tabController = null;
-    }
   }
 
   Future<void> _loadMyData() async {
@@ -121,14 +109,12 @@ class _ChatsHubScreenState extends State<ChatsHubScreen>
           _myRole = role;
           _myPermissions = perms;
           _isLoadingUser = false;
-          _syncTabController();
         });
       }
     } catch (_) {
       if (mounted) {
         setState(() {
           _isLoadingUser = false;
-          _syncTabController();
         });
       }
     }
@@ -1084,133 +1070,62 @@ class _ChatsHubScreenState extends State<ChatsHubScreen>
     );
   }
 
-  int _countClientUnread(List<QueryDocumentSnapshot> allRooms) {
-    int total = 0;
-    for (final doc in allRooms) {
-      final data = doc.data() as Map<String, dynamic>;
-      if (data['type'] != 'private' && !doc.id.startsWith('private_')) continue;
-      final cnt = (data['unread_count'] as num?)?.toInt() ?? 0;
-      if (cnt <= 0) continue;
-      final clientPhone = extractClientPhoneFromRoom(data, roomId: doc.id);
-      if (clientPhone.isEmpty) continue;
-      if (!canEmployeeSeeClientChat(
-        role: _myRole,
-        permissions: _myPermissions,
-        employeePhone: _myNormalizedPhone,
-        clientPhone: clientPhone,
-        activeMastersByClient: _activeMastersByClient,
-      )) {
-        continue;
-      }
-      final lastSender = (data['last_sender'] ?? '').toString();
-      if ((normalizeTmPhone(lastSender) ?? lastSender) == clientPhone) {
-        total += cnt;
-      }
-    }
-    return total;
-  }
-
-  int _countTeamUnread(List<QueryDocumentSnapshot> allRooms) {
-    final myNorm = _myNormalizedPhone;
-    int total = 0;
-    for (final doc in allRooms) {
-      final data = doc.data() as Map<String, dynamic>;
-      if (data['type'] != 'team' && !doc.id.startsWith('team_')) continue;
-      final cnt = (data['unread_count'] as num?)?.toInt() ?? 0;
-      if (cnt <= 0) continue;
-      final lastSender = (data['last_sender'] ?? '').toString();
-      if ((normalizeTmPhone(lastSender) ?? lastSender) == myNorm) continue;
-      final bool isGeneral =
-          doc.id == kTeamGeneralChatRoomId || data['is_general'] == true;
-      final participants = data['participants'] as List<dynamic>? ?? [];
-      if (isGeneral || _participantsContainMe(participants)) {
-        total += cnt;
-      }
-    }
-    return total;
-  }
-
-  Widget _buildTabTitle(String label, IconData icon, int unreadCount) {
-    final c = context.appColors;
-    return Tab(
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 18),
-          const SizedBox(width: 6),
-          Text(label),
-          if (unreadCount > 0) ...[
-            const SizedBox(width: 6),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
-              decoration: BoxDecoration(
-                color: c.danger,
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Text(
-                unreadCount > 99 ? '99+' : '$unreadCount',
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 10.5,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final c = context.appColors;
+    final String screenTitle =
+        _isClientsMode ? 'Чат с клиентами' : 'Чат команды';
 
     if (_isLoadingUser) {
       return Scaffold(
         backgroundColor: c.background,
-        appBar: AppBar(title: const Text('Чаты')),
+        appBar: AppBar(title: Text(screenTitle)),
         body: Center(child: CircularProgressIndicator(color: c.accent)),
       );
     }
 
-    final bool showTabs = _canShowClientChatsTab && _tabController != null;
-    final bool isOnTeamTab = !showTabs || _tabController!.index == 1;
+    if (_isClientsMode && !_canViewClientChats) {
+      return Scaffold(
+        backgroundColor: c.background,
+        appBar: AppBar(title: Text(screenTitle)),
+        body: ResponsiveBody(
+          preset: ResponsivePreset.list,
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24.0),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(Icons.lock_outline_rounded, size: 58, color: c.danger),
+                  const SizedBox(height: 14),
+                  Text(
+                    'Нет доступа к чатам с клиентами',
+                    textAlign: TextAlign.center,
+                    style: AppTheme.displayStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w700,
+                      color: c.textPrimary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
 
     return StreamBuilder<QuerySnapshot>(
       stream: _chatRoomsStream,
       builder: (context, snapshot) {
         final allRooms = snapshot.data?.docs ?? const <QueryDocumentSnapshot>[];
-        final clientUnread = showTabs ? _countClientUnread(allRooms) : 0;
-        final teamUnread = _countTeamUnread(allRooms);
 
         return Scaffold(
           backgroundColor: c.background,
           appBar: AppBar(
-            title: Text(showTabs ? 'Чаты' : 'Чат команды'),
-            bottom: showTabs
-                ? TabBar(
-                    controller: _tabController,
-                    labelColor: c.accentText,
-                    unselectedLabelColor: c.textSecondary,
-                    indicatorColor: c.accent,
-                    tabs: [
-                      _buildTabTitle(
-                        'Клиенты',
-                        Icons.support_agent_rounded,
-                        clientUnread,
-                      ),
-                      _buildTabTitle(
-                        'Команда',
-                        Icons.groups_outlined,
-                        teamUnread,
-                      ),
-                    ],
-                  )
-                : null,
+            title: Text(screenTitle),
           ),
-          floatingActionButton: isOnTeamTab
+          floatingActionButton: !_isClientsMode
               ? FloatingActionButton(
                   tooltip: 'Создать групповой чат',
                   onPressed: _showCreateGroupDialog,
@@ -1224,14 +1139,8 @@ class _ChatsHubScreenState extends State<ChatsHubScreen>
             child: snapshot.connectionState == ConnectionState.waiting &&
                     !snapshot.hasData
                 ? Center(child: CircularProgressIndicator(color: c.accent))
-                : (showTabs
-                    ? TabBarView(
-                        controller: _tabController,
-                        children: [
-                          _buildClientChatsTab(allRooms),
-                          _buildTeamChatsTab(allRooms),
-                        ],
-                      )
+                : (_isClientsMode
+                    ? _buildClientChatsTab(allRooms)
                     : _buildTeamChatsTab(allRooms)),
           ),
         );
@@ -1241,14 +1150,14 @@ class _ChatsHubScreenState extends State<ChatsHubScreen>
 }
 
 // ============================================================================
-// СОВМЕСТИМЫЕ ОБЁРТКИ ДЛЯ ПЕРЕХОДОВ ИЗ DASHBOARD, PUSH И WINDOWS TOAST
+// РАЗДЕЛЁННЫЕ ЭКРАНЫ ЧАТОВ ДЛЯ ПЕРЕХОДОВ ИЗ DASHBOARD, PUSH И WINDOWS TOAST
 // ============================================================================
 class ClientChatsListScreen extends StatelessWidget {
   const ClientChatsListScreen({super.key});
 
   @override
   Widget build(BuildContext context) {
-    return const ChatsHubScreen(initialTab: 0);
+    return const _SeparatedChatsScreen(mode: ChatsScreenMode.clients);
   }
 }
 
@@ -1257,6 +1166,19 @@ class TeamChatsListScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const ChatsHubScreen(initialTab: 1);
+    return const _SeparatedChatsScreen(mode: ChatsScreenMode.team);
+  }
+}
+
+class ChatsHubScreen extends StatelessWidget {
+  final int initialTab; // 0 = Клиенты, 1 = Команда
+
+  const ChatsHubScreen({super.key, this.initialTab = 0});
+
+  @override
+  Widget build(BuildContext context) {
+    return initialTab == 1
+        ? const TeamChatsListScreen()
+        : const ClientChatsListScreen();
   }
 }

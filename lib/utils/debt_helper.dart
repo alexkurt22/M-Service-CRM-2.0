@@ -142,6 +142,15 @@ bool canManageOrdersAndDebts(String role, List<dynamic> permissions) {
       permissions.contains('view_all_orders');
 }
 
+/// Права на просмотр «Истории» (завершённых и отменённых заказов):
+/// строго Владелец или сотрудник с правом `manage_orders` / `view_all_orders`.
+/// Обычный мастер без этих прав не должен иметь доступа к базе старых клиентов.
+bool canViewOrderHistory(String role, List<dynamic> permissions) {
+  if (role.trim() == 'Владелец') return true;
+  return permissions.contains('manage_orders') ||
+      permissions.contains('view_all_orders');
+}
+
 String _friendlyFirebaseError(Object error) {
   if (error is _DebtValidationException) {
     return error.message;
@@ -214,10 +223,10 @@ Future<bool> showPayDebtDialog({
                 'Запишется справочно в «Безнал ($selectedPaymentMethod)» — наличные кошельки не изменятся.';
           } else if (isOffice) {
             destinationHint = (canToggleMasterWallet && creditToAssignedMaster)
-                ? 'Наличные поступят в Выездную кассу ($assignedName).'
-                : 'Наличные поступят в Дневную кассу.';
+                ? 'Наличные поступят в Кассу мастера ($assignedName).'
+                : 'Наличные поступят в Общую кассу.';
           } else {
-            destinationHint = 'Наличные поступят в вашу Выездную кассу.';
+            destinationHint = 'Наличные поступят в вашу Кассу мастера.';
           }
 
           return AlertDialog(
@@ -344,7 +353,7 @@ Future<bool> showPayDebtDialog({
                                   !creditToAssignedMaster ? c.success : c.border,
                             ),
                             label: Text(
-                              'Дневная касса',
+                              'Общая касса',
                               style: TextStyle(
                                 fontSize: 12,
                                 fontWeight: FontWeight.w600,
@@ -369,7 +378,7 @@ Future<bool> showPayDebtDialog({
                                   creditToAssignedMaster ? c.warning : c.border,
                             ),
                             label: Text(
-                              'Выездная касса ($assignedName)',
+                              'Касса мастера ($assignedName)',
                               style: TextStyle(
                                 fontSize: 12,
                                 fontWeight: FontWeight.w600,

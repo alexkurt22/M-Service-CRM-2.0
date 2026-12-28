@@ -10,6 +10,7 @@ import '../utils/analytics_helper.dart';
 import '../utils/chat_helper.dart';
 import '../utils/debt_helper.dart';
 import '../utils/loyalty_helper.dart';
+import '../utils/map_url_helper.dart';
 import '../widgets/responsive_layout.dart';
 import 'order_details_screen.dart';
 import 'private_chat_screen.dart';
@@ -215,8 +216,12 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
     Future.delayed(const Duration(milliseconds: 300), ctrl.dispose);
   }
 
-  Future<void> _showEditClientAddressDialog(String currentAddress) async {
+  Future<void> _showEditClientAddressDialog(
+    String currentAddress,
+    String currentMapUrl,
+  ) async {
     final ctrl = TextEditingController(text: currentAddress);
+    final mapCtrl = TextEditingController(text: currentMapUrl);
     bool isSaving = false;
 
     await showDialog(
@@ -226,16 +231,40 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
           final c = dialogCtx.appColors;
           return AlertDialog(
             title: Text(
-              currentAddress.isEmpty ? 'Добавить адрес' : 'Изменить адрес',
+              (currentAddress.isEmpty && currentMapUrl.isEmpty)
+                  ? 'Добавить адрес'
+                  : 'Изменить адрес и карту',
               style: const TextStyle(fontWeight: FontWeight.bold),
             ),
-            content: TextField(
-              controller: ctrl,
-              maxLines: 3,
-              autofocus: true,
-              style: TextStyle(color: c.textPrimary),
-              decoration: const InputDecoration(
-                labelText: 'Адрес клиента',
+            content: SizedBox(
+              width: 420,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TextField(
+                      controller: ctrl,
+                      maxLines: 3,
+                      autofocus: true,
+                      style: TextStyle(color: c.textPrimary),
+                      decoration: const InputDecoration(
+                        labelText: 'Письменный адрес клиента',
+                        prefixIcon: Icon(Icons.location_on_outlined),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: mapCtrl,
+                      keyboardType: TextInputType.url,
+                      style: TextStyle(color: c.textPrimary),
+                      decoration: const InputDecoration(
+                        labelText: 'Ссылка Google Карт / координаты',
+                        hintText: 'https://maps.app.goo.gl/... или 37.95, 58.38',
+                        prefixIcon: Icon(Icons.map_outlined),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
             actions: [
@@ -253,14 +282,17 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
                               .collection('clients')
                               .doc(widget.clientId)
                               .set(
-                            {'address': ctrl.text.trim()},
+                            {
+                              'address': ctrl.text.trim(),
+                              'address_map_url': mapCtrl.text.trim(),
+                            },
                             SetOptions(merge: true),
                           );
                           if (ctx.mounted) Navigator.pop(ctx);
                           if (mounted) {
                             ScaffoldMessenger.of(context).showSnackBar(
                               SnackBar(
-                                content: const Text('Адрес сохранён'),
+                                content: const Text('Адрес и карта сохранены'),
                                 backgroundColor: c.success,
                               ),
                             );
@@ -293,7 +325,10 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
         },
       ),
     );
-    Future.delayed(const Duration(milliseconds: 300), ctrl.dispose);
+    Future.delayed(const Duration(milliseconds: 300), () {
+      ctrl.dispose();
+      mapCtrl.dispose();
+    });
   }
 
   Future<void> _makePhoneCall(String phoneNumber) async {
@@ -1222,6 +1257,8 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
                       widget.clientData['last_active']) as Timestamp?;
               String clientAddress =
                   (widget.clientData['address'] ?? '').toString().trim();
+              String clientAddressMapUrl =
+                  (widget.clientData['address_map_url'] ?? '').toString().trim();
 
               if (clientSnap.hasData && clientSnap.data!.exists) {
                 final clientMap =
@@ -1240,6 +1277,8 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
                   isDeleted = clientMap['app_deleted'] == true;
                   clientAddress =
                       (clientMap['address'] ?? '').toString().trim();
+                  clientAddressMapUrl =
+                      (clientMap['address_map_url'] ?? '').toString().trim();
                 }
               }
 
@@ -1524,7 +1563,7 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              // Адрес клиента
+                              // Адрес и Google Карты клиента
                               Container(
                                 margin: const EdgeInsets.only(bottom: 12),
                                 padding: const EdgeInsets.symmetric(
@@ -1535,73 +1574,117 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
                                   color: c.surfaceSubtle,
                                   borderRadius: BorderRadius.circular(10),
                                 ),
-                                child: Row(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.stretch,
                                   children: [
-                                    Icon(
-                                      Icons.location_on,
-                                      size: 20,
-                                      color: clientAddress.isNotEmpty
-                                          ? Colors.redAccent
-                                          : c.textSecondary,
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Expanded(
-                                      child: Text(
-                                        clientAddress.isNotEmpty
-                                            ? clientAddress
-                                            : 'Адрес не указан',
-                                        style: TextStyle(
-                                          fontSize: 14,
-                                          fontWeight: clientAddress.isNotEmpty
-                                              ? FontWeight.w600
-                                              : FontWeight.normal,
-                                          color: clientAddress.isNotEmpty
-                                              ? c.textPrimary
+                                    Row(
+                                      children: [
+                                        Icon(
+                                          Icons.location_on,
+                                          size: 20,
+                                          color: (clientAddress.isNotEmpty ||
+                                                  clientAddressMapUrl.isNotEmpty)
+                                              ? Colors.redAccent
                                               : c.textSecondary,
                                         ),
-                                      ),
-                                    ),
-                                    if (clientAddress.isNotEmpty)
-                                      IconButton(
-                                        icon: Icon(
-                                          Icons.copy,
-                                          size: 18,
-                                          color: c.accentText,
-                                        ),
-                                        padding: EdgeInsets.zero,
-                                        constraints: const BoxConstraints(
-                                          minWidth: 32,
-                                          minHeight: 32,
-                                        ),
-                                        onPressed: () {
-                                          Clipboard.setData(
-                                            ClipboardData(text: clientAddress),
-                                          );
-                                          ScaffoldMessenger.of(context)
-                                              .showSnackBar(
-                                            const SnackBar(
-                                              content:
-                                                  Text('Адрес скопирован!'),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: Text(
+                                            clientAddress.isNotEmpty
+                                                ? clientAddress
+                                                : (clientAddressMapUrl.isNotEmpty
+                                                    ? 'Указана точка на карте'
+                                                    : 'Адрес не указан'),
+                                            style: TextStyle(
+                                              fontSize: 14,
+                                              fontWeight:
+                                                  (clientAddress.isNotEmpty ||
+                                                          clientAddressMapUrl
+                                                              .isNotEmpty)
+                                                      ? FontWeight.w600
+                                                      : FontWeight.normal,
+                                              color:
+                                                  (clientAddress.isNotEmpty ||
+                                                          clientAddressMapUrl
+                                                              .isNotEmpty)
+                                                      ? c.textPrimary
+                                                      : c.textSecondary,
                                             ),
-                                          );
-                                        },
-                                      ),
-                                    IconButton(
-                                      icon: Icon(
-                                        Icons.edit_location_alt_outlined,
-                                        size: 20,
-                                        color: c.warning,
-                                      ),
-                                      padding: EdgeInsets.zero,
-                                      constraints: const BoxConstraints(
-                                        minWidth: 32,
-                                        minHeight: 32,
-                                      ),
-                                      onPressed: () =>
-                                          _showEditClientAddressDialog(
-                                        clientAddress,
-                                      ),
+                                          ),
+                                        ),
+                                        if (clientAddress.isNotEmpty)
+                                          IconButton(
+                                            icon: Icon(
+                                              Icons.copy,
+                                              size: 18,
+                                              color: c.accentText,
+                                            ),
+                                            padding: EdgeInsets.zero,
+                                            constraints: const BoxConstraints(
+                                              minWidth: 32,
+                                              minHeight: 32,
+                                            ),
+                                            onPressed: () {
+                                              Clipboard.setData(
+                                                ClipboardData(
+                                                  text: clientAddress,
+                                                ),
+                                              );
+                                              ScaffoldMessenger.of(context)
+                                                  .showSnackBar(
+                                                const SnackBar(
+                                                  content:
+                                                      Text('Адрес скопирован!'),
+                                                ),
+                                              );
+                                            },
+                                          ),
+                                        IconButton(
+                                          icon: Icon(
+                                            Icons.edit_location_alt_outlined,
+                                            size: 20,
+                                            color: c.warning,
+                                          ),
+                                          padding: EdgeInsets.zero,
+                                          constraints: const BoxConstraints(
+                                            minWidth: 32,
+                                            minHeight: 32,
+                                          ),
+                                          onPressed: () =>
+                                              _showEditClientAddressDialog(
+                                            clientAddress,
+                                            clientAddressMapUrl,
+                                          ),
+                                        ),
+                                      ],
                                     ),
+                                    if (clientAddressMapUrl.isNotEmpty) ...[
+                                      const SizedBox(height: 8),
+                                      OutlinedButton.icon(
+                                        style: OutlinedButton.styleFrom(
+                                          foregroundColor: c.accentText,
+                                          side: BorderSide(
+                                            color: c.accent.withOpacity(0.55),
+                                          ),
+                                          visualDensity: VisualDensity.compact,
+                                        ),
+                                        onPressed: () => launchExternalMapUrl(
+                                          context,
+                                          clientAddressMapUrl,
+                                        ),
+                                        icon: const Icon(
+                                          Icons.directions_outlined,
+                                          size: 18,
+                                        ),
+                                        label: const Text(
+                                          'Открыть на карте / Маршрут',
+                                          style: TextStyle(
+                                            fontWeight: FontWeight.w600,
+                                            fontSize: 13,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
                                   ],
                                 ),
                               ),

@@ -2,7 +2,9 @@ import 'dart:async';
 import 'dart:io' show Platform;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 
@@ -18,6 +20,7 @@ import '../widgets/brand_widgets.dart';
 import '../widgets/responsive_layout.dart';
 import 'users_screen.dart';
 import 'orders_screen.dart';
+import 'order_details_screen.dart';
 import 'debtors_screen.dart';
 import 'database_cleanup_screen.dart';
 import 'settings_screen.dart';
@@ -40,6 +43,7 @@ class DashboardScreen extends StatefulWidget {
 
 class _DashboardScreenState extends State<DashboardScreen> {
   String _myPhone = '';
+  String _myName = 'Сотрудник';
   String _myRole = 'Сотрудник';
   List<dynamic> _myPermissions = [];
 
@@ -51,6 +55,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
   StreamSubscription<QuerySnapshot>? _chatsSub;
   Timer? _streamsRetryTimer;
   Timer? _employeeRetryTimer;
+  Timer? _reminderTickTimer;
+  DateTime _nowTick = DateTime.now();
+  final Set<String> _completingReminderIds = <String>{};
 
   bool _pushInitialized = false;
   bool? _subscribedToAdminsTopic;
@@ -69,6 +76,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
     super.initState();
     _loadUserData();
     _startFirestoreListeners();
+    _reminderTickTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (mounted) {
+        setState(() => _nowTick = DateTime.now());
+      }
+    });
   }
 
   @override
@@ -85,6 +97,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     _chatsSub?.cancel();
     _streamsRetryTimer?.cancel();
     _employeeRetryTimer?.cancel();
+    _reminderTickTimer?.cancel();
   }
 
   void _scheduleStreamsReconnect() {
@@ -228,10 +241,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
           if (doc.exists) {
             final data = doc.data();
+            final name = (data?['name'] ?? 'Сотрудник').toString().trim();
             final role = (data?['role'] ?? 'Сотрудник').toString();
             final permissions = (data?['permissions'] as List<dynamic>?) ?? [];
             if (mounted) {
               setState(() {
+                _myName = name.isNotEmpty ? name : 'Сотрудник';
                 _myRole = role;
                 _myPermissions = permissions;
               });
@@ -401,7 +416,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   ListTile(
                     leading: Icon(Icons.account_balance_wallet_outlined,
                         color: c.success),
-                    title: Text('Касса и Долги',
+                    title: Text('Касса',
                         style: TextStyle(
                             fontSize: 14.5,
                             fontWeight: FontWeight.w600,
@@ -414,7 +429,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   ListTile(
                     leading: Icon(Icons.account_balance_wallet_outlined,
                         color: c.success),
-                    title: Text('Моя выездная касса',
+                    title: Text('Касса',
                         style: TextStyle(
                             fontSize: 14.5,
                             fontWeight: FontWeight.w600,
@@ -627,10 +642,565 @@ class _DashboardScreenState extends State<DashboardScreen> {
     return numberWidget;
   }
 
+  Future<int?> _showSnoozeMinutesDialog() async {
+    final ctrl = TextEditingController();
+    String? errorText;
+
+    final int? minutes = await showDialog<int>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (dialogCtx, setDlgState) {
+          final c = dialogCtx.appColors;
+          void submit() {
+            final parsed = int.tryParse(ctrl.text.trim()) ?? 0;
+            if (parsed <= 0) {
+              setDlgState(
+                () => errorText = 'Введите количество минут больше 0',
+              );
+              return;
+            }
+            Navigator.pop(ctx, parsed);
+          }
+
+          return AlertDialog(
+            title: Row(
+              children: [
+                Icon(Icons.snooze_rounded, color: c.accentText),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Отложить напоминание',
+                    style: AppTheme.displayStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w700,
+                      color: c.textPrimary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            content: TextField(
+              controller: ctrl,
+              autofocus: true,
+              keyboardType: TextInputType.number,
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+              style: TextStyle(color: c.textPrimary),
+              onChanged: (_) {
+                if (errorText != null) setDlgState(() => errorText = null);
+              },
+              onSubmitted: (_) => submit(),
+              decoration: InputDecoration(
+                labelText: 'На сколько минут отложить?',
+                hintText: '10, 15, 20...',
+                suffixText: 'мин',
+                errorText: errorText,
+                prefixIcon: const Icon(Icons.schedule_rounded),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: Text('Отмена', style: TextStyle(color: c.textSecondary)),
+              ),
+              ElevatedButton(
+                onPressed: submit,
+                child: const Text('Отложить'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+
+    Future.delayed(const Duration(milliseconds: 250), ctrl.dispose);
+    return minutes;
+  }
+
+  Future<void> _snoozeOrderReminderFromBanner(String orderId) async {
+    if (_completingReminderIds.contains(orderId)) return;
+    final minutes = await _showSnoozeMinutesDialog();
+    if (minutes == null || minutes <= 0 || !mounted) return;
+
+    setState(() => _completingReminderIds.add(orderId));
+    try {
+      final nextDt = DateTime.now().add(Duration(minutes: minutes));
+      final ts = Timestamp.fromDate(nextDt);
+      await FirebaseFirestore.instance
+          .collection('orders')
+          .doc(orderId)
+          .update({
+        'remind_at': ts,
+        'reminder_at': ts,
+        'reminder_done': false,
+        'push_sent': false,
+        'last_reminded_at': FieldValue.delete(),
+      });
+      if (mounted) {
+        setState(() => _nowTick = DateTime.now());
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Отложено на $minutes мин (до ${DateFormat('HH:mm').format(nextDt)})',
+            ),
+            backgroundColor: context.appColors.accent,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Не удалось отложить напоминание: $e'),
+            backgroundColor: context.appColors.danger,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _completingReminderIds.remove(orderId));
+      }
+    }
+  }
+
+  Future<void> _snoozeTaskFromBanner(String taskId) async {
+    final key = 'task_$taskId';
+    if (_completingReminderIds.contains(key)) return;
+    final minutes = await _showSnoozeMinutesDialog();
+    if (minutes == null || minutes <= 0 || !mounted) return;
+
+    setState(() => _completingReminderIds.add(key));
+    try {
+      final nextDt = DateTime.now().add(Duration(minutes: minutes));
+      await FirebaseFirestore.instance.collection('tasks').doc(taskId).update({
+        'due_date': Timestamp.fromDate(nextDt),
+        'is_completed': false,
+      });
+      if (mounted) {
+        setState(() => _nowTick = DateTime.now());
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Отложено на $minutes мин (до ${DateFormat('HH:mm').format(nextDt)})',
+            ),
+            backgroundColor: context.appColors.accent,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Не удалось отложить задачу: $e'),
+            backgroundColor: context.appColors.danger,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _completingReminderIds.remove(key));
+      }
+    }
+  }
+
+  Future<void> _completeOrderReminderFromBanner(String orderId) async {
+    if (_completingReminderIds.contains(orderId)) return;
+    setState(() => _completingReminderIds.add(orderId));
+    try {
+      await FirebaseFirestore.instance
+          .collection('orders')
+          .doc(orderId)
+          .update({
+        'reminder_done': true,
+        'push_sent': true,
+        'reminder_completed_at': FieldValue.serverTimestamp(),
+        'reminder_completed_by': _myName,
+      });
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text('Напоминание отмечено выполненным'),
+            backgroundColor: context.appColors.success,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Не удалось закрыть напоминание: $e'),
+            backgroundColor: context.appColors.danger,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _completingReminderIds.remove(orderId));
+      }
+    }
+  }
+
+  Future<void> _completeTaskFromBanner(String taskId) async {
+    final key = 'task_$taskId';
+    if (_completingReminderIds.contains(key)) return;
+    setState(() => _completingReminderIds.add(key));
+    try {
+      await FirebaseFirestore.instance.collection('tasks').doc(taskId).update({
+        'is_completed': true,
+        'completed_at': FieldValue.serverTimestamp(),
+        'completed_by': _myName,
+      });
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Не удалось закрыть задачу: $e'),
+            backgroundColor: context.appColors.danger,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _completingReminderIds.remove(key));
+      }
+    }
+  }
+
+  Widget _buildDueRemindersBanner({
+    required List<QueryDocumentSnapshot> dueOrderReminders,
+    required List<QueryDocumentSnapshot> dueTaskReminders,
+  }) {
+    final totalDue = dueOrderReminders.length + dueTaskReminders.length;
+    if (totalDue == 0) return const SizedBox.shrink();
+
+    final c = context.appColors;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 20),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Color.alphaBlend(
+          c.danger.withOpacity(isDark ? 0.16 : 0.08),
+          c.surface,
+        ),
+        borderRadius: BorderRadius.circular(AppTheme.radiusCard),
+        border: Border.all(color: c.danger.withOpacity(0.65), width: 1.4),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(7),
+                decoration: BoxDecoration(
+                  color: c.danger.withOpacity(isDark ? 0.28 : 0.14),
+                  borderRadius: BorderRadius.circular(9),
+                ),
+                child: Icon(
+                  Icons.alarm_on_rounded,
+                  color: c.danger,
+                  size: 20,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Созвониться сейчас',
+                  style: AppTheme.displayStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                    color: c.danger,
+                  ),
+                ),
+              ),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                decoration: BoxDecoration(
+                  color: c.danger,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  '$totalDue',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          ...dueOrderReminders.map((doc) {
+            final data = doc.data() as Map<String, dynamic>;
+            final remindTs =
+                (data['remind_at'] ?? data['reminder_at']) as Timestamp?;
+            final dt = remindTs?.toDate();
+            final timeStr =
+                dt != null ? DateFormat('dd.MM HH:mm').format(dt) : '';
+            final note = (data['reminder_note'] ?? '').toString().trim();
+            final clientName =
+                (data['client_name'] ?? 'Клиент').toString().trim();
+            final phone = (data['phone'] ?? '').toString().trim();
+            final docNum = (data['doc_number'] ?? '').toString().trim();
+            final shortId = doc.id.length > 6
+                ? '#${doc.id.substring(0, 6).toUpperCase()}'
+                : '#${doc.id.toUpperCase()}';
+            final orderLabel = docNum.isNotEmpty ? docNum : shortId;
+            final bool busy = _completingReminderIds.contains(doc.id);
+
+            return Container(
+              margin: const EdgeInsets.only(bottom: 8),
+              decoration: BoxDecoration(
+                color: c.surface,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: c.border),
+              ),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(10),
+                onTap: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => OrderDetailsScreen(
+                        orderId: doc.id,
+                        orderData: data,
+                      ),
+                    ),
+                  );
+                },
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 10,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        note.isNotEmpty ? note : 'Созвониться с клиентом',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          color: c.textPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        '$clientName${phone.isNotEmpty ? ' • $phone' : ''} • $orderLabel${timeStr.isNotEmpty ? ' • $timeStr' : ''}',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: c.textSecondary,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: [
+                          ElevatedButton.icon(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: c.success,
+                              foregroundColor: Colors.white,
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 8,
+                              ),
+                            ),
+                            onPressed: busy
+                                ? null
+                                : () =>
+                                    _completeOrderReminderFromBanner(doc.id),
+                            icon: busy
+                                ? const SizedBox(
+                                    width: 14,
+                                    height: 14,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: Colors.white,
+                                    ),
+                                  )
+                                : const Icon(Icons.check_rounded, size: 17),
+                            label: const Text(
+                              'Выполнено',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                          OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: c.accentText,
+                              side: BorderSide(
+                                color: c.accent.withOpacity(0.55),
+                              ),
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 8,
+                              ),
+                            ),
+                            onPressed: busy
+                                ? null
+                                : () => _snoozeOrderReminderFromBanner(doc.id),
+                            icon: const Icon(Icons.snooze_rounded, size: 16),
+                            label: const Text(
+                              'Отложить',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          }),
+          ...dueTaskReminders.map((doc) {
+            final data = doc.data() as Map<String, dynamic>;
+            final dueTs = data['due_date'] as Timestamp?;
+            final dt = dueTs?.toDate();
+            final timeStr =
+                dt != null ? DateFormat('dd.MM HH:mm').format(dt) : '';
+            final title = (data['title'] ?? 'Напоминание').toString().trim();
+            final desc = (data['description'] ?? '').toString().trim();
+            final bool busy = _completingReminderIds.contains('task_${doc.id}');
+
+            return Container(
+              margin: const EdgeInsets.only(bottom: 8),
+              decoration: BoxDecoration(
+                color: c.surface,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: c.border),
+              ),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(10),
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const TasksScreen()),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 10,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          color: c.textPrimary,
+                        ),
+                      ),
+                      if (desc.isNotEmpty || timeStr.isNotEmpty) ...[
+                        const SizedBox(height: 3),
+                        Text(
+                          [desc, timeStr]
+                              .where((s) => s.isNotEmpty)
+                              .join(' • '),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: c.textSecondary,
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: [
+                          ElevatedButton.icon(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: c.success,
+                              foregroundColor: Colors.white,
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 8,
+                              ),
+                            ),
+                            onPressed: busy
+                                ? null
+                                : () => _completeTaskFromBanner(doc.id),
+                            icon: busy
+                                ? const SizedBox(
+                                    width: 14,
+                                    height: 14,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: Colors.white,
+                                    ),
+                                  )
+                                : const Icon(Icons.check_rounded, size: 17),
+                            label: const Text(
+                              'Выполнено',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                          OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: c.accentText,
+                              side: BorderSide(
+                                color: c.accent.withOpacity(0.55),
+                              ),
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 8,
+                              ),
+                            ),
+                            onPressed: busy
+                                ? null
+                                : () => _snoozeTaskFromBanner(doc.id),
+                            icon: const Icon(Icons.snooze_rounded, size: 16),
+                            label: const Text(
+                              'Отложить',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          }),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final bool canViewAllOrders = _hasPermission('view_all_orders');
+    final bool canOpenHistory = canViewOrderHistory(_myRole, _myPermissions);
 
     // Вычисляем метрики заказов из единой подписки _ordersDocs
     final myNormPhone = normalizeTmPhone(_myPhone) ?? _myPhone.trim();
@@ -659,10 +1229,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
             (d.data() as Map<String, dynamic>)['has_unread_update'] == true)
         .length;
 
-    final archiveOrders = visibleOrders.where((d) {
-      final s = (d.data() as Map<String, dynamic>)['status'];
-      return s == 'completed' || s == 'canceled';
-    }).toList();
+    final archiveOrders = canOpenHistory
+        ? visibleOrders.where((d) {
+            final s = (d.data() as Map<String, dynamic>)['status'];
+            return s == 'completed' || s == 'canceled';
+          }).toList()
+        : <QueryDocumentSnapshot>[];
     final archiveUnread = archiveOrders
         .where((d) =>
             (d.data() as Map<String, dynamic>)['has_unread_update'] == true)
@@ -676,17 +1248,45 @@ class _DashboardScreenState extends State<DashboardScreen> {
           }).toList()
         : <QueryDocumentSnapshot>[];
 
-    // Срочные задачи из единой подписки _tasksDocs
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    final int urgentTasks = _tasksDocs.where((doc) {
-      final date =
-          ((doc.data() as Map<String, dynamic>)['due_date'] as Timestamp?)
-              ?.toDate();
+    // Сработавшие напоминания по заказам (remind_at <= now и не завершено)
+    final now = _nowTick;
+    final dueOrderReminders = visibleOrders.where((doc) {
+      final data = doc.data() as Map<String, dynamic>;
+      if (data['reminder_done'] == true) return false;
+      final ts = (data['remind_at'] ?? data['reminder_at']) as Timestamp?;
+      if (ts == null) return false;
+      return !ts.toDate().isAfter(now);
+    }).toList()
+      ..sort((a, b) {
+        final aTs = ((a.data() as Map<String, dynamic>)['remind_at'] ??
+            (a.data() as Map<String, dynamic>)['reminder_at']) as Timestamp?;
+        final bTs = ((b.data() as Map<String, dynamic>)['remind_at'] ??
+            (b.data() as Map<String, dynamic>)['reminder_at']) as Timestamp?;
+        if (aTs == null || bTs == null) return 0;
+        return aTs.compareTo(bTs);
+      });
+
+    // Сработавшие задачи из коллекции tasks (фильтруем по правам)
+    final dueTaskReminders = _tasksDocs.where((doc) {
+      final data = doc.data() as Map<String, dynamic>;
+      final assignedRaw = (data['assigned_to'] ?? '').toString().trim();
+      final assignedNorm = normalizeTmPhone(assignedRaw) ?? assignedRaw;
+      final bool isVisibleTask = canViewAllOrders ||
+          assignedNorm.isEmpty ||
+          assignedNorm == myNormPhone;
+      if (!isVisibleTask) return false;
+      final date = (data['due_date'] as Timestamp?)?.toDate();
       if (date == null) return false;
-      return DateTime(date.year, date.month, date.day).difference(today).inDays <=
-          0;
-    }).length;
+      return !date.isAfter(now);
+    }).toList()
+      ..sort((a, b) {
+        final aTs = (a.data() as Map<String, dynamic>)['due_date'] as Timestamp?;
+        final bTs = (b.data() as Map<String, dynamic>)['due_date'] as Timestamp?;
+        if (aTs == null || bTs == null) return 0;
+        return aTs.compareTo(bTs);
+      });
+
+    final int urgentTasks = dueOrderReminders.length + dueTaskReminders.length;
 
     // Активные заказы с назначенными мастерами (для точной видимости клиентских чатов, 0 индексов)
     final Map<String, Set<String>> activeMastersByClient =
@@ -796,6 +1396,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              // Сработавшие напоминания — строго в самом верху Дашборда (смещают блоки вниз)
+              _buildDueRemindersBanner(
+                dueOrderReminders: dueOrderReminders,
+                dueTaskReminders: dueTaskReminders,
+              ),
               Row(
                 children: [
                   Icon(Icons.home_repair_service_outlined,
@@ -866,28 +1471,29 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       ),
                     ),
                   ),
-                  _buildStatCard(
-                    context: context,
-                    isDark: isDark,
-                    title: 'Архив',
-                    icon: Icons.archive_outlined,
-                    color: c.success,
-                    child: _buildCountWidget(
-                      loaded: _ordersLoaded,
-                      count: archiveOrders.length,
+                  if (canOpenHistory)
+                    _buildStatCard(
+                      context: context,
+                      isDark: isDark,
+                      title: 'История',
+                      icon: Icons.history_rounded,
                       color: c.success,
-                      unreadCount: archiveUnread,
-                    ),
-                    onTap: () => Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => const OrdersScreen(
-                          status: 'archive',
-                          title: 'Архив',
+                      child: _buildCountWidget(
+                        loaded: _ordersLoaded,
+                        count: archiveOrders.length,
+                        color: c.success,
+                        unreadCount: archiveUnread,
+                      ),
+                      onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => const OrdersScreen(
+                            status: 'archive',
+                            title: 'История',
+                          ),
                         ),
                       ),
                     ),
-                  ),
                   if (canViewDebtors)
                     _buildStatCard(
                       context: context,
@@ -936,7 +1542,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     _buildStatCard(
                       context: context,
                       isDark: isDark,
-                      title: 'Ждут одобрения',
+                      title: 'Ждут авторизации',
                       icon: Icons.schedule_rounded,
                       color: c.warning,
                       child: _buildCountWidget(
@@ -949,7 +1555,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         MaterialPageRoute(
                           builder: (_) => const UsersScreen(
                             tabType: 0,
-                            title: 'Ждут одобрения',
+                            title: 'Ждут авторизации',
                           ),
                         ),
                       ),
@@ -999,7 +1605,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     _buildStatCard(
                       context: context,
                       isDark: isDark,
-                      title: 'Отклонённые',
+                      title: 'Отклонённые авторизации',
                       icon: Icons.block_rounded,
                       color: c.danger,
                       child: _buildCountWidget(
@@ -1012,7 +1618,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         MaterialPageRoute(
                           builder: (_) => const UsersScreen(
                             tabType: 3,
-                            title: 'Отклонённые',
+                            title: 'Отклонённые авторизации',
                           ),
                         ),
                       ),
@@ -1085,7 +1691,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 elevation: 2,
                 icon: const Icon(Icons.support_agent_rounded),
                 label: const Text(
-                  'Чаты с клиентами',
+                  'Чат с клиентами',
                   style: TextStyle(fontWeight: FontWeight.w600),
                 ),
               ),

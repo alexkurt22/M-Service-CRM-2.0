@@ -15,6 +15,7 @@ import '../screens/private_chat_screen.dart';
 import '../screens/reviews_management_screen.dart';
 import '../theme/app_theme.dart';
 import '../utils/chat_helper.dart';
+import '../utils/debt_helper.dart';
 import '../utils/phone_helper.dart';
 
 /// Единый сервис FCM-токенов, foreground-баннеров и Deep Links для Android-версии `M-Service-CRM-2.0`.
@@ -208,8 +209,12 @@ class CrmPushNavigationService {
 
     final String type =
         (message.data['type'] ?? '').toString().trim().toLowerCase();
+    final String subtype =
+        (message.data['subtype'] ?? '').toString().trim().toLowerCase();
     IconData bannerIcon = Icons.notifications_active_outlined;
-    if (type == 'chat') {
+    if (subtype == 'reminder' || type == 'reminder') {
+      bannerIcon = Icons.alarm_on_rounded;
+    } else if (type == 'chat') {
       bannerIcon = Icons.chat_bubble_outline_rounded;
     } else if (type == 'order' ||
         type == 'new_order' ||
@@ -459,12 +464,12 @@ class CrmPushNavigationService {
           ),
         );
       } else if (subtype == 'order_canceled' || type == 'order_canceled') {
-        if (!hasPerm('view_all_orders') && !hasPerm('view_own_orders')) return;
+        if (!canViewOrderHistory(role, perms)) return;
         navigatorKey.currentState?.push(
           MaterialPageRoute(
             builder: (_) => const OrdersScreen(
               status: 'canceled',
-              title: 'Отменённые заказы',
+              title: 'История',
             ),
           ),
         );

@@ -884,7 +884,7 @@ class PdfDocumentService {
         ),
         buildInfoRow('Телефон', clientPhone.isNotEmpty ? clientPhone : '—'),
         if (address.isNotEmpty) buildInfoRow('Адрес', address),
-        buildInfoRow('Устройство / категория',
+        buildInfoRow('Категория',
             deviceType.isNotEmpty ? deviceType : '—'),
         buildInfoRow('Заявленная задача', problem.isNotEmpty ? problem : '—'),
         if (masterName.isNotEmpty) buildInfoRow('Исполнитель', masterName),

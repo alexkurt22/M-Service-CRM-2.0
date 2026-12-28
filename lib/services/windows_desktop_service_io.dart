@@ -121,8 +121,13 @@ class WindowsDesktopService with WindowListener, TrayListener {
   Timer? _dueTasksCheckTimer;
 
   // Кэш состояния для защиты от спама при запуске и дедупликации
+  static const Duration _orderReminderRepeatInterval = Duration(minutes: 10);
+
   bool _ordersInitialized = false;
   final Map<String, Map<String, String>> _knownOrders = {};
+  final Map<String, Map<String, dynamic>> _activeOrderReminders = {};
+  final Map<String, DateTime> _lastOrderReminderNotifiedAt = {};
+  final Map<String, int> _knownOrderRemindMs = {};
 
   bool _chatsInitialized = false;
   final Map<String, int> _knownChatLastMs = {};
@@ -838,6 +843,9 @@ class WindowsDesktopService with WindowListener, TrayListener {
     _chatsInitialized = false;
     _tasksInitialized = false;
     _knownOrders.clear();
+    _activeOrderReminders.clear();
+    _lastOrderReminderNotifiedAt.clear();
+    _knownOrderRemindMs.clear();
     _knownChatLastMs.clear();
     _activeTasks.clear();
     _notifiedTaskIds.clear();
@@ -854,14 +862,30 @@ class WindowsDesktopService with WindowListener, TrayListener {
         .listen(
       (snapshot) {
         if (!_ordersInitialized) {
+          _activeOrderReminders.clear();
+          _lastOrderReminderNotifiedAt.clear();
+          _knownOrderRemindMs.clear();
+          final nowInit = DateTime.now();
+          final cutoff = nowInit.subtract(const Duration(hours: 24));
           for (final doc in snapshot.docs) {
             final d = doc.data();
             _knownOrders[doc.id] = {
               'status': (d['status'] ?? '').toString(),
               'assigned_to': (d['assigned_to'] ?? '').toString(),
             };
+            final remTs = (d['remind_at'] ?? d['reminder_at']) as Timestamp?;
+            if (remTs != null && d['reminder_done'] != true) {
+              _activeOrderReminders[doc.id] = d;
+              _knownOrderRemindMs[doc.id] = remTs.millisecondsSinceEpoch;
+              // Защита от лавины старых (>24ч) тостов в момент запуска ПК:
+              // стартуем 10-минутный интервал повтора от момента запуска.
+              if (remTs.toDate().isBefore(cutoff)) {
+                _lastOrderReminderNotifiedAt[doc.id] = nowInit;
+              }
+            }
           }
           _ordersInitialized = true;
+          _checkDueTasks();
           return;
         }
 
@@ -872,7 +896,27 @@ class WindowsDesktopService with WindowListener, TrayListener {
 
           if (change.type == DocumentChangeType.removed) {
             _knownOrders.remove(id);
+            _activeOrderReminders.remove(id);
+            _lastOrderReminderNotifiedAt.remove(id);
+            _knownOrderRemindMs.remove(id);
             continue;
+          }
+
+          final remTs = (data['remind_at'] ?? data['reminder_at']) as Timestamp?;
+          if (remTs != null && data['reminder_done'] != true) {
+            final int nextMs = remTs.millisecondsSinceEpoch;
+            final int? prevMs = _knownOrderRemindMs[id];
+            _activeOrderReminders[id] = data;
+            _knownOrderRemindMs[id] = nextMs;
+            // Если время напоминания изменилось (например, нажали «Отложить»),
+            // сбрасываем локальный таймер повтора для этого заказа.
+            if (prevMs != null && prevMs != nextMs) {
+              _lastOrderReminderNotifiedAt.remove(id);
+            }
+          } else {
+            _activeOrderReminders.remove(id);
+            _lastOrderReminderNotifiedAt.remove(id);
+            _knownOrderRemindMs.remove(id);
           }
 
           final status = (data['status'] ?? '').toString();
@@ -1120,14 +1164,57 @@ class WindowsDesktopService with WindowListener, TrayListener {
     );
 
     _dueTasksCheckTimer = Timer.periodic(
-      const Duration(seconds: 60),
+      const Duration(seconds: 30),
       (_) => _checkDueTasks(),
     );
   }
 
   void _checkDueTasks() {
-    if (!_isWindows || !_listenersActive || !_tasksInitialized) return;
+    if (!_isWindows || !_listenersActive) return;
     final now = DateTime.now();
+
+    // 1. Напоминания по заказам («Созвониться позже», remind_at <= now):
+    // первый сигнал сразу по наступлении, повтор — строго раз в 10 минут пока не нажато «Выполнено»/«Отложить».
+    if (_ordersInitialized) {
+      for (final entry in _activeOrderReminders.entries) {
+        final orderId = entry.key;
+        final d = entry.value;
+        if (d['reminder_done'] == true) continue;
+        final remTs = (d['remind_at'] ?? d['reminder_at']) as Timestamp?;
+        if (remTs == null) continue;
+        final remDt = remTs.toDate();
+        if (remDt.isAfter(now)) continue;
+
+        final assignedTo = (d['assigned_to'] ?? '').toString().trim();
+        final bool canSee = _canSeeAllOrders ||
+            (assignedTo.isNotEmpty && assignedTo == _employeePhone);
+        if (!canSee) continue;
+
+        final DateTime? lastNotified = _lastOrderReminderNotifiedAt[orderId];
+        if (lastNotified != null &&
+            now.difference(lastNotified) < _orderReminderRepeatInterval) {
+          continue;
+        }
+        final bool isRepeat = lastNotified != null;
+        _lastOrderReminderNotifiedAt[orderId] = now;
+
+        final clientName = (d['client_name'] ?? 'Клиент').toString().trim();
+        final note = (d['reminder_note'] ?? '').toString().trim();
+        final int minuteBucket = now.millisecondsSinceEpoch ~/ 60000;
+        showToast(
+          title: isRepeat
+              ? 'Повторное напоминание: созвониться ⏰'
+              : 'Напоминание: созвониться ⏰',
+          body: note.isNotEmpty ? '$clientName — $note' : clientName,
+          dedupKey: 'order_rem_${orderId}_${remTs.millisecondsSinceEpoch}_$minuteBucket',
+          soundCategory: WindowsSoundCategory.reminder,
+          onClick: () => _openOrderFromToast(orderId, d),
+        );
+      }
+    }
+
+    // 2. Задачи из коллекции tasks
+    if (!_tasksInitialized) return;
 
     for (final doc in _activeTasks) {
       if (_notifiedTaskIds.contains(doc.id)) continue;

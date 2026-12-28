@@ -3,10 +3,8 @@ import 'package:flutter/services.dart';
 import '../theme/app_theme.dart';
 import '../utils/warranty_helper.dart';
 
-/// Единый виджет выбора срока гарантии в CRM:
-/// - ползунок Slider (0..365, при значении > 365 аккуратно паркуется на 365);
-/// - поле ручного ввода (0..1825 дней, например 730 для 2-летней гарантии);
-/// - быстрые чипсы: Стартовая (0), 14, 30, 90, 180, 365 дн.;
+/// Единый виджет ввода срока гарантии в CRM:
+/// - одно числовое поле ручного ввода количества дней (по умолчанию 0, максимум 1825);
 /// - живая подпись «Стартовая (проверка при выдаче)» или «X дн. (до DD.MM.YYYY)».
 class WarrantyPickerWidget extends StatefulWidget {
   final int value;
@@ -29,15 +27,6 @@ class WarrantyPickerWidget extends StatefulWidget {
 }
 
 class _WarrantyPickerWidgetState extends State<WarrantyPickerWidget> {
-  static const List<MapEntry<int, String>> _presets = [
-    MapEntry(0, 'Стартовая (0)'),
-    MapEntry(14, '14 дн.'),
-    MapEntry(30, '30 дн.'),
-    MapEntry(90, '90 дн.'),
-    MapEntry(180, '180 дн.'),
-    MapEntry(365, '365 дн.'),
-  ];
-
   late final TextEditingController _ctrl;
 
   @override
@@ -82,7 +71,6 @@ class _WarrantyPickerWidgetState extends State<WarrantyPickerWidget> {
   Widget build(BuildContext context) {
     final c = context.appColors;
     final int days = widget.value.clamp(0, kMaxWarrantyDays);
-    final double sliderValue = days.clamp(0, 365).toDouble();
     final DateTime baseDay =
         normalizeCalendarDay(widget.referenceDate ?? DateTime.now());
     final String liveHint = days == 0
@@ -110,17 +98,32 @@ class _WarrantyPickerWidgetState extends State<WarrantyPickerWidget> {
               ),
               const SizedBox(width: 8),
               Expanded(
-                child: Text(
-                  widget.title,
-                  style: TextStyle(
-                    fontWeight: FontWeight.w600,
-                    fontSize: widget.compact ? 13 : 14,
-                    color: c.textPrimary,
-                  ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      widget.title,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w600,
+                        fontSize: widget.compact ? 13 : 14,
+                        color: c.textPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      liveHint,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: days == 0 ? c.textSecondary : c.success,
+                      ),
+                    ),
+                  ],
                 ),
               ),
+              const SizedBox(width: 10),
               SizedBox(
-                width: 96,
+                width: 104,
                 child: TextField(
                   controller: _ctrl,
                   keyboardType: TextInputType.number,
@@ -133,7 +136,7 @@ class _WarrantyPickerWidgetState extends State<WarrantyPickerWidget> {
                   decoration: const InputDecoration(
                     isDense: true,
                     contentPadding:
-                        EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                        EdgeInsets.symmetric(horizontal: 8, vertical: 10),
                     suffixText: 'дн.',
                   ),
                   onChanged: (raw) {
@@ -151,47 +154,6 @@ class _WarrantyPickerWidgetState extends State<WarrantyPickerWidget> {
                 ),
               ),
             ],
-          ),
-          Slider(
-            value: sliderValue,
-            min: 0,
-            max: 365,
-            activeColor: c.accent,
-            inactiveColor: c.border,
-            onChanged: (val) => _applyDays(val.round()),
-          ),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: _presets.map((entry) {
-              final bool selected = days == entry.key;
-              return ChoiceChip(
-                visualDensity: VisualDensity.compact,
-                showCheckmark: false,
-                selected: selected,
-                selectedColor: c.accent,
-                backgroundColor: c.surface,
-                side: BorderSide(color: selected ? c.accent : c.border),
-                label: Text(
-                  entry.value,
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w600,
-                    color: selected ? Colors.white : c.textPrimary,
-                  ),
-                ),
-                onSelected: (_) => _applyDays(entry.key),
-              );
-            }).toList(),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            liveHint,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-              color: days == 0 ? c.textSecondary : c.success,
-            ),
           ),
         ],
       ),
