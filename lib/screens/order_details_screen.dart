@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'client_profile_screen.dart';
+import 'map_picker_screen.dart';
 import 'private_chat_screen.dart';
 import 'store_management_screen.dart';
 import '../services/pdf_document_service.dart';
@@ -1837,6 +1838,36 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                     prefixIcon: Icon(Icons.map_outlined),
                   ),
                 ),
+                const SizedBox(height: 8),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: context.appColors.accentText,
+                      side: BorderSide(
+                        color: context.appColors.accent.withOpacity(0.6),
+                      ),
+                    ),
+                    onPressed: () async {
+                      final pickedUrl = await Navigator.push<String>(
+                        ctx,
+                        MaterialPageRoute(
+                          builder: (_) => MapPickerScreen(
+                            initialMapUrl: mapUrlCtrl.text.trim(),
+                          ),
+                        ),
+                      );
+                      if (pickedUrl != null && pickedUrl.trim().isNotEmpty) {
+                        mapUrlCtrl.text = pickedUrl.trim();
+                      }
+                    },
+                    icon: const Icon(Icons.add_location_alt_outlined, size: 18),
+                    label: const Text(
+                      'Выбрать на карте',
+                      style: TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ),
               ],
             ),
           ),
@@ -2688,6 +2719,12 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
               updates['cash_credited'] = true;
               updates['cash_credited_amount'] = paidCash;
               updates['cash_credited_wallet'] = creditRes.wallet;
+              if (creditRes.masterPhone != null) {
+                updates['cash_credited_master_phone'] = creditRes.masterPhone;
+              }
+              if (creditRes.masterName != null) {
+                updates['cash_credited_master_name'] = creditRes.masterName;
+              }
               if (creditRes.operationId != null) {
                 updates['cash_credited_op_id'] = creditRes.operationId;
               }
@@ -5713,7 +5750,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                             if (canToggleMasterWallet) ...[
                                               const SizedBox(height: 10),
                                               Text(
-                                                'Деньги у:',
+                                                'В кассу:',
                                                 style: TextStyle(
                                                   fontSize: 12.5,
                                                   fontWeight: FontWeight.w700,
@@ -5738,7 +5775,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                                               : c.border,
                                                     ),
                                                     label: Text(
-                                                      'В Общую кассу',
+                                                      'Общая касса',
                                                       style: TextStyle(
                                                         fontSize: 12,
                                                         fontWeight:
@@ -5768,7 +5805,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                                               : c.border,
                                                     ),
                                                     label: Text(
-                                                      'В Кассу мастера ($targetMasterLabel)',
+                                                      'Касса мастера ($targetMasterLabel)',
                                                       style: TextStyle(
                                                         fontSize: 12,
                                                         fontWeight:

@@ -302,6 +302,7 @@ class CashWalletsState {
   final Map<String, double> fieldCash;
   final Map<String, String> fieldNames;
   final Map<String, Timestamp> fieldSettledAt;
+  final Timestamp? dailySettledAt;
   final Map<String, FieldCashHandoverRequest> handoverRequests;
   final bool safeInitialized;
 
@@ -311,6 +312,7 @@ class CashWalletsState {
     required this.fieldCash,
     required this.fieldNames,
     required this.fieldSettledAt,
+    this.dailySettledAt,
     required this.handoverRequests,
     required this.safeInitialized,
   });
@@ -321,6 +323,7 @@ class CashWalletsState {
         fieldCash: <String, double>{},
         fieldNames: <String, String>{},
         fieldSettledAt: <String, Timestamp>{},
+        dailySettledAt: null,
         handoverRequests: <String, FieldCashHandoverRequest>{},
         safeInitialized: false,
       );
@@ -389,12 +392,17 @@ class CashWalletsState {
       });
     }
 
+    final Timestamp? dailySettled = data['daily_settled_at'] is Timestamp
+        ? data['daily_settled_at'] as Timestamp
+        : null;
+
     return CashWalletsState(
       dailyCash: daily,
       safeCash: safe,
       fieldCash: field,
       fieldNames: names,
       fieldSettledAt: settledAtMap,
+      dailySettledAt: dailySettled,
       handoverRequests: handovers,
       safeInitialized: data['safe_initialized'] == true,
     );
@@ -435,6 +443,7 @@ class CashWalletsState {
     Map<String, double>? fieldCash,
     Map<String, String>? fieldNames,
     Map<String, Timestamp>? fieldSettledAt,
+    Timestamp? dailySettledAt,
     Map<String, FieldCashHandoverRequest>? handoverRequests,
     bool? safeInitialized,
   }) {
@@ -445,6 +454,7 @@ class CashWalletsState {
       fieldNames: fieldNames ?? Map<String, String>.from(this.fieldNames),
       fieldSettledAt:
           fieldSettledAt ?? Map<String, Timestamp>.from(this.fieldSettledAt),
+      dailySettledAt: dailySettledAt ?? this.dailySettledAt,
       handoverRequests: handoverRequests ??
           Map<String, FieldCashHandoverRequest>.from(this.handoverRequests),
       safeInitialized: safeInitialized ?? this.safeInitialized,
@@ -454,6 +464,7 @@ class CashWalletsState {
   Map<String, dynamic> toFirestoreMap({
     required String updatedBy,
     Map<String, dynamic>? fieldSettledAtOverrides,
+    Object? dailySettledAtOverride,
   }) {
     final Map<String, dynamic> settledPayload =
         fieldSettledAt.map((k, v) => MapEntry<String, dynamic>(k, v));
@@ -466,6 +477,10 @@ class CashWalletsState {
       'field_cash': fieldCash.map((k, v) => MapEntry(k, roundCashAmount(v))),
       'field_names': fieldNames,
       'field_settled_at': settledPayload,
+      if (dailySettledAtOverride != null)
+        'daily_settled_at': dailySettledAtOverride
+      else if (dailySettledAt != null)
+        'daily_settled_at': dailySettledAt,
       'handover_requests': handoverRequests
           .map((k, v) => MapEntry(k, v.toFirestoreMap())),
       'safe_initialized': safeInitialized,
@@ -473,6 +488,45 @@ class CashWalletsState {
       'updated_at': FieldValue.serverTimestamp(),
     };
   }
+}
+
+/// Возвращает операции текущей смены Общей кассы строго после `daily_settled_at`
+/// (с fallback на последнюю операцию `encashment` по `daily_cash`).
+List<Map<String, dynamic>> computeGeneralCashShiftOps({
+  required CashWalletsState wallets,
+  required List<Map<String, dynamic>> sortedOps,
+}) {
+  Timestamp? effectiveSettledAt = wallets.dailySettledAt;
+
+  if (effectiveSettledAt == null) {
+    for (final op in sortedOps) {
+      if ((op['wallet'] ?? '').toString() != CashWalletType.dailyCash) continue;
+      if ((op['type'] ?? '').toString() == CashOperationType.encashment) {
+        final ts = op['created_at'] as Timestamp?;
+        if (ts != null &&
+            (effectiveSettledAt == null ||
+                ts.millisecondsSinceEpoch >
+                    effectiveSettledAt.millisecondsSinceEpoch)) {
+          effectiveSettledAt = ts;
+        }
+      }
+    }
+  }
+
+  final int settledMs = effectiveSettledAt?.millisecondsSinceEpoch ?? 0;
+  final List<Map<String, dynamic>> shiftOps = [];
+
+  for (final op in sortedOps) {
+    if ((op['wallet'] ?? '').toString() != CashWalletType.dailyCash) continue;
+    if ((op['type'] ?? '').toString() == CashOperationType.encashment) continue;
+    final ts = op['created_at'] as Timestamp?;
+    if (settledMs > 0 && ts != null && ts.millisecondsSinceEpoch <= settledMs) {
+      continue;
+    }
+    shiftOps.add(op);
+  }
+
+  return shiftOps;
 }
 
 /// Результат автозачисления оплаты заказа или долга внутри транзакции.
@@ -1288,16 +1342,17 @@ Future<void> performDailyEncashment({
       'total': dailyBefore,
       'to_safe': safeToSafe,
       'withdrawn': safeWithdrawn,
+      'personal_expenses': safeWithdrawn,
     };
 
     final parts = <String>[];
     if (safeToSafe > 0) parts.add('в Сейф: ${formatCashAmount(safeToSafe)} TMT');
     if (safeWithdrawn > 0) {
-      parts.add('изъятие: ${formatCashAmount(safeWithdrawn)} TMT');
+      parts.add('Личные расходы: ${formatCashAmount(safeWithdrawn)} TMT');
     }
     final String userNote = comment.trim();
     final String fullComment =
-        'Закрытие общей кассы (${parts.join(' • ')})${userNote.isNotEmpty ? ' — $userNote' : ''}';
+        'Закрытие кассы (${parts.join(' • ')})${userNote.isNotEmpty ? ' — $userNote' : ''}';
 
     final String actorPhone = staffPhone.trim();
     final String actorName =
@@ -1305,7 +1360,10 @@ Future<void> performDailyEncashment({
 
     tx.set(
       walletsRef,
-      nextState.toFirestoreMap(updatedBy: actorPhone),
+      nextState.toFirestoreMap(
+        updatedBy: actorPhone,
+        dailySettledAtOverride: FieldValue.serverTimestamp(),
+      ),
     );
 
     // 1. Обнуление Дневной кассы
@@ -1554,6 +1612,9 @@ class SafeRefundableExpense {
   final String comment;
   final String status;
   final String? sourceOperationId;
+  final String? linkedOrderId;
+  final String? linkedOrderNumber;
+  final bool closedAsCashless;
   final String createdByPhone;
   final String createdByName;
   final Timestamp? createdAt;
@@ -1566,6 +1627,9 @@ class SafeRefundableExpense {
     required this.comment,
     required this.status,
     this.sourceOperationId,
+    this.linkedOrderId,
+    this.linkedOrderNumber,
+    this.closedAsCashless = false,
     required this.createdByPhone,
     required this.createdByName,
     this.createdAt,
@@ -1580,10 +1644,15 @@ class SafeRefundableExpense {
   bool get isOpen =>
       status == SafeRefundableStatus.open && remainingAmount > 0.009;
 
+  bool get hasLinkedOrder =>
+      linkedOrderId != null && linkedOrderId!.trim().isNotEmpty;
+
   factory SafeRefundableExpense.fromDoc(String id, Map<String, dynamic> data) {
     final amt = roundCashAmount(parseOrderAmount(data['amount']));
     final ret = roundCashAmount(parseOrderAmount(data['returned_amount']));
     final rawStatus = (data['status'] ?? SafeRefundableStatus.open).toString();
+    final rawLinkedId = (data['linked_order_id'] ?? '').toString().trim();
+    final rawLinkedNum = (data['linked_order_number'] ?? '').toString().trim();
     return SafeRefundableExpense(
       id: id,
       amount: amt > 0 ? amt : 0.0,
@@ -1591,6 +1660,9 @@ class SafeRefundableExpense {
       comment: (data['comment'] ?? '').toString().trim(),
       status: rawStatus,
       sourceOperationId: data['source_operation_id']?.toString(),
+      linkedOrderId: rawLinkedId.isNotEmpty ? rawLinkedId : null,
+      linkedOrderNumber: rawLinkedNum.isNotEmpty ? rawLinkedNum : null,
+      closedAsCashless: data['closed_as_cashless'] == true,
       createdByPhone: (data['created_by_phone'] ?? '').toString().trim(),
       createdByName: (data['created_by_name'] ?? 'Сотрудник').toString().trim(),
       createdAt: data['created_at'] is Timestamp
@@ -1834,6 +1906,7 @@ class SafeMonthlyBill {
   final String status;
   final Timestamp? paidAt;
   final double? paidAmount;
+  final List<Map<String, dynamic>> payments;
   final String? paidByPhone;
   final String? paidByName;
   final String? cashOperationId;
@@ -1848,6 +1921,7 @@ class SafeMonthlyBill {
     required this.status,
     this.paidAt,
     this.paidAmount,
+    this.payments = const [],
     this.paidByPhone,
     this.paidByName,
     this.cashOperationId,
@@ -1857,8 +1931,57 @@ class SafeMonthlyBill {
   bool get isUnpaid => status == SafeMonthlyBillStatus.unpaid;
   bool get isPaidCash => status == SafeMonthlyBillStatus.paidCash;
   bool get isPaidNonCash => status == SafeMonthlyBillStatus.paidNonCash;
-  double get effectivePaidAmount =>
-      paidAmount != null && paidAmount! > 0 ? paidAmount! : amount;
+
+  /// Суммарно внесённая оплата по счёту (учитывает частичные взносы).
+  double get paidTotal {
+    if (paidAmount != null && paidAmount! > 0.009) {
+      return roundCashAmount(paidAmount!);
+    }
+    if (!isUnpaid) return amount;
+    return 0.0;
+  }
+
+  /// Остаток к оплате по счёту (0 для закрытых счетов).
+  double get remainingAmount {
+    if (!isUnpaid) return 0.0;
+    final rem = roundCashAmount(amount - paidTotal);
+    return rem > 0.009 ? rem : 0.0;
+  }
+
+  /// Счёт частично оплачен, но ещё не закрыт полностью.
+  bool get isPartiallyPaid =>
+      isUnpaid && paidTotal > 0.009 && remainingAmount > 0.009;
+
+  double get effectivePaidAmount => paidTotal > 0.009 ? paidTotal : amount;
+
+  double get paidCashTotal {
+    if (payments.isNotEmpty) {
+      double sum = 0.0;
+      for (final p in payments) {
+        if ((p['method'] ?? '').toString() == 'cash') {
+          sum += parseOrderAmount(p['amount']);
+        }
+      }
+      return roundCashAmount(sum);
+    }
+    return isPaidCash ? effectivePaidAmount : 0.0;
+  }
+
+  double get paidNonCashTotal {
+    if (payments.isNotEmpty) {
+      double sum = 0.0;
+      for (final p in payments) {
+        if ((p['method'] ?? '').toString() != 'cash') {
+          sum += parseOrderAmount(p['amount']);
+        }
+      }
+      return roundCashAmount(sum);
+    }
+    return isPaidNonCash ? effectivePaidAmount : 0.0;
+  }
+
+  bool get isMixedPayment =>
+      paidCashTotal > 0.009 && paidNonCashTotal > 0.009;
 
   factory SafeMonthlyBill.fromDoc(String id, Map<String, dynamic> data) {
     final amt = roundCashAmount(parseOrderAmount(data['amount']));
@@ -1866,6 +1989,15 @@ class SafeMonthlyBill {
     final double? pAmt = rawPaidAmt != null
         ? roundCashAmount(parseOrderAmount(rawPaidAmt))
         : null;
+    final List<Map<String, dynamic>> parsedPayments = [];
+    final rawPayments = data['payments'];
+    if (rawPayments is List) {
+      for (final item in rawPayments) {
+        if (item is Map) {
+          parsedPayments.add(Map<String, dynamic>.from(item));
+        }
+      }
+    }
     return SafeMonthlyBill(
       id: id,
       templateId: (data['template_id'] ?? '').toString().trim(),
@@ -1876,6 +2008,7 @@ class SafeMonthlyBill {
       paidAt:
           data['paid_at'] is Timestamp ? data['paid_at'] as Timestamp : null,
       paidAmount: pAmt,
+      payments: parsedPayments,
       paidByPhone: data['paid_by_phone']?.toString(),
       paidByName: data['paid_by_name']?.toString(),
       cashOperationId: data['cash_operation_id']?.toString(),
@@ -1887,14 +2020,17 @@ class SafeMonthlyBill {
 }
 
 /// Возвратный расход из Сейфа:
-/// вычитается ТОЛЬКО из физического `safe_cash` (не трогает конверты),
-/// создаёт открытый документ в `safe_refundable_expenses` и запись в `cash_operations`.
+/// вычитается ТОЛЬКО из оборотных средств `safe_cash`,
+/// создаёт открытый документ в `safe_refundable_expenses` (с необязательной привязкой к заказу)
+/// и запись в `cash_operations`.
 Future<void> recordSafeRefundableExpense({
   required FirebaseFirestore db,
   required double amount,
   required String comment,
   required String staffPhone,
   required String staffName,
+  String? linkedOrderId,
+  String? linkedOrderNumber,
 }) async {
   final double safeAmount = roundCashAmount(amount);
   if (safeAmount <= 0.009) {
@@ -1904,6 +2040,9 @@ Future<void> recordSafeRefundableExpense({
   if (cleanComment.isEmpty) {
     throw const CashWalletException('Укажите комментарий к возвратному расходу.');
   }
+
+  final String cleanOrderId = (linkedOrderId ?? '').trim();
+  final String cleanOrderNum = (linkedOrderNumber ?? '').trim();
 
   final walletsRef = cashWalletsDocRef(db);
   final opRef = cashOperationsColRef(db).doc();
@@ -1941,6 +2080,8 @@ Future<void> recordSafeRefundableExpense({
       'balance_after': after,
       'is_refundable': true,
       'refundable_expense_id': refundRef.id,
+      if (cleanOrderId.isNotEmpty) 'order_id': cleanOrderId,
+      if (cleanOrderNum.isNotEmpty) 'order_number_label': cleanOrderNum,
       'comment': 'Возвратный расход: $cleanComment',
       'created_by_phone': actorPhone,
       'created_by_name': actorName,
@@ -1953,11 +2094,96 @@ Future<void> recordSafeRefundableExpense({
       'comment': cleanComment,
       'status': SafeRefundableStatus.open,
       'source_operation_id': opRef.id,
+      if (cleanOrderId.isNotEmpty) 'linked_order_id': cleanOrderId,
+      if (cleanOrderNum.isNotEmpty) 'linked_order_number': cleanOrderNum,
       'returns_history': <Map<String, dynamic>>[],
       'created_by_phone': actorPhone,
       'created_by_name': actorName,
       'created_at': FieldValue.serverTimestamp(),
       'updated_at': FieldValue.serverTimestamp(),
+    });
+  });
+}
+
+/// Закрывает открытый возвратный расход как оплаченный безналом:
+/// помечает его закрытым и убирает из «Ожидают возврата»,
+/// НЕ добавляя физические наличные в Сейф и НЕ трогая Общую кассу.
+Future<void> closeSafeRefundableAsCashless({
+  required FirebaseFirestore db,
+  required String expenseId,
+  required String comment,
+  required String staffPhone,
+  required String staffName,
+}) async {
+  final walletsRef = cashWalletsDocRef(db);
+  final refundRef = safeRefundableExpensesColRef(db).doc(expenseId);
+  final opRef = cashOperationsColRef(db).doc();
+  final String actorPhone = staffPhone.trim();
+  final String actorName =
+      staffName.trim().isNotEmpty ? staffName.trim() : 'Сотрудник';
+  final String userNote = comment.trim();
+
+  await db.runTransaction((tx) async {
+    final walletsSnap = await tx.get(walletsRef);
+    final refundSnap = await tx.get(refundRef);
+
+    if (!refundSnap.exists || refundSnap.data() == null) {
+      throw const CashWalletException('Возвратный расход не найден.');
+    }
+
+    final expense = SafeRefundableExpense.fromDoc(expenseId, refundSnap.data()!);
+    if (!expense.isOpen) {
+      throw const CashWalletException('Этот возвратный расход уже закрыт.');
+    }
+
+    final double remaining = expense.remainingAmount;
+    final state = CashWalletsState.fromDoc(walletsSnap.data());
+    final rawHistory = refundSnap.data()!['returns_history'];
+    final List<dynamic> history =
+        rawHistory is List ? List<dynamic>.from(rawHistory) : <dynamic>[];
+    history.add({
+      'amount': remaining,
+      'source': 'cashless_close',
+      if (userNote.isNotEmpty) 'comment': userNote,
+      'by_phone': actorPhone,
+      'by_name': actorName,
+      'returned_at': Timestamp.now(),
+    });
+
+    final String baseDesc = expense.comment.isNotEmpty
+        ? expense.comment
+        : 'возвратный расход';
+    final String noteSuffix = userNote.isNotEmpty ? ' • $userNote' : '';
+
+    tx.update(refundRef, {
+      'returned_amount': expense.amount,
+      'status': SafeRefundableStatus.returned,
+      'closed_as_cashless': true,
+      'returned_at': FieldValue.serverTimestamp(),
+      'returns_history': history,
+      'updated_at': FieldValue.serverTimestamp(),
+    });
+
+    tx.set(opRef, {
+      'type': CashOperationType.safeRefundReturn,
+      'wallet': CashWalletType.safeCash,
+      'wallet_label': CashWalletType.label(CashWalletType.safeCash),
+      'payment_method': CashPaymentMethod.transfer,
+      'direction': 'in',
+      'amount': remaining,
+      'delta': 0.0,
+      'balance_before': state.safeCash,
+      'balance_after': state.safeCash,
+      'return_source': 'cashless_close',
+      'refundable_expense_id': expenseId,
+      if (expense.linkedOrderId != null) 'order_id': expense.linkedOrderId,
+      if (expense.linkedOrderNumber != null)
+        'order_number_label': expense.linkedOrderNumber,
+      'comment':
+          'Закрыт как безнал без наличных ($baseDesc)$noteSuffix',
+      'created_by_phone': actorPhone,
+      'created_by_name': actorName,
+      'created_at': FieldValue.serverTimestamp(),
     });
   });
 }
@@ -2678,11 +2904,13 @@ Future<void> syncSafeMonthlyBills({
   }
 }
 
-/// Оплата обязательного платежа месяца:
-/// - `payWithSafeCash == true`: атомарно списывает из физического Сейфа (с проверкой на минус),
-///   пишет запись в `cash_operations`, помечает `paid_cash`.
-/// - `payWithSafeCash == false`: помечает `paid_non_cash`, наличные в Сейфе НЕ трогает.
-Future<void> paySafeMonthlyBill({
+/// Оплата обязательного платежа месяца (поддерживает честную частичную и смешанную оплату):
+/// - Если `alreadyPaid + safeAmount < bill.amount` -> увеличивает `paid_amount`, сохраняет
+///   взнос в `payments`, оставляет счёт в статусе `unpaid`.
+/// - В «Оплаченные в этом месяце» счёт переходит только когда `newPaid >= bill.amount`.
+/// - `payWithSafeCash == true`: атомарно списывает ровно `safeAmount` из Оборотных средств Сейфа.
+/// - `payWithSafeCash == false`: наличные в Сейфе НЕ трогает.
+Future<bool> paySafeMonthlyBill({
   required FirebaseFirestore db,
   required String billId,
   required double actualAmount,
@@ -2703,6 +2931,7 @@ Future<void> paySafeMonthlyBill({
   final String actorName =
       staffName.trim().isNotEmpty ? staffName.trim() : 'Сотрудник';
   final String userNote = comment.trim();
+  bool becameFullyPaid = false;
 
   await db.runTransaction((tx) async {
     final billSnap = await tx.get(billRef);
@@ -2712,10 +2941,28 @@ Future<void> paySafeMonthlyBill({
       throw const CashWalletException('Запись платежа не найдена.');
     }
 
-    final bill = SafeMonthlyBill.fromDoc(billId, billSnap.data()!);
+    final billData = billSnap.data()!;
+    final bill = SafeMonthlyBill.fromDoc(billId, billData);
     if (!bill.isUnpaid) {
-      throw const CashWalletException('Этот платёж уже оплачен.');
+      throw const CashWalletException('Этот платёж уже полностью оплачен.');
     }
+
+    final double newPaid = roundCashAmount(bill.paidTotal + safeAmount);
+    final bool isFullyPaid = newPaid >= bill.amount - 0.009;
+    becameFullyPaid = isFullyPaid;
+
+    final rawPayments = billData['payments'];
+    final List<dynamic> updatedPayments =
+        rawPayments is List ? List<dynamic>.from(rawPayments) : <dynamic>[];
+    updatedPayments.add({
+      'amount': safeAmount,
+      'method': payWithSafeCash ? 'cash' : 'non_cash',
+      if (userNote.isNotEmpty) 'comment': userNote,
+      'by_phone': actorPhone,
+      'by_name': actorName,
+      if (opRef != null) 'cash_operation_id': opRef.id,
+      'paid_at': Timestamp.now(),
+    });
 
     if (payWithSafeCash && walletsSnap != null && opRef != null) {
       final wallets = CashWalletsState.fromDoc(walletsSnap.data());
@@ -2723,7 +2970,7 @@ Future<void> paySafeMonthlyBill({
       final double available = safeBefore > 0 ? safeBefore : 0.0;
       if (safeAmount > available + 0.009) {
         throw CashWalletException(
-          'Физически в Сейфе недостаточно средств: доступно ${formatCashAmount(available)} TMT',
+          'В оборотных средствах Сейфа недостаточно средств: доступно ${formatCashAmount(available)} TMT',
         );
       }
 
@@ -2733,6 +2980,7 @@ Future<void> paySafeMonthlyBill({
 
       final monthLabel = formatSafeMonthKeyLabel(bill.monthKey);
       final noteSuffix = userNote.isNotEmpty ? ' • $userNote' : '';
+      final partTag = isFullyPaid ? '' : ' (частично)';
 
       tx.set(walletsRef, nextWallets.toFirestoreMap(updatedBy: actorPhone));
       tx.set(opRef, {
@@ -2747,33 +2995,54 @@ Future<void> paySafeMonthlyBill({
         'balance_after': safeAfter,
         'bill_id': bill.id,
         'bill_month_key': bill.monthKey,
-        'comment': 'Обязательный платёж: ${bill.title} ($monthLabel)$noteSuffix',
+        'comment':
+            'Обязательный платёж$partTag: ${bill.title} ($monthLabel)$noteSuffix',
         'created_by_phone': actorPhone,
         'created_by_name': actorName,
         'created_at': FieldValue.serverTimestamp(),
       });
-
-      tx.update(billRef, {
-        'status': SafeMonthlyBillStatus.paidCash,
-        'paid_amount': safeAmount,
-        'paid_at': FieldValue.serverTimestamp(),
-        'paid_by_phone': actorPhone,
-        'paid_by_name': actorName,
-        'cash_operation_id': opRef.id,
-        'updated_at': FieldValue.serverTimestamp(),
-      });
-    } else {
-      tx.update(billRef, {
-        'status': SafeMonthlyBillStatus.paidNonCash,
-        'paid_amount': safeAmount,
-        'paid_at': FieldValue.serverTimestamp(),
-        'paid_by_phone': actorPhone,
-        'paid_by_name': actorName,
-        'updated_at': FieldValue.serverTimestamp(),
-      });
     }
+
+    String nextStatus = SafeMonthlyBillStatus.unpaid;
+    if (isFullyPaid) {
+      bool anyCash = false;
+      bool anyNonCash = false;
+      for (final item in updatedPayments) {
+        if (item is Map) {
+          if ((item['method'] ?? '').toString() == 'cash') {
+            anyCash = true;
+          } else {
+            anyNonCash = true;
+          }
+        }
+      }
+      if (anyCash && !anyNonCash) {
+        nextStatus = SafeMonthlyBillStatus.paidCash;
+      } else if (anyNonCash && !anyCash) {
+        nextStatus = SafeMonthlyBillStatus.paidNonCash;
+      } else {
+        nextStatus = payWithSafeCash
+            ? SafeMonthlyBillStatus.paidCash
+            : SafeMonthlyBillStatus.paidNonCash;
+      }
+    }
+
+    tx.update(billRef, {
+      'status': nextStatus,
+      'paid_amount': newPaid,
+      'payments': updatedPayments,
+      if (isFullyPaid) 'paid_at': FieldValue.serverTimestamp(),
+      'last_payment_at': FieldValue.serverTimestamp(),
+      'paid_by_phone': actorPhone,
+      'paid_by_name': actorName,
+      if (opRef != null) 'cash_operation_id': opRef.id,
+      'updated_at': FieldValue.serverTimestamp(),
+    });
   });
 
-  // После оплаты прошлого месяца в дни 1..5 может потребоваться создать текущий месяц
-  await syncSafeMonthlyBills(db: db);
+  // После полного закрытия прошлого месяца в дни 1..5 может потребоваться создать текущий месяц
+  if (becameFullyPaid) {
+    await syncSafeMonthlyBills(db: db);
+  }
+  return becameFullyPaid;
 }

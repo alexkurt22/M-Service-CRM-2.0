@@ -12,6 +12,7 @@ import '../utils/debt_helper.dart';
 import '../utils/loyalty_helper.dart';
 import '../utils/map_url_helper.dart';
 import '../widgets/responsive_layout.dart';
+import 'map_picker_screen.dart';
 import 'order_details_screen.dart';
 import 'private_chat_screen.dart';
 
@@ -261,6 +262,42 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
                         labelText: 'Ссылка Google Карт / координаты',
                         hintText: 'https://maps.app.goo.gl/... или 37.95, 58.38',
                         prefixIcon: Icon(Icons.map_outlined),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: c.accentText,
+                          side: BorderSide(color: c.accent.withOpacity(0.6)),
+                        ),
+                        onPressed: isSaving
+                            ? null
+                            : () async {
+                                final pickedUrl = await Navigator.push<String>(
+                                  ctx,
+                                  MaterialPageRoute(
+                                    builder: (_) => MapPickerScreen(
+                                      initialMapUrl: mapCtrl.text.trim(),
+                                    ),
+                                  ),
+                                );
+                                if (pickedUrl != null &&
+                                    pickedUrl.trim().isNotEmpty) {
+                                  setDlgState(() {
+                                    mapCtrl.text = pickedUrl.trim();
+                                  });
+                                }
+                              },
+                        icon: const Icon(
+                          Icons.add_location_alt_outlined,
+                          size: 18,
+                        ),
+                        label: const Text(
+                          'Выбрать на карте',
+                          style: TextStyle(fontWeight: FontWeight.w600),
+                        ),
                       ),
                     ),
                   ],

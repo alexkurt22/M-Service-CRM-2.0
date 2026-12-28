@@ -6,6 +6,7 @@ import '../theme/app_theme.dart';
 import '../utils/cash_wallet_helper.dart';
 import '../utils/debt_helper.dart';
 import '../widgets/responsive_layout.dart';
+import 'general_cash_screen.dart';
 
 class SafeScreen extends StatefulWidget {
   const SafeScreen({super.key});
@@ -26,15 +27,13 @@ class _SafeScreenState extends State<SafeScreen> {
   bool _isPaidBillsExpanded = false;
   bool _didSyncBills = false;
 
-  static const List<String> _expenseCategories = [
-    'Запчасти',
-    'Топливо / проезд',
-    'Расходники',
-    'Хознужды',
-    'Другое',
-  ];
+  // Ленивая история операций Сейфа (по умолчанию скрыта и НЕ подписывается на Firestore)
+  bool _isHistoryVisible = false;
+  Stream<QuerySnapshot<Map<String, dynamic>>>? _safeHistoryStream;
+  DateTimeRange? _historyDateRange;
+  String _historyTypeFilter = 'all'; // 'all' | 'income' | 'expense'
 
-  // Все стримы строго в initState() (0 новых составных индексов Firestore)
+  // Все основные стримы строго в initState() (0 новых составных индексов Firestore)
   late final Stream<DocumentSnapshot<Map<String, dynamic>>> _walletsStream;
   late final Stream<DocumentSnapshot<Map<String, dynamic>>> _safeConfigStream;
   late final Stream<QuerySnapshot<Map<String, dynamic>>> _refundablesStream;
@@ -117,14 +116,209 @@ class _SafeScreenState extends State<SafeScreen> {
     return e.toString().replaceFirst('Exception: ', '');
   }
 
+  // ==================== ПИКЕР ЗАКАЗА ДЛЯ ПРИВЯЗКИ ВОЗВРАТНОГО РАСХОДА ====================
+  Future<Map<String, String>?> _showOrderLinkPickerDialog() async {
+    final searchCtrl = TextEditingController();
+    final ordersFuture = FirebaseFirestore.instance.collection('orders').get();
+    Map<String, String>? picked;
+
+    await showDialog(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: StatefulBuilder(
+          builder: (dCtx, setDlgState) {
+            final c = dCtx.appColors;
+            final query = searchCtrl.text.trim().toLowerCase();
+
+            return AlertDialog(
+              title: Row(
+                children: [
+                  Icon(Icons.link_rounded, color: c.accentText),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Привязать к заказу',
+                      style: AppTheme.displayStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w700,
+                        color: c.textPrimary,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              content: SizedBox(
+                width: 460,
+                height: 420,
+                child: Column(
+                  children: [
+                    TextField(
+                      controller: searchCtrl,
+                      style: TextStyle(color: c.textPrimary),
+                      onChanged: (_) => setDlgState(() {}),
+                      decoration: InputDecoration(
+                        hintText: 'Поиск по MS-..., имени или телефону...',
+                        prefixIcon: const Icon(Icons.search_rounded),
+                        suffixIcon: query.isNotEmpty
+                            ? IconButton(
+                                icon: const Icon(Icons.close_rounded, size: 18),
+                                onPressed: () => setDlgState(() {
+                                  searchCtrl.clear();
+                                }),
+                              )
+                            : null,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Expanded(
+                      child: FutureBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                        future: ordersFuture,
+                        builder: (context, snap) {
+                          if (snap.connectionState == ConnectionState.waiting) {
+                            return Center(
+                              child:
+                                  CircularProgressIndicator(color: c.accent),
+                            );
+                          }
+                          final allDocs = (snap.data?.docs ?? const []).toList()
+                            ..sort((a, b) {
+                              final aTs = a.data()['created_at'] as Timestamp?;
+                              final bTs = b.data()['created_at'] as Timestamp?;
+                              if (aTs == null && bTs == null) return 0;
+                              if (aTs == null) return 1;
+                              if (bTs == null) return -1;
+                              return bTs.compareTo(aTs);
+                            });
+
+                          final filtered = allDocs.where((doc) {
+                            final d = doc.data();
+                            if (d['is_just_delayed'] == true) return false;
+                            if (d['status'] == 'canceled') return false;
+                            if (query.isEmpty) return true;
+                            final docNum =
+                                (d['doc_number'] ?? '').toString().toLowerCase();
+                            final orderNum = (d['order_number'] ?? '')
+                                .toString()
+                                .toLowerCase();
+                            final client = (d['client_name'] ?? '')
+                                .toString()
+                                .toLowerCase();
+                            final phone =
+                                (d['phone'] ?? '').toString().toLowerCase();
+                            final problem =
+                                (d['problem'] ?? '').toString().toLowerCase();
+                            return docNum.contains(query) ||
+                                orderNum.contains(query) ||
+                                client.contains(query) ||
+                                phone.contains(query) ||
+                                problem.contains(query) ||
+                                doc.id.toLowerCase().contains(query);
+                          }).take(50).toList();
+
+                          if (filtered.isEmpty) {
+                            return Center(
+                              child: Text(
+                                'Заказы не найдены',
+                                style: TextStyle(color: c.textSecondary),
+                              ),
+                            );
+                          }
+
+                          return ListView.separated(
+                            itemCount: filtered.length,
+                            separatorBuilder: (_, __) =>
+                                Divider(height: 1, color: c.border),
+                            itemBuilder: (context, idx) {
+                              final doc = filtered[idx];
+                              final d = doc.data();
+                              final rawDocNum =
+                                  (d['doc_number'] ?? '').toString().trim();
+                              final shortId = doc.id.length > 6
+                                  ? '#${doc.id.substring(0, 6).toUpperCase()}'
+                                  : '#${doc.id.toUpperCase()}';
+                              final numberLabel =
+                                  rawDocNum.isNotEmpty ? rawDocNum : shortId;
+                              final clientName =
+                                  (d['client_name'] ?? 'Клиент')
+                                      .toString()
+                                      .trim();
+                              final phone =
+                                  (d['phone'] ?? '').toString().trim();
+                              final problem =
+                                  (d['problem'] ?? d['device_type'] ?? '')
+                                      .toString()
+                                      .trim();
+
+                              return ListTile(
+                                dense: true,
+                                contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 2,
+                                ),
+                                title: Text(
+                                  '$numberLabel • $clientName',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    color: c.textPrimary,
+                                  ),
+                                ),
+                                subtitle: Text(
+                                  [phone, problem]
+                                      .where((s) => s.isNotEmpty)
+                                      .join(' • '),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: c.textSecondary,
+                                  ),
+                                ),
+                                onTap: () {
+                                  picked = {
+                                    'id': doc.id,
+                                    'number': numberLabel,
+                                    'client': clientName,
+                                  };
+                                  Navigator.pop(ctx);
+                                },
+                              );
+                            },
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child:
+                      Text('Отмена', style: TextStyle(color: c.textSecondary)),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+
+    searchCtrl.dispose();
+    return picked;
+  }
+
   // ==================== ДИАЛОГ: РАСХОД ИЗ СЕЙФА ====================
   Future<void> _showSafeExpenseDialog(CashWalletsState wallets) async {
     if (!_canManageSafe) return;
 
     final amountCtrl = TextEditingController();
     final commentCtrl = TextEditingController();
-    String selectedCategory = _expenseCategories.first;
     bool isRefundable = false;
+    String? linkedOrderId;
+    String? linkedOrderNumber;
+    String? linkedOrderClient;
     bool isSaving = false;
     String? errorText;
 
@@ -191,7 +385,7 @@ class _SafeScreenState extends State<SafeScreen> {
                           children: [
                             Expanded(
                               child: Text(
-                                'Физически в сейфе: ${formatCashAmount(availableSafe)} TMT',
+                                'Оборотные средства: ${formatCashAmount(availableSafe)} TMT',
                                 style: TextStyle(
                                   fontSize: 13,
                                   fontWeight: FontWeight.w700,
@@ -245,31 +439,6 @@ class _SafeScreenState extends State<SafeScreen> {
                         ),
                       ),
                       const SizedBox(height: 12),
-                      DropdownButtonFormField<String>(
-                        value: selectedCategory,
-                        dropdownColor: c.surface,
-                        style: TextStyle(color: c.textPrimary),
-                        decoration: const InputDecoration(
-                          labelText: 'Категория / нужды',
-                          prefixIcon: Icon(Icons.category_outlined),
-                        ),
-                        items: _expenseCategories
-                            .map(
-                              (cat) => DropdownMenuItem<String>(
-                                value: cat,
-                                child: Text(cat),
-                              ),
-                            )
-                            .toList(),
-                        onChanged: isSaving
-                            ? null
-                            : (val) {
-                                if (val != null) {
-                                  setDlgState(() => selectedCategory = val);
-                                }
-                              },
-                      ),
-                      const SizedBox(height: 12),
                       Container(
                         decoration: BoxDecoration(
                           color: isRefundable
@@ -299,7 +468,7 @@ class _SafeScreenState extends State<SafeScreen> {
                             ),
                           ),
                           subtitle: Text(
-                            'Спишется из физического Сейфа и попадёт в «Ожидают возврата» (Конверты не уменьшаются).',
+                            'Спишется из оборотных средств и попадёт в «Ожидают возврата».',
                             style: TextStyle(
                               fontSize: 11.5,
                               color: c.textSecondary,
@@ -307,10 +476,103 @@ class _SafeScreenState extends State<SafeScreen> {
                           ),
                           onChanged: isSaving
                               ? null
-                              : (val) =>
-                                  setDlgState(() => isRefundable = val == true),
+                              : (val) => setDlgState(() {
+                                    isRefundable = val == true;
+                                    if (!isRefundable) {
+                                      linkedOrderId = null;
+                                      linkedOrderNumber = null;
+                                      linkedOrderClient = null;
+                                    }
+                                  }),
                         ),
                       ),
+                      if (isRefundable) ...[
+                        const SizedBox(height: 12),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(10),
+                          onTap: isSaving
+                              ? null
+                              : () async {
+                                  final sel =
+                                      await _showOrderLinkPickerDialog();
+                                  if (sel != null) {
+                                    setDlgState(() {
+                                      linkedOrderId = sel['id'];
+                                      linkedOrderNumber = sel['number'];
+                                      linkedOrderClient = sel['client'];
+                                    });
+                                  }
+                                },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 11,
+                            ),
+                            decoration: BoxDecoration(
+                              color: linkedOrderId != null
+                                  ? c.accent.withOpacity(0.08)
+                                  : c.surfaceSubtle,
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                color: linkedOrderId != null
+                                    ? c.accent
+                                    : c.border,
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  Icons.link_rounded,
+                                  size: 18,
+                                  color: linkedOrderId != null
+                                      ? c.accentText
+                                      : c.textSecondary,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    linkedOrderId != null
+                                        ? 'Заказ: $linkedOrderNumber${(linkedOrderClient ?? '').isNotEmpty ? ' • $linkedOrderClient' : ''}'
+                                        : 'Привязать к заказу (необязательно)',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: linkedOrderId != null
+                                          ? FontWeight.w700
+                                          : FontWeight.w500,
+                                      color: linkedOrderId != null
+                                          ? c.accentText
+                                          : c.textSecondary,
+                                    ),
+                                  ),
+                                ),
+                                if (linkedOrderId != null)
+                                  GestureDetector(
+                                    onTap: isSaving
+                                        ? null
+                                        : () => setDlgState(() {
+                                              linkedOrderId = null;
+                                              linkedOrderNumber = null;
+                                              linkedOrderClient = null;
+                                            }),
+                                    child: Icon(
+                                      Icons.close_rounded,
+                                      size: 18,
+                                      color: c.danger,
+                                    ),
+                                  )
+                                else
+                                  Icon(
+                                    Icons.search_rounded,
+                                    size: 18,
+                                    color: c.textSecondary,
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: 12),
                       TextField(
                         controller: commentCtrl,
@@ -324,14 +586,14 @@ class _SafeScreenState extends State<SafeScreen> {
                           }
                         },
                         decoration: const InputDecoration(
-                          labelText: 'Комментарий (подробности) *',
+                          labelText: 'Комментарий / Подробности *',
                           prefixIcon: Icon(Icons.edit_note_rounded),
                         ),
                       ),
                       if (isZero && errorText == null) ...[
                         const SizedBox(height: 10),
                         Text(
-                          'Недостаточно средств: физически в Сейфе 0 TMT',
+                          'Недостаточно средств: в оборотных средствах 0 TMT',
                           style: TextStyle(
                             color: c.danger,
                             fontSize: 12.5,
@@ -392,15 +654,15 @@ class _SafeScreenState extends State<SafeScreen> {
                           });
 
                           try {
-                            final String fullComment =
-                                '$selectedCategory: $comment';
                             if (isRefundable) {
                               await recordSafeRefundableExpense(
                                 db: FirebaseFirestore.instance,
                                 amount: amount,
-                                comment: fullComment,
+                                comment: comment,
                                 staffPhone: _myPhone,
                                 staffName: _myName,
+                                linkedOrderId: linkedOrderId,
+                                linkedOrderNumber: linkedOrderNumber,
                               );
                             } else {
                               await recordManualCashOperation(
@@ -408,7 +670,7 @@ class _SafeScreenState extends State<SafeScreen> {
                                 isIncome: false,
                                 wallet: CashWalletType.safeCash,
                                 amount: amount,
-                                comment: fullComment,
+                                comment: comment,
                                 staffPhone: _myPhone,
                                 staffName: _myName,
                               );
@@ -599,7 +861,7 @@ class _SafeScreenState extends State<SafeScreen> {
                         title: 'Напрямую в Сейф',
                         subtitle:
                             'Возврат поставщика / на руки мимо Общей кассы — просто пополнит Сейф',
-                        icon: Icons.savings_outlined,
+                        icon: Icons.account_balance_outlined,
                         accent: c.accentText,
                         onTap: isSaving
                             ? null
@@ -824,7 +1086,7 @@ class _SafeScreenState extends State<SafeScreen> {
                           errorText: isOver
                               ? 'Недостаточно нераспределённых средств (доступно ${formatCashAmount(available)} TMT)'
                               : null,
-                          prefixIcon: const Icon(Icons.savings_outlined),
+                          prefixIcon: const Icon(Icons.account_balance_outlined),
                         ),
                       ),
                       if (errorText != null) ...[
@@ -1270,8 +1532,11 @@ class _SafeScreenState extends State<SafeScreen> {
     required SafeMonthlyBill bill,
     required CashWalletsState wallets,
   }) async {
+    final double remaining = bill.remainingAmount > 0.009
+        ? bill.remainingAmount
+        : bill.amount;
     final amountCtrl = TextEditingController(
-      text: formatCashAmount(bill.amount),
+      text: formatCashAmount(remaining),
     );
     final commentCtrl = TextEditingController();
     bool payWithSafeCash = true;
@@ -1293,6 +1558,8 @@ class _SafeScreenState extends State<SafeScreen> {
             final bool overSafe =
                 payWithSafeCash && entered > safeAvail + 0.009;
             final bool safeZero = payWithSafeCash && safeAvail <= 0.009;
+            final bool isPartialEntry =
+                entered > 0.009 && entered < remaining - 0.009;
 
             return AlertDialog(
               title: Row(
@@ -1338,10 +1605,17 @@ class _SafeScreenState extends State<SafeScreen> {
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              '$monthLabel • по плану ${formatCashAmount(bill.amount)} TMT',
+                              bill.isPartiallyPaid
+                                  ? '$monthLabel • Осталось ${formatCashAmount(remaining)} из ${formatCashAmount(bill.amount)} TMT (внесено ${formatCashAmount(bill.paidTotal)} TMT)'
+                                  : '$monthLabel • к оплате ${formatCashAmount(bill.amount)} TMT',
                               style: TextStyle(
                                 fontSize: 12,
-                                color: c.textSecondary,
+                                color: bill.isPartiallyPaid
+                                    ? c.warning
+                                    : c.textSecondary,
+                                fontWeight: bill.isPartiallyPaid
+                                    ? FontWeight.w600
+                                    : FontWeight.w400,
                               ),
                             ),
                           ],
@@ -1357,9 +1631,12 @@ class _SafeScreenState extends State<SafeScreen> {
                         style: TextStyle(color: c.textPrimary),
                         onChanged: (_) => setDlgState(() => errorText = null),
                         decoration: InputDecoration(
-                          labelText: 'Фактическая сумма оплаты (TMT) *',
+                          labelText: 'Сумма взноса (TMT) *',
+                          helperText: isPartialEntry
+                              ? 'Частичная оплата: останется ${formatCashAmount(roundCashAmount(remaining - entered))} TMT'
+                              : 'Можно оплатить полностью или частично',
                           errorText: overSafe
-                              ? 'Физически в Сейфе доступно только ${formatCashAmount(safeAvail)} TMT'
+                              ? 'В оборотных средствах доступно только ${formatCashAmount(safeAvail)} TMT'
                               : null,
                           prefixIcon: const Icon(Icons.payments_outlined),
                         ),
@@ -1378,8 +1655,8 @@ class _SafeScreenState extends State<SafeScreen> {
                         selected: payWithSafeCash,
                         title: 'Наличными из Сейфа',
                         subtitle:
-                            'Физически в Сейфе: ${formatCashAmount(safeAvail)} TMT — спишется из Сейфа и запишется в историю',
-                        icon: Icons.savings_outlined,
+                            'Оборотные средства: ${formatCashAmount(safeAvail)} TMT — спишется ровно внесённая сумма',
+                        icon: Icons.account_balance_outlined,
                         accent: c.warning,
                         onTap: isSaving
                             ? null
@@ -1393,7 +1670,7 @@ class _SafeScreenState extends State<SafeScreen> {
                         selected: !payWithSafeCash,
                         title: 'Перечислением / Картой',
                         subtitle:
-                            'Наличные в Сейфе НЕ трогает — просто закроет обязательство месяца',
+                            'Наличные в Сейфе НЕ трогает — уменьшит остаток платежа',
                         icon: Icons.credit_card_outlined,
                         accent: c.success,
                         onTap: isSaving
@@ -1416,7 +1693,7 @@ class _SafeScreenState extends State<SafeScreen> {
                       if (safeZero && errorText == null) ...[
                         const SizedBox(height: 10),
                         Text(
-                          'Физически в Сейфе 0 TMT — выберите оплату «Перечислением / Картой» или пополните Сейф.',
+                          'В оборотных средствах 0 TMT — выберите «Перечислением / Картой» или пополните Сейф.',
                           style: TextStyle(
                             color: c.danger,
                             fontSize: 12,
@@ -1464,7 +1741,8 @@ class _SafeScreenState extends State<SafeScreen> {
                             isSaving = true;
                           });
                           try {
-                            await paySafeMonthlyBill(
+                            final bool becameFullyPaid =
+                                await paySafeMonthlyBill(
                               db: FirebaseFirestore.instance,
                               billId: bill.id,
                               actualAmount: amt,
@@ -1473,14 +1751,18 @@ class _SafeScreenState extends State<SafeScreen> {
                               staffPhone: _myPhone,
                               staffName: _myName,
                             );
+                            final double remAfter =
+                                roundCashAmount(remaining - amt);
                             if (ctx.mounted) Navigator.pop(ctx);
                             if (mounted) {
                               ScaffoldMessenger.of(context).showSnackBar(
                                 SnackBar(
                                   content: Text(
-                                    payWithSafeCash
-                                        ? 'Оплачено из Сейфа: ${bill.title} (${formatCashAmount(amt)} TMT)'
-                                        : 'Отмечено как оплаченное безналом: ${bill.title} (${formatCashAmount(amt)} TMT)',
+                                    becameFullyPaid
+                                        ? (payWithSafeCash
+                                            ? 'Платёж «${bill.title}» полностью оплачен из Сейфа (${formatCashAmount(amt)} TMT)'
+                                            : 'Платёж «${bill.title}» полностью закрыт безналом (${formatCashAmount(amt)} TMT)')
+                                        : 'Внесено ${formatCashAmount(amt)} TMT по «${bill.title}». Осталось: ${formatCashAmount(remAfter > 0 ? remAfter : 0.0)} TMT',
                                   ),
                                   backgroundColor: Colors.green,
                                 ),
@@ -1624,39 +1906,29 @@ class _SafeScreenState extends State<SafeScreen> {
                     borderRadius: BorderRadius.circular(10),
                   ),
                   child: Icon(
-                    Icons.savings_outlined,
+                    Icons.account_balance_outlined,
                     color: c.accentText,
                     size: 22,
                   ),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Умный Сейф',
-                        style: AppTheme.displayStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w800,
-                          color: c.textPrimary,
-                        ),
-                      ),
-                      Text(
-                        'Живые средства, возвраты и обязательства месяца',
-                        style: TextStyle(fontSize: 12, color: c.textSecondary),
-                      ),
-                    ],
+                  child: Text(
+                    'Сейф',
+                    style: AppTheme.displayStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w800,
+                      color: c.textPrimary,
+                    ),
                   ),
                 ),
               ],
             ),
             const SizedBox(height: 16),
 
-            // 1. Физически в сейфе
+            // 1. Оборотные средства
             _buildSummaryRow(
-              label: 'Физически в сейфе',
-              subtitle: 'реальные купюры в сейфе прямо сейчас',
+              label: 'Оборотные средства',
               value: '${formatCashAmount(physicalSafe)} TMT',
               valueColor: c.textPrimary,
               valueSize: 16.5,
@@ -1666,14 +1938,13 @@ class _SafeScreenState extends State<SafeScreen> {
             // 2. Ожидают возврата
             _buildSummaryRow(
               label: 'Ожидают возврата',
-              subtitle: 'остаток открытых возвратных расходов',
               value: '${formatCashAmount(pendingRefunds)} TMT',
               valueColor: pendingRefunds > 0.009 ? c.warning : c.textSecondary,
               valueSize: 16.5,
             ),
             const SizedBox(height: 12),
 
-            // 3. Всего средств сейфа
+            // 3. Общий остаток средств
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               decoration: BoxDecoration(
@@ -1685,7 +1956,7 @@ class _SafeScreenState extends State<SafeScreen> {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text(
-                    'Всего средств сейфа',
+                    'Общий остаток средств',
                     style: TextStyle(
                       fontSize: 14.5,
                       fontWeight: FontWeight.w800,
@@ -1706,11 +1977,9 @@ class _SafeScreenState extends State<SafeScreen> {
 
             Divider(height: 24, color: c.border),
 
-            // 5. Обязательства месяца
+            // 4. Обязательства месяца
             _buildSummaryRow(
               label: 'Обязательства месяца',
-              subtitle:
-                  'Конверты: ${formatCashAmount(envelopesSum)} TMT  +  Платежи: ${formatCashAmount(unpaidBillsSum)} TMT',
               value: '${formatCashAmount(obligations)} TMT',
               valueColor: c.textPrimary,
               valueSize: 17.5,
@@ -1872,6 +2141,28 @@ class _SafeScreenState extends State<SafeScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
+                        if (item.linkedOrderNumber != null &&
+                            item.linkedOrderNumber!.isNotEmpty) ...[
+                          Container(
+                            margin: const EdgeInsets.only(bottom: 4),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: c.accent.withOpacity(0.12),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              'Заказ ${item.linkedOrderNumber}',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: c.accentText,
+                              ),
+                            ),
+                          ),
+                        ],
                         Text(
                           item.comment.isNotEmpty
                               ? item.comment
@@ -2178,8 +2469,9 @@ class _SafeScreenState extends State<SafeScreen> {
 
     double unpaidTotal = 0.0;
     for (final b in unpaidBills) {
-      unpaidTotal += b.amount;
+      unpaidTotal += b.remainingAmount;
     }
+    unpaidTotal = roundCashAmount(unpaidTotal);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2282,15 +2574,36 @@ class _SafeScreenState extends State<SafeScreen> {
                             crossAxisAlignment: WrapCrossAlignment.center,
                             children: [
                               Text(
-                                '${formatCashAmount(bill.amount)} TMT',
+                                bill.isPartiallyPaid
+                                    ? 'Осталось ${formatCashAmount(bill.remainingAmount)} из ${formatCashAmount(bill.amount)} TMT'
+                                    : '${formatCashAmount(bill.amount)} TMT',
                                 style: AppTheme.displayStyle(
-                                  fontSize: 16,
+                                  fontSize: bill.isPartiallyPaid ? 14.5 : 16,
                                   fontWeight: FontWeight.w800,
-                                  color: isPastMonth
+                                  color: (isPastMonth || bill.isPartiallyPaid)
                                       ? c.warning
                                       : c.textPrimary,
                                 ),
                               ),
+                              if (bill.isPartiallyPaid)
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 7,
+                                    vertical: 2,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: c.success.withOpacity(0.12),
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: Text(
+                                    'Внесено: ${formatCashAmount(bill.paidTotal)} TMT',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                      color: c.success,
+                                    ),
+                                  ),
+                                ),
                               if (isPastMonth)
                                 Container(
                                   padding: const EdgeInsets.symmetric(
@@ -2400,9 +2713,11 @@ class _SafeScreenState extends State<SafeScreen> {
                         ? DateFormat('dd.MM.yyyy HH:mm')
                             .format(bill.paidAt!.toDate())
                         : '';
-                    final String methodLabel = bill.isPaidCash
-                        ? 'Наличные из Сейфа'
-                        : 'Перечисление / Карта';
+                    final String methodLabel = bill.isMixedPayment
+                        ? 'Смешанная (Нал: ${formatCashAmount(bill.paidCashTotal)} • Безнал: ${formatCashAmount(bill.paidNonCashTotal)})'
+                        : (bill.isPaidCash
+                            ? 'Наличные из Сейфа'
+                            : 'Перечисление / Карта');
 
                     return Padding(
                       padding: const EdgeInsets.symmetric(
@@ -2413,7 +2728,7 @@ class _SafeScreenState extends State<SafeScreen> {
                         children: [
                           Icon(
                             bill.isPaidCash
-                                ? Icons.savings_outlined
+                                ? Icons.account_balance_outlined
                                 : Icons.credit_card_outlined,
                             size: 18,
                             color: c.success,
@@ -2461,6 +2776,434 @@ class _SafeScreenState extends State<SafeScreen> {
           ),
         ],
       ],
+    );
+  }
+
+  // ==================== ЛЕНИВАЯ ИСТОРИЯ ОПЕРАЦИЙ СЕЙФА ====================
+  bool get _hasActiveSafeHistoryFilter =>
+      _historyDateRange != null || _historyTypeFilter != 'all';
+
+  String _buildSafeHistoryFilterSummary() {
+    final parts = <String>[];
+    if (_historyTypeFilter == 'income') {
+      parts.add('Приходы');
+    } else if (_historyTypeFilter == 'expense') {
+      parts.add('Расходы');
+    }
+    if (_historyDateRange != null) {
+      parts.add(
+        '${DateFormat('dd.MM.yy').format(_historyDateRange!.start)}–${DateFormat('dd.MM.yy').format(_historyDateRange!.end)}',
+      );
+    }
+    return parts.isEmpty ? 'Все операции Сейфа' : parts.join(' • ');
+  }
+
+  void _toggleSafeHistory() {
+    setState(() {
+      if (_isHistoryVisible) {
+        _isHistoryVisible = false;
+        _safeHistoryStream = null;
+      } else {
+        _safeHistoryStream =
+            cashOperationsColRef(FirebaseFirestore.instance).snapshots();
+        _isHistoryVisible = true;
+      }
+    });
+  }
+
+  Future<void> _showSafeHistoryFilterSheet() async {
+    String draftType = _historyTypeFilter;
+    DateTimeRange? draftRange = _historyDateRange;
+
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (sheetCtx, setSheetState) {
+          final c = sheetCtx.appColors;
+
+          Widget buildOption(String label, String key) {
+            final selected = draftType == key;
+            return InkWell(
+              borderRadius: BorderRadius.circular(10),
+              onTap: () => setSheetState(() => draftType = key),
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                margin: const EdgeInsets.only(bottom: 6),
+                decoration: BoxDecoration(
+                  color: selected
+                      ? c.accent.withOpacity(0.10)
+                      : c.surfaceSubtle,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: selected ? c.accent : c.border,
+                    width: selected ? 1.4 : 1.0,
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      selected
+                          ? Icons.check_box_rounded
+                          : Icons.check_box_outline_blank_rounded,
+                      size: 20,
+                      color: selected ? c.accent : c.textSecondary,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        label,
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight:
+                              selected ? FontWeight.w700 : FontWeight.w500,
+                          color: c.textPrimary,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          }
+
+          return SafeArea(
+            top: false,
+            child: Padding(
+              padding: EdgeInsets.only(
+                left: 16,
+                right: 16,
+                top: 14,
+                bottom: MediaQuery.of(ctx).viewInsets.bottom + 18,
+              ),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 44,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: c.border,
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    Row(
+                      children: [
+                        Icon(Icons.filter_list_rounded, color: c.accentText),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Фильтр истории Сейфа',
+                            style: AppTheme.displayStyle(
+                              fontSize: 17,
+                              fontWeight: FontWeight.w700,
+                              color: c.textPrimary,
+                            ),
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: () => setSheetState(() {
+                            draftType = 'all';
+                            draftRange = null;
+                          }),
+                          child: Text(
+                            'Сбросить',
+                            style: TextStyle(color: c.danger),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      'ПЕРИОД',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.8,
+                        color: c.textSecondary,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              alignment: Alignment.centerLeft,
+                              foregroundColor: draftRange != null
+                                  ? c.accentText
+                                  : c.textPrimary,
+                              backgroundColor: draftRange != null
+                                  ? c.accent.withOpacity(0.08)
+                                  : c.surface,
+                              side: BorderSide(
+                                color:
+                                    draftRange != null ? c.accent : c.border,
+                              ),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 11,
+                              ),
+                            ),
+                            onPressed: () async {
+                              final now = DateTime.now();
+                              final picked = await showDateRangePicker(
+                                context: sheetCtx,
+                                firstDate: DateTime(2020, 1, 1),
+                                lastDate: DateTime(now.year + 1, 12, 31),
+                                initialDateRange: draftRange,
+                                helpText: 'Выберите период',
+                                cancelText: 'Отмена',
+                                confirmText: 'Применить',
+                                saveText: 'Применить',
+                              );
+                              if (picked != null) {
+                                setSheetState(() {
+                                  draftRange = DateTimeRange(
+                                    start: DateTime(
+                                      picked.start.year,
+                                      picked.start.month,
+                                      picked.start.day,
+                                    ),
+                                    end: DateTime(
+                                      picked.end.year,
+                                      picked.end.month,
+                                      picked.end.day,
+                                    ),
+                                  );
+                                });
+                              }
+                            },
+                            icon: const Icon(Icons.date_range_rounded, size: 18),
+                            label: Text(
+                              draftRange != null
+                                  ? '${DateFormat('dd.MM.yyyy').format(draftRange!.start)} — ${DateFormat('dd.MM.yyyy').format(draftRange!.end)}'
+                                  : 'С даты — По дату',
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ),
+                        if (draftRange != null) ...[
+                          const SizedBox(width: 8),
+                          IconButton(
+                            tooltip: 'Сбросить даты',
+                            onPressed: () =>
+                                setSheetState(() => draftRange = null),
+                            icon: Icon(Icons.close_rounded, color: c.danger),
+                          ),
+                        ],
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    Text(
+                      'ТИП ОПЕРАЦИЙ',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.8,
+                        color: c.textSecondary,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    buildOption('Все', 'all'),
+                    buildOption('Приходы', 'income'),
+                    buildOption('Расходы', 'expense'),
+                    const SizedBox(height: 14),
+                    ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: c.accent,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 13),
+                      ),
+                      onPressed: () {
+                        setState(() {
+                          _historyTypeFilter = draftType;
+                          _historyDateRange = draftRange;
+                        });
+                        Navigator.pop(ctx);
+                      },
+                      icon: const Icon(Icons.check_rounded, size: 19),
+                      label: const Text(
+                        'Сформировать',
+                        style: TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildSafeHistorySection() {
+    if (!_isHistoryVisible || _safeHistoryStream == null) {
+      return const SizedBox.shrink();
+    }
+    final c = context.appColors;
+
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: _safeHistoryStream,
+      builder: (context, snap) {
+        if (snap.connectionState == ConnectionState.waiting && !snap.hasData) {
+          return Padding(
+            padding: const EdgeInsets.symmetric(vertical: 24),
+            child: Center(child: CircularProgressIndicator(color: c.accent)),
+          );
+        }
+
+        final sortedSafeOps = (snap.data?.docs ?? const [])
+            .map((d) => d.data())
+            .where((op) =>
+                (op['wallet'] ?? '').toString() == CashWalletType.safeCash)
+            .where((op) {
+              if (_historyDateRange != null) {
+                final ts = op['created_at'] as Timestamp?;
+                final dt = ts != null ? ts.toDate() : DateTime.now();
+                final day = DateTime(dt.year, dt.month, dt.day);
+                final start = DateTime(
+                  _historyDateRange!.start.year,
+                  _historyDateRange!.start.month,
+                  _historyDateRange!.start.day,
+                );
+                final end = DateTime(
+                  _historyDateRange!.end.year,
+                  _historyDateRange!.end.month,
+                  _historyDateRange!.end.day,
+                );
+                if (day.isBefore(start) || day.isAfter(end)) return false;
+              }
+              if (_historyTypeFilter == 'income') {
+                final delta = roundCashAmount(parseOrderAmount(op['delta']));
+                final dir = (op['direction'] ?? '').toString();
+                return delta > 0.009 || (delta == 0 && dir == 'in');
+              }
+              if (_historyTypeFilter == 'expense') {
+                final delta = roundCashAmount(parseOrderAmount(op['delta']));
+                final dir = (op['direction'] ?? '').toString();
+                return delta < -0.009 || (delta == 0 && dir == 'out');
+              }
+              return true;
+            })
+            .toList()
+          ..sort((a, b) {
+            final aTs = a['created_at'] as Timestamp?;
+            final bTs = b['created_at'] as Timestamp?;
+            if (aTs == null && bTs == null) return 0;
+            if (aTs == null) return -1;
+            if (bTs == null) return 1;
+            return bTs.compareTo(aTs);
+          });
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const SizedBox(height: 18),
+            Text(
+              'ИСТОРИЯ СЕЙФА (${sortedSafeOps.length})',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 0.9,
+                color: c.textSecondary,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: _hasActiveSafeHistoryFilter
+                        ? Colors.white
+                        : c.accentText,
+                    backgroundColor: _hasActiveSafeHistoryFilter
+                        ? c.accent
+                        : c.surface,
+                    side: BorderSide(
+                      color: _hasActiveSafeHistoryFilter
+                          ? c.accent
+                          : c.accent.withOpacity(0.55),
+                    ),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                  ),
+                  onPressed: _showSafeHistoryFilterSheet,
+                  icon: const Icon(Icons.filter_list_rounded, size: 18),
+                  label: const Text(
+                    'Фильтр',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    _buildSafeHistoryFilterSummary(),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: _hasActiveSafeHistoryFilter
+                          ? FontWeight.w700
+                          : FontWeight.w500,
+                      color: _hasActiveSafeHistoryFilter
+                          ? c.accentText
+                          : c.textSecondary,
+                    ),
+                  ),
+                ),
+                if (_hasActiveSafeHistoryFilter)
+                  IconButton(
+                    tooltip: 'Сбросить фильтр',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () => setState(() {
+                      _historyTypeFilter = 'all';
+                      _historyDateRange = null;
+                    }),
+                    icon: Icon(Icons.close_rounded, size: 18, color: c.danger),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            if (sortedSafeOps.isEmpty)
+              Card(
+                elevation: 0,
+                color: c.surface,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  side: BorderSide(color: c.border),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: Center(
+                    child: Text(
+                      'Операций по выбранному фильтру пока нет.',
+                      style: TextStyle(color: c.textSecondary),
+                    ),
+                  ),
+                ),
+              )
+            else
+              ...buildGroupedCashHistoryList(context, sortedSafeOps),
+          ],
+        );
+      },
     );
   }
 
@@ -2587,7 +3330,7 @@ class _SafeScreenState extends State<SafeScreen> {
                                     double unpaidBillsSum = 0.0;
                                     for (final b in allBills) {
                                       if (b.isUnpaid) {
-                                        unpaidBillsSum += b.amount;
+                                        unpaidBillsSum += b.remainingAmount;
                                       }
                                     }
                                     unpaidBillsSum =
@@ -2692,6 +3435,39 @@ class _SafeScreenState extends State<SafeScreen> {
                                           ],
                                         ),
 
+                                        const SizedBox(height: 10),
+
+                                        // Ленивая кнопка «Показать историю» прямо под «Расход из сейфа» и «Подробнее»
+                                        OutlinedButton.icon(
+                                          style: OutlinedButton.styleFrom(
+                                            foregroundColor: c.accentText,
+                                            side: BorderSide(
+                                              color: c.accent.withOpacity(0.55),
+                                            ),
+                                            padding: const EdgeInsets.symmetric(
+                                              vertical: 11,
+                                            ),
+                                          ),
+                                          onPressed: _toggleSafeHistory,
+                                          icon: Icon(
+                                            _isHistoryVisible
+                                                ? Icons.visibility_off_outlined
+                                                : Icons.history_rounded,
+                                            size: 19,
+                                          ),
+                                          label: Text(
+                                            _isHistoryVisible
+                                                ? 'Скрыть историю'
+                                                : 'Показать историю',
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                        ),
+
+                                        // Ленивая история Сейфа (показывается только после нажатия)
+                                        _buildSafeHistorySection(),
+
                                         // СЛОЙ 2 — Детальная раскладка
                                         if (_isDetailsExpanded) ...[
                                           // 1. Ожидают возврата (скрыт если пусто)
@@ -2793,7 +3569,7 @@ class _SafeSettingsScreenState extends State<SafeSettingsScreen> {
             return AlertDialog(
               title: Row(
                 children: [
-                  Icon(Icons.savings_outlined, color: c.accentText),
+                  Icon(Icons.account_balance_outlined, color: c.accentText),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(

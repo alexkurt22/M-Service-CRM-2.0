@@ -1303,12 +1303,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
     int unreadTeamChats = 0;
     for (var doc in _chatRoomDocs) {
       final data = doc.data() as Map<String, dynamic>;
-      final int count = data['unread_count'] as int? ?? 0;
+      final int count = (data['unread_count'] as num?)?.toInt() ?? 0;
       if (count <= 0) continue;
 
       final lastSender = data['last_sender']?.toString();
+      final lastSenderNorm =
+          normalizeTmPhone(lastSender ?? '') ?? (lastSender ?? '').trim();
       final participants = (data['participants'] as List? ?? [])
-          .map((e) => e.toString())
+          .map((e) => normalizeTmPhone(e.toString()) ?? e.toString().trim())
           .toList();
 
       if (data['type'] == 'private' || doc.id.startsWith('private_')) {
@@ -1321,18 +1323,17 @@ class _DashboardScreenState extends State<DashboardScreen> {
               clientPhone: clientPhone,
               activeMastersByClient: activeMastersByClient,
             )) {
-          final lastNorm =
-              normalizeTmPhone(lastSender ?? '') ?? (lastSender ?? '');
-          if (lastNorm == clientPhone) {
+          if (lastSenderNorm == clientPhone) {
             unreadClientChats += count;
           }
         }
       }
       if (data['type'] == 'team' &&
-          lastSender != _myPhone &&
-          (doc.id == 'team_general' ||
-              data['is_general'] == true ||
-              participants.contains(_myPhone))) {
+          doc.id != kTeamGeneralChatRoomId &&
+          data['is_general'] != true &&
+          lastSenderNorm.isNotEmpty &&
+          lastSenderNorm != myNormPhone &&
+          participants.contains(myNormPhone)) {
         unreadTeamChats += count;
       }
     }

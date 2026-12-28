@@ -5,6 +5,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/services.dart';
 import '../utils/order_number_helper.dart';
 import '../utils/phone_helper.dart';
+import 'map_picker_screen.dart';
 
 class OfflineOrderScreen extends StatefulWidget {
   const OfflineOrderScreen({super.key});
@@ -448,6 +449,40 @@ class _OfflineOrderScreenState extends State<OfflineOrderScreen> {
                         hintText: 'https://maps.app.goo.gl/... или 37.95, 58.38',
                         prefixIcon: Icon(Icons.map_outlined, color: context.appColors.textSecondary),
                         filled: true,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: context.appColors.accentText,
+                          side: BorderSide(
+                            color: context.appColors.accent.withOpacity(0.6),
+                          ),
+                        ),
+                        onPressed: () async {
+                          final pickedUrl = await Navigator.push<String>(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => MapPickerScreen(
+                                initialMapUrl: _addressMapUrlController.text.trim(),
+                              ),
+                            ),
+                          );
+                          if (pickedUrl != null &&
+                              pickedUrl.trim().isNotEmpty &&
+                              mounted) {
+                            setState(() {
+                              _addressMapUrlController.text = pickedUrl.trim();
+                            });
+                          }
+                        },
+                        icon: const Icon(Icons.add_location_alt_outlined, size: 18),
+                        label: const Text(
+                          'Выбрать на карте',
+                          style: TextStyle(fontWeight: FontWeight.w600),
+                        ),
                       ),
                     ),
 

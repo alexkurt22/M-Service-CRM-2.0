@@ -6,6 +6,7 @@ import '../theme/app_theme.dart';
 import '../utils/cash_wallet_helper.dart';
 import '../utils/debt_helper.dart';
 import '../widgets/responsive_layout.dart';
+import 'general_cash_screen.dart';
 import 'safe_screen.dart';
 
 class _MasterOption {
@@ -40,13 +41,15 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
   int _activeTab = 0;
 
   // Локальные фильтры (0 новых составных индексов Firestore)
-  String _historyWalletFilter = 'all'; // 'all' | 'daily_cash' | 'safe_cash' | 'field_cash'
+  bool _isHistoryVisible = false;
+  String _historyWalletFilter = 'all'; // 'all' | 'daily_cash' | 'field_cash' (без Сейфа!)
   String? _historySelectedMasterPhone;
-  String _historyTypeFilter = 'all'; // 'all' | 'income' | 'expense' | 'transfers_closures'
+  String _historyTypeFilter = 'all'; // 'all' | 'income' | 'expense'
   DateTimeRange? _historyDateRange;
   String _cashlessPeriod = 'За 30 дней';
   String _cashlessMethodFilter = 'Все'; // 'Все' | 'Карта' | 'Перечисление'
   bool _showZeroFieldMasters = false;
+  bool _isLoadingMasterSettleOps = false;
 
   static const List<String> _expenseCategories = [
     'Запчасти',
@@ -63,10 +66,11 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
     'За всё время',
   ];
 
-  // Все стримы Firestore строго в initState()
+  // Основные стримы строго в initState(); история операций — СТРОГО ленивая (подписывается по нажатию)
   late final Stream<DocumentSnapshot<Map<String, dynamic>>> _walletsStream;
-  late final Stream<QuerySnapshot<Map<String, dynamic>>> _operationsStream;
   late final Stream<QuerySnapshot<Map<String, dynamic>>> _employeesStream;
+  Stream<QuerySnapshot<Map<String, dynamic>>>? _operationsStream;
+  Stream<QuerySnapshot<Map<String, dynamic>>>? _masterOpsStream;
 
   bool get _canViewFullCash =>
       canViewFullCashRegister(_myRole, _myPermissions);
@@ -76,7 +80,6 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
     super.initState();
     final db = FirebaseFirestore.instance;
     _walletsStream = cashWalletsDocRef(db).snapshots();
-    _operationsStream = cashOperationsColRef(db).snapshots();
     _employeesStream = db.collection('employees').snapshots();
     _loadUserRole();
   }
@@ -102,12 +105,20 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
         }
       }
 
+      final normPhone = normalizeCashMasterPhone(phone);
+      final bool fullCash = canViewFullCashRegister(role, perms);
+
       if (mounted) {
         setState(() {
-          _myPhone = normalizeCashMasterPhone(phone);
+          _myPhone = normPhone;
           _myName = name.isNotEmpty ? name : 'Сотрудник';
           _myRole = role;
           _myPermissions = perms;
+          if (!fullCash && normPhone.isNotEmpty) {
+            _masterOpsStream = cashOperationsColRef(FirebaseFirestore.instance)
+                .where('master_phone', isEqualTo: normPhone)
+                .snapshots();
+          }
           _isLoadingRole = false;
         });
       }
@@ -545,7 +556,7 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
                                 ),
                               ),
                               subtitle: Text(
-                                'Спишется из физического Сейфа и попадёт в «Ожидают возврата» внутри Сейфа.',
+                                'Спишется из оборотных средств и попадёт в «Ожидают возврата».',
                                 style: TextStyle(
                                   fontSize: 11.5,
                                   color: c.textSecondary,
@@ -742,34 +753,400 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
   }
 
   // ==================== ФИЛЬТРЫ ИСТОРИИ ОПЕРАЦИЙ ====================
-  Future<void> _pickHistoryDateRange() async {
-    final now = DateTime.now();
-    final picked = await showDateRangePicker(
-      context: context,
-      firstDate: DateTime(2020, 1, 1),
-      lastDate: DateTime(now.year + 1, 12, 31),
-      initialDateRange: _historyDateRange,
-      helpText: 'Выберите период',
-      cancelText: 'Отмена',
-      confirmText: 'Применить',
-      saveText: 'Применить',
-    );
-    if (picked != null && mounted) {
-      setState(() {
-        _historyDateRange = DateTimeRange(
-          start: DateTime(
-            picked.start.year,
-            picked.start.month,
-            picked.start.day,
-          ),
-          end: DateTime(
-            picked.end.year,
-            picked.end.month,
-            picked.end.day,
-          ),
-        );
-      });
+  bool get _hasActiveHistoryFilter =>
+      _historyDateRange != null ||
+      _historyWalletFilter != 'all' ||
+      _historyTypeFilter != 'all';
+
+  String _buildActiveFilterSummary(
+    List<MapEntry<String, String>> masterChoices,
+  ) {
+    final parts = <String>[];
+    if (_historyWalletFilter == CashWalletType.dailyCash) {
+      parts.add('Общая касса');
+    } else if (_historyWalletFilter == CashWalletType.fieldCash) {
+      final m = masterChoices
+          .where((e) => e.key == _historySelectedMasterPhone)
+          .toList();
+      parts.add(
+        m.isNotEmpty ? 'Мастер: ${m.first.value}' : 'Касса мастеров',
+      );
     }
+    if (_historyTypeFilter == 'income') {
+      parts.add('Приходы');
+    } else if (_historyTypeFilter == 'expense') {
+      parts.add('Расходы');
+    }
+    if (_historyDateRange != null) {
+      parts.add(
+        '${DateFormat('dd.MM.yy').format(_historyDateRange!.start)}–${DateFormat('dd.MM.yy').format(_historyDateRange!.end)}',
+      );
+    }
+    return parts.isEmpty ? 'Все операции (без Сейфа)' : parts.join(' • ');
+  }
+
+  Future<void> _showHistoryFilterSheet({
+    required CashWalletsState wallets,
+    required List<MapEntry<String, String>> masterChoices,
+  }) async {
+    String draftWallet = _historyWalletFilter == CashWalletType.safeCash
+        ? 'all'
+        : _historyWalletFilter;
+    String? draftMaster = _historySelectedMasterPhone;
+    if (draftWallet == CashWalletType.fieldCash &&
+        masterChoices.isNotEmpty &&
+        (draftMaster == null ||
+            !masterChoices.any((e) => e.key == draftMaster))) {
+      draftMaster = masterChoices.first.key;
+    }
+    String draftType =
+        (_historyTypeFilter == 'income' || _historyTypeFilter == 'expense')
+            ? _historyTypeFilter
+            : 'all';
+    DateTimeRange? draftRange = _historyDateRange;
+
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (sheetCtx, setSheetState) {
+          final c = sheetCtx.appColors;
+
+          Widget buildRadioRow({
+            required String label,
+            required bool selected,
+            required VoidCallback onTap,
+          }) {
+            return InkWell(
+              borderRadius: BorderRadius.circular(10),
+              onTap: onTap,
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                margin: const EdgeInsets.only(bottom: 6),
+                decoration: BoxDecoration(
+                  color: selected
+                      ? c.accent.withOpacity(0.10)
+                      : c.surfaceSubtle,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: selected ? c.accent : c.border,
+                    width: selected ? 1.4 : 1.0,
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      selected
+                          ? Icons.check_box_rounded
+                          : Icons.check_box_outline_blank_rounded,
+                      size: 20,
+                      color: selected ? c.accent : c.textSecondary,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        label,
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight:
+                              selected ? FontWeight.w700 : FontWeight.w500,
+                          color: c.textPrimary,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          }
+
+          return SafeArea(
+            top: false,
+            child: Padding(
+              padding: EdgeInsets.only(
+                left: 16,
+                right: 16,
+                top: 14,
+                bottom: MediaQuery.of(ctx).viewInsets.bottom + 18,
+              ),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 44,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: c.border,
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    Row(
+                      children: [
+                        Icon(Icons.filter_list_rounded, color: c.accentText),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Фильтр истории',
+                            style: AppTheme.displayStyle(
+                              fontSize: 17.5,
+                              fontWeight: FontWeight.w700,
+                              color: c.textPrimary,
+                            ),
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: () => setSheetState(() {
+                            draftWallet = 'all';
+                            draftMaster = null;
+                            draftType = 'all';
+                            draftRange = null;
+                          }),
+                          child: Text(
+                            'Сбросить',
+                            style: TextStyle(color: c.danger),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+
+                    // 1. Период по календарю
+                    Text(
+                      'ПЕРИОД',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.8,
+                        color: c.textSecondary,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              alignment: Alignment.centerLeft,
+                              foregroundColor: draftRange != null
+                                  ? c.accentText
+                                  : c.textPrimary,
+                              backgroundColor: draftRange != null
+                                  ? c.accent.withOpacity(0.08)
+                                  : c.surface,
+                              side: BorderSide(
+                                color:
+                                    draftRange != null ? c.accent : c.border,
+                              ),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 11,
+                              ),
+                            ),
+                            onPressed: () async {
+                              final now = DateTime.now();
+                              final picked = await showDateRangePicker(
+                                context: sheetCtx,
+                                firstDate: DateTime(2020, 1, 1),
+                                lastDate: DateTime(now.year + 1, 12, 31),
+                                initialDateRange: draftRange,
+                                helpText: 'Выберите период',
+                                cancelText: 'Отмена',
+                                confirmText: 'Применить',
+                                saveText: 'Применить',
+                              );
+                              if (picked != null) {
+                                setSheetState(() {
+                                  draftRange = DateTimeRange(
+                                    start: DateTime(
+                                      picked.start.year,
+                                      picked.start.month,
+                                      picked.start.day,
+                                    ),
+                                    end: DateTime(
+                                      picked.end.year,
+                                      picked.end.month,
+                                      picked.end.day,
+                                    ),
+                                  );
+                                });
+                              }
+                            },
+                            icon: const Icon(Icons.date_range_rounded, size: 18),
+                            label: Text(
+                              draftRange != null
+                                  ? '${DateFormat('dd.MM.yyyy').format(draftRange!.start)} — ${DateFormat('dd.MM.yyyy').format(draftRange!.end)}'
+                                  : 'С даты — По дату',
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ),
+                        if (draftRange != null) ...[
+                          const SizedBox(width: 8),
+                          IconButton(
+                            tooltip: 'Сбросить даты',
+                            onPressed: () =>
+                                setSheetState(() => draftRange = null),
+                            icon: Icon(Icons.close_rounded, color: c.danger),
+                          ),
+                        ],
+                      ],
+                    ),
+
+                    const SizedBox(height: 14),
+
+                    // 2. Касса (ТОЛЬКО Все / Общая касса / Касса мастеров — без Сейфа!)
+                    Text(
+                      'КАССА',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.8,
+                        color: c.textSecondary,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    buildRadioRow(
+                      label: 'Все кассы (Общая + Мастера)',
+                      selected: draftWallet == 'all',
+                      onTap: () => setSheetState(() => draftWallet = 'all'),
+                    ),
+                    buildRadioRow(
+                      label: 'Общая касса',
+                      selected: draftWallet == CashWalletType.dailyCash,
+                      onTap: () => setSheetState(
+                        () => draftWallet = CashWalletType.dailyCash,
+                      ),
+                    ),
+                    buildRadioRow(
+                      label: 'Касса мастеров',
+                      selected: draftWallet == CashWalletType.fieldCash,
+                      onTap: () => setSheetState(() {
+                        draftWallet = CashWalletType.fieldCash;
+                        if (masterChoices.isNotEmpty &&
+                            (draftMaster == null ||
+                                !masterChoices
+                                    .any((e) => e.key == draftMaster))) {
+                          draftMaster = masterChoices.first.key;
+                        }
+                      }),
+                    ),
+
+                    if (draftWallet == CashWalletType.fieldCash) ...[
+                      const SizedBox(height: 4),
+                      if (masterChoices.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 6),
+                          child: Text(
+                            'Нет сотрудников для отображения Кассы мастеров.',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: c.textSecondary,
+                            ),
+                          ),
+                        )
+                      else
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 6),
+                          child: DropdownButtonFormField<String>(
+                            value: masterChoices
+                                    .any((e) => e.key == draftMaster)
+                                ? draftMaster
+                                : masterChoices.first.key,
+                            dropdownColor: c.surface,
+                            style: TextStyle(color: c.textPrimary),
+                            decoration: const InputDecoration(
+                              labelText: 'Выберите мастера',
+                              prefixIcon: Icon(Icons.engineering_outlined),
+                            ),
+                            items: masterChoices
+                                .map(
+                                  (entry) => DropdownMenuItem<String>(
+                                    value: entry.key,
+                                    child: Text(
+                                      '${entry.value} (${formatCashAmount(wallets.fieldBalanceOf(entry.key))} TMT)',
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                )
+                                .toList(),
+                            onChanged: (val) =>
+                                setSheetState(() => draftMaster = val),
+                          ),
+                        ),
+                    ],
+
+                    const SizedBox(height: 10),
+
+                    // 3. Тип операций (Все / Приходы / Расходы)
+                    Text(
+                      'ТИП ОПЕРАЦИЙ',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.8,
+                        color: c.textSecondary,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    buildRadioRow(
+                      label: 'Все',
+                      selected: draftType == 'all',
+                      onTap: () => setSheetState(() => draftType = 'all'),
+                    ),
+                    buildRadioRow(
+                      label: 'Приходы',
+                      selected: draftType == 'income',
+                      onTap: () => setSheetState(() => draftType = 'income'),
+                    ),
+                    buildRadioRow(
+                      label: 'Расходы',
+                      selected: draftType == 'expense',
+                      onTap: () => setSheetState(() => draftType = 'expense'),
+                    ),
+
+                    const SizedBox(height: 14),
+                    ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: c.accent,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 13),
+                      ),
+                      onPressed: () {
+                        setState(() {
+                          _historyWalletFilter = draftWallet;
+                          _historySelectedMasterPhone = draftMaster;
+                          _historyTypeFilter = draftType;
+                          _historyDateRange = draftRange;
+                        });
+                        Navigator.pop(ctx);
+                      },
+                      icon: const Icon(Icons.check_rounded, size: 19),
+                      label: const Text(
+                        'Сформировать',
+                        style: TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
   }
 
   bool _isWithinHistoryDateRange(Timestamp? ts) {
@@ -786,55 +1163,33 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
 
   bool _matchesHistoryTypeFilter(Map<String, dynamic> op) {
     if (_historyTypeFilter == 'all') return true;
-    final String type = (op['type'] ?? '').toString();
     final double delta = roundCashAmount(parseOrderAmount(op['delta']));
     final String direction = (op['direction'] ?? '').toString();
 
     if (_historyTypeFilter == 'income') {
-      if (type == CashOperationType.income ||
-          type == CashOperationType.orderPayment ||
-          type == CashOperationType.debtPayment) {
-        return true;
-      }
-      if (type == CashOperationType.safeInit) {
-        return delta >= 0;
-      }
-      if (type == CashOperationType.safeRefundReturn) {
-        final src = (op['return_source'] ?? '').toString();
-        return src == 'direct' ||
-            (src.isEmpty && op['related_group_id'] == null);
-      }
-      return false;
+      return delta > 0.009 || (delta == 0 && direction == 'in');
     }
 
     if (_historyTypeFilter == 'expense') {
-      if (type == CashOperationType.expense ||
-          type == CashOperationType.safeRefundableExpense ||
-          type == CashOperationType.safeEnvelopeSpend ||
-          type == CashOperationType.safeBillPayment) {
-        return true;
-      }
-      if (type == CashOperationType.safeInit) {
-        return delta < 0;
-      }
-      return false;
-    }
-
-    if (_historyTypeFilter == 'transfers_closures') {
-      if (type == CashOperationType.transfer ||
-          type == CashOperationType.settleField ||
-          type == CashOperationType.encashment) {
-        return true;
-      }
-      if (type == CashOperationType.safeRefundReturn) {
-        final src = (op['return_source'] ?? '').toString();
-        return src == 'daily_cash' || op['related_group_id'] != null;
-      }
-      if (type.isEmpty && direction.isEmpty) return false;
-      return false;
+      return delta < -0.009 || (delta == 0 && direction == 'out');
     }
 
     return true;
+  }
+
+  void _toggleMainHistory() {
+    setState(() {
+      if (_isHistoryVisible) {
+        _isHistoryVisible = false;
+        if (_activeTab != 1) {
+          _operationsStream = null;
+        }
+      } else {
+        _operationsStream ??=
+            cashOperationsColRef(FirebaseFirestore.instance).snapshots();
+        _isHistoryVisible = true;
+      }
+    });
   }
 
   List<MapEntry<String, String>> _buildHistoryMasterChoices(
@@ -1284,15 +1639,38 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
   Future<void> _showSettleMasterDialog({
     required _MasterOption master,
     required CashWalletsState wallets,
-    required List<Map<String, dynamic>> sortedOps,
   }) async {
     if (!_canViewFullCash) return;
-    if (master.balance <= 0.009) return;
+    if (master.balance <= 0.009 || _isLoadingMasterSettleOps) return;
+
+    setState(() => _isLoadingMasterSettleOps = true);
+    List<Map<String, dynamic>> masterSortedOps = const [];
+    try {
+      final snap = await cashOperationsColRef(FirebaseFirestore.instance)
+          .where('master_phone', isEqualTo: master.phone)
+          .get();
+      masterSortedOps = snap.docs.map((d) => d.data()).toList()
+        ..sort((a, b) {
+          final aTs = a['created_at'] as Timestamp?;
+          final bTs = b['created_at'] as Timestamp?;
+          if (aTs == null && bTs == null) return 0;
+          if (aTs == null) return -1;
+          if (bTs == null) return 1;
+          return bTs.compareTo(aTs);
+        });
+    } catch (_) {
+      masterSortedOps = const [];
+    } finally {
+      if (mounted) {
+        setState(() => _isLoadingMasterSettleOps = false);
+      }
+    }
+    if (!mounted) return;
 
     final summary = computeMasterShiftSummary(
       masterPhone: master.phone,
       wallets: wallets,
-      sortedOps: sortedOps,
+      sortedOps: masterSortedOps,
     );
     final commentCtrl = TextEditingController();
     bool isSaving = false;
@@ -1541,273 +1919,22 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
   // ==================== ДИАЛОГ: ЗАКРЫТИЕ ОБЩЕЙ КАССЫ ====================
   Future<void> _showEncashmentDialog(double currentDailyCash) async {
     if (!_canViewFullCash) return;
-
-    if (currentDailyCash <= 0.009) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Общая касса пуста (0 TMT) — закрытие не требуется'),
-        ),
-      );
-      return;
-    }
-
-    final toSafeCtrl = TextEditingController(text: '0');
-    final withdrawnCtrl =
-        TextEditingController(text: formatCashAmount(currentDailyCash));
-    final commentCtrl = TextEditingController();
-    bool isSaving = false;
-    String? errorText;
-
-    await showDialog(
+    await showCloseGeneralCashDialog(
       context: context,
-      barrierDismissible: false,
-      builder: (ctx) => SafeArea(
-        child: StatefulBuilder(
-          builder: (dCtx, setDlgState) {
-            final c = dCtx.appColors;
-            final double toSafe = parseOrderAmount(toSafeCtrl.text);
-            final double withdrawn = parseOrderAmount(withdrawnCtrl.text);
-            final double sum = roundCashAmount(toSafe + withdrawn);
-            final double diff = roundCashAmount(currentDailyCash - sum);
-            final bool isExact =
-                toSafe >= 0 && withdrawn >= 0 && diff.abs() <= 0.01;
-
-            return AlertDialog(
-              title: Row(
-                children: [
-                  Icon(Icons.account_balance_outlined, color: c.warning),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      'Закрытие общей кассы',
-                      style: AppTheme.displayStyle(
-                        fontSize: 17,
-                        fontWeight: FontWeight.w700,
-                        color: c.textPrimary,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              content: SizedBox(
-                width: 450,
-                child: SingleChildScrollView(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: c.warning.withOpacity(0.11),
-                          borderRadius: BorderRadius.circular(12),
-                          border:
-                              Border.all(color: c.warning.withOpacity(0.5)),
-                        ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Expanded(
-                              child: Text(
-                                'Остаток общей кассы с вычетом расходов:',
-                                style: TextStyle(
-                                  fontWeight: FontWeight.w600,
-                                  color: c.textPrimary,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Text(
-                              '${formatCashAmount(currentDailyCash)} TMT',
-                              style: AppTheme.displayStyle(
-                                fontSize: 18,
-                                fontWeight: FontWeight.w800,
-                                color: c.warning,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 14),
-                      TextField(
-                        controller: toSafeCtrl,
-                        enabled: !isSaving,
-                        keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true,
-                        ),
-                        style: TextStyle(color: c.textPrimary),
-                        onChanged: (raw) {
-                          final v = parseOrderAmount(raw);
-                          final rem = roundCashAmount(currentDailyCash - v);
-                          setDlgState(() {
-                            errorText = null;
-                            if (rem >= 0) {
-                              withdrawnCtrl.text = formatCashAmount(rem);
-                            }
-                          });
-                        },
-                        decoration: InputDecoration(
-                          labelText: 'Перенести в Сейф (TMT)',
-                          prefixIcon: const Icon(Icons.savings_outlined),
-                          errorText: toSafe > currentDailyCash + 0.009
-                              ? 'Недостаточно средств: доступно ${formatCashAmount(currentDailyCash)} TMT'
-                              : null,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      TextField(
-                        controller: withdrawnCtrl,
-                        enabled: !isSaving,
-                        keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true,
-                        ),
-                        style: TextStyle(color: c.textPrimary),
-                        onChanged: (raw) {
-                          final v = parseOrderAmount(raw);
-                          final rem = roundCashAmount(currentDailyCash - v);
-                          setDlgState(() {
-                            errorText = null;
-                            if (rem >= 0) {
-                              toSafeCtrl.text = formatCashAmount(rem);
-                            }
-                          });
-                        },
-                        decoration: InputDecoration(
-                          labelText: 'Изъятие (TMT)',
-                          prefixIcon: const Icon(Icons.outbox_rounded),
-                          errorText: withdrawn > currentDailyCash + 0.009
-                              ? 'Недостаточно средств: доступно ${formatCashAmount(currentDailyCash)} TMT'
-                              : null,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      Container(
-                        padding: const EdgeInsets.all(10),
-                        decoration: BoxDecoration(
-                          color: isExact
-                              ? c.success.withOpacity(0.10)
-                              : c.danger.withOpacity(0.10),
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(
-                            color: isExact
-                                ? c.success.withOpacity(0.45)
-                                : c.danger.withOpacity(0.5),
-                          ),
-                        ),
-                        child: Text(
-                          isExact
-                              ? 'Общая касса обнулится: ${formatCashAmount(currentDailyCash)} → 0 TMT'
-                              : (sum > currentDailyCash + 0.009
-                                  ? 'Недостаточно средств: доступно ${formatCashAmount(currentDailyCash)} TMT'
-                                  : 'Несовпадение на ${formatCashAmount(diff)} TMT (сумма в Сейф + изъятие должна равняться ${formatCashAmount(currentDailyCash)} TMT)'),
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
-                            color: isExact ? c.success : c.danger,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      TextField(
-                        controller: commentCtrl,
-                        enabled: !isSaving,
-                        style: TextStyle(color: c.textPrimary),
-                        decoration: const InputDecoration(
-                          labelText: 'Комментарий (необязательно)',
-                          prefixIcon: Icon(Icons.edit_note_rounded),
-                        ),
-                      ),
-                      if (errorText != null) ...[
-                        const SizedBox(height: 10),
-                        Text(
-                          errorText!,
-                          style: TextStyle(
-                            color: c.danger,
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: isSaving ? null : () => Navigator.pop(ctx),
-                  child: Text('Отмена',
-                      style: TextStyle(color: c.textSecondary)),
-                ),
-                ElevatedButton.icon(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: c.warning,
-                    foregroundColor: Colors.white,
-                  ),
-                  onPressed: (isSaving || !isExact)
-                      ? null
-                      : () async {
-                          setDlgState(() {
-                            errorText = null;
-                            isSaving = true;
-                          });
-                          try {
-                            await performDailyEncashment(
-                              db: FirebaseFirestore.instance,
-                              toSafe: toSafe,
-                              withdrawn: withdrawn,
-                              comment: commentCtrl.text.trim(),
-                              staffPhone: _myPhone,
-                              staffName: _myName,
-                            );
-                            if (ctx.mounted) Navigator.pop(ctx);
-                            if (mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    'Закрытие кассы проведено! В Сейф: ${formatCashAmount(toSafe)} TMT • Изъятие: ${formatCashAmount(withdrawn)} TMT',
-                                  ),
-                                  backgroundColor: Colors.green,
-                                ),
-                              );
-                            }
-                          } catch (e) {
-                            setDlgState(() {
-                              isSaving = false;
-                              errorText = _friendlyError(e);
-                            });
-                          }
-                        },
-                  icon: isSaving
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Colors.white,
-                          ),
-                        )
-                      : const Icon(Icons.check_circle_outline, size: 18),
-                  label: const Text('Провести закрытие'),
-                ),
-              ],
-            );
-          },
-        ),
-      ),
+      currentDailyCash: currentDailyCash,
+      staffPhone: _myPhone,
+      staffName: _myName,
     );
-
-    toSafeCtrl.dispose();
-    withdrawnCtrl.dispose();
-    commentCtrl.dispose();
   }
 
   // ==================== UI КОМПОНЕНТЫ ====================
   Widget _buildWalletCard({
     required String title,
-    required String subtitle,
+    String? subtitle,
     required double balance,
     required IconData icon,
     required Color tone,
+    VoidCallback? onTap,
     Widget? footerAction,
   }) {
     final c = context.appColors;
@@ -1815,6 +1942,64 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
     final Color tintedBg = Color.alphaBlend(
       tone.withOpacity(isDark ? 0.14 : 0.06),
       c.surface,
+    );
+
+    final Widget cardBody = Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: tone.withOpacity(isDark ? 0.24 : 0.14),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(icon, color: tone, size: 22),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: AppTheme.displayStyle(
+                        fontSize: 15.5,
+                        fontWeight: FontWeight.w700,
+                        color: c.textPrimary,
+                      ),
+                    ),
+                    if (subtitle != null && subtitle.isNotEmpty)
+                      Text(
+                        subtitle,
+                        style:
+                            TextStyle(fontSize: 11.5, color: c.textSecondary),
+                      ),
+                  ],
+                ),
+              ),
+              if (onTap != null)
+                Icon(Icons.chevron_right_rounded, color: c.textSecondary),
+            ],
+          ),
+          const SizedBox(height: 14),
+          Text(
+            '${formatCashAmount(balance)} TMT',
+            style: AppTheme.displayStyle(
+              fontSize: 28,
+              fontWeight: FontWeight.w800,
+              color: balance < 0 ? c.danger : tone,
+            ),
+          ),
+          if (footerAction != null) ...[
+            const SizedBox(height: 12),
+            footerAction,
+          ],
+        ],
+      ),
     );
 
     return Card(
@@ -1825,59 +2010,13 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
         borderRadius: BorderRadius.circular(AppTheme.radiusCard),
         side: BorderSide(color: tone.withOpacity(0.45), width: 1.2),
       ),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: tone.withOpacity(isDark ? 0.24 : 0.14),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Icon(icon, color: tone, size: 22),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        title,
-                        style: AppTheme.displayStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
-                          color: c.textPrimary,
-                        ),
-                      ),
-                      Text(
-                        subtitle,
-                        style: TextStyle(fontSize: 11.5, color: c.textSecondary),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 14),
-            Text(
-              '${formatCashAmount(balance)} TMT',
-              style: AppTheme.displayStyle(
-                fontSize: 28,
-                fontWeight: FontWeight.w800,
-                color: balance < 0 ? c.danger : tone,
-              ),
-            ),
-            if (footerAction != null) ...[
-              const SizedBox(height: 12),
-              footerAction,
-            ],
-          ],
-        ),
-      ),
+      child: onTap != null
+          ? InkWell(
+              borderRadius: BorderRadius.circular(AppTheme.radiusCard),
+              onTap: onTap,
+              child: cardBody,
+            )
+          : cardBody,
     );
   }
 
@@ -1885,254 +2024,16 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
     Map<String, dynamic> op, {
     bool isCashlessView = false,
   }) {
-    final c = context.appColors;
-    final String type = (op['type'] ?? '').toString();
-    final String wallet = (op['wallet'] ?? '').toString();
-    final String walletLabel = (op['wallet_label'] ?? '').toString().trim();
-    final String method =
-        CashPaymentMethod.normalize(op['payment_method']?.toString());
-    final String direction = (op['direction'] ?? 'in').toString();
-    final double amount = roundCashAmount(parseOrderAmount(op['amount']));
-    final double delta = roundCashAmount(parseOrderAmount(op['delta']));
-    final double before =
-        roundCashAmount(parseOrderAmount(op['balance_before']));
-    final double after = roundCashAmount(parseOrderAmount(op['balance_after']));
-    final String comment = (op['comment'] ?? '').toString().trim();
-    final String byName = (op['created_by_name'] ?? 'Сотрудник').toString();
-    final String masterName = (op['master_name'] ?? '').toString().trim();
-    final String orderNum = (op['order_number_label'] ?? '').toString().trim();
-    final ts = op['created_at'] as Timestamp?;
-    final String dateStr = ts != null
-        ? DateFormat('dd.MM.yyyy HH:mm').format(ts.toDate())
-        : 'сейчас';
-
-    final bool isPositive = isCashlessView
-        ? true
-        : (delta > 0.009 || (delta == 0 && direction == 'in'));
-    final Color amountColor = isCashlessView
-        ? c.accentText
-        : (delta == 0
-            ? c.textSecondary
-            : (isPositive ? c.success : c.danger));
-
-    IconData opIcon;
-    switch (type) {
-      case CashOperationType.income:
-        opIcon = Icons.add_circle_outline_rounded;
-        break;
-      case CashOperationType.expense:
-        opIcon = Icons.remove_circle_outline_rounded;
-        break;
-      case CashOperationType.orderPayment:
-        opIcon = Icons.receipt_long_outlined;
-        break;
-      case CashOperationType.debtPayment:
-        opIcon = Icons.payments_outlined;
-        break;
-      case CashOperationType.transfer:
-        opIcon = Icons.swap_horiz_rounded;
-        break;
-      case CashOperationType.settleField:
-        opIcon = Icons.handshake_outlined;
-        break;
-      case CashOperationType.encashment:
-        opIcon = Icons.account_balance_outlined;
-        break;
-      case CashOperationType.safeInit:
-        opIcon = Icons.savings_outlined;
-        break;
-      case CashOperationType.safeRefundableExpense:
-        opIcon = Icons.assignment_return_outlined;
-        break;
-      case CashOperationType.safeRefundReturn:
-        opIcon = Icons.assignment_returned_outlined;
-        break;
-      case CashOperationType.safeEnvelopeSpend:
-        opIcon = Icons.folder_special_outlined;
-        break;
-      case CashOperationType.safeBillPayment:
-        opIcon = Icons.calendar_month_outlined;
-        break;
-      default:
-        opIcon = Icons.monetization_on_outlined;
-    }
-
-    final String signPrefix = isCashlessView
-        ? '+'
-        : (delta > 0.009 ? '+' : (delta < -0.009 ? '-' : ''));
-    final String opDeltaStr =
-        '$signPrefix${formatCashAmount(amount)} TMT';
-
-    return Card(
-      elevation: 0,
-      margin: const EdgeInsets.only(bottom: 8),
-      color: c.surface,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: c.border, width: 1),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: amountColor.withOpacity(0.12),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Icon(opIcon, color: amountColor, size: 19),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 4,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          Text(
-                            CashOperationType.label(
-                              type,
-                              masterName: masterName,
-                            ),
-                            style: TextStyle(
-                              fontWeight: FontWeight.w700,
-                              fontSize: 13.5,
-                              color: c.textPrimary,
-                            ),
-                          ),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 7,
-                              vertical: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: c.surfaceSubtle,
-                              borderRadius: BorderRadius.circular(6),
-                              border: Border.all(color: c.border),
-                            ),
-                            child: Text(
-                              walletLabel.isNotEmpty
-                                  ? walletLabel
-                                  : CashWalletType.label(
-                                      wallet,
-                                      paymentMethod: method,
-                                    ),
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
-                                color: c.textSecondary,
-                              ),
-                            ),
-                          ),
-                          if (orderNum.isNotEmpty)
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 6,
-                                vertical: 2,
-                              ),
-                              decoration: BoxDecoration(
-                                color: c.accent.withOpacity(0.12),
-                                borderRadius: BorderRadius.circular(6),
-                              ),
-                              child: Text(
-                                orderNum,
-                                style: TextStyle(
-                                  fontSize: 10.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: c.accentText,
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                      if (comment.isNotEmpty) ...[
-                        const SizedBox(height: 4),
-                        Text(
-                          comment,
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            color: c.textPrimary,
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  opDeltaStr,
-                  style: AppTheme.displayStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w800,
-                    color: amountColor,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            // Строка: было → операция → стало (для наличных кошельков)
-            if (!isCashlessView && wallet != CashWalletType.cashless)
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                decoration: BoxDecoration(
-                  color: c.surfaceSubtle,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Row(
-                  children: [
-                    Icon(Icons.trending_flat_rounded,
-                        size: 16, color: c.textSecondary),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        'Было: ${formatCashAmount(before)}  →  $opDeltaStr  →  Стало: ${formatCashAmount(after)} TMT',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          color: c.textPrimary,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            const SizedBox(height: 6),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Expanded(
-                  child: Text(
-                    'Провёл: $byName',
-                    style: TextStyle(fontSize: 11.5, color: c.textSecondary),
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  dateStr,
-                  style: TextStyle(fontSize: 11.5, color: c.textSecondary),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
+    return buildSharedCashOperationTile(
+      context,
+      op,
+      isCashlessView: isCashlessView,
     );
   }
 
   Widget _buildCashWalletsTab({
     required CashWalletsState wallets,
     required List<_MasterOption> masters,
-    required List<Map<String, dynamic>> sortedOps,
   }) {
     final c = context.appColors;
 
@@ -2144,43 +2045,6 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
         ? masters
         : (nonZeroMasters.isNotEmpty ? nonZeroMasters : const []);
 
-    // Подготовка списка мастеров для фильтра «Касса мастеров»
-    final historyMasterChoices = _buildHistoryMasterChoices(masters, sortedOps);
-    String? effectiveMasterPhone = _historySelectedMasterPhone;
-    if (_historyWalletFilter == CashWalletType.fieldCash &&
-        historyMasterChoices.isNotEmpty) {
-      if (effectiveMasterPhone == null ||
-          !historyMasterChoices.any((e) => e.key == effectiveMasterPhone)) {
-        effectiveMasterPhone = historyMasterChoices.first.key;
-      }
-    }
-
-    // Локальная фильтрация истории (кошелёк + конкретный мастер + тип + календарный период)
-    final cashOps = sortedOps.where((op) {
-      final w = (op['wallet'] ?? '').toString();
-      if (w == CashWalletType.cashless) return false;
-
-      if (_historyWalletFilter != 'all') {
-        if (w != _historyWalletFilter) return false;
-        if (_historyWalletFilter == CashWalletType.fieldCash) {
-          if (effectiveMasterPhone == null || effectiveMasterPhone.isEmpty) {
-            return false;
-          }
-          final opPhone = normalizeCashMasterPhone(
-            (op['master_phone'] ?? '').toString(),
-          );
-          if (opPhone != effectiveMasterPhone) return false;
-        }
-      }
-
-      if (!_matchesHistoryTypeFilter(op)) return false;
-
-      final ts = op['created_at'] as Timestamp?;
-      if (!_isWithinHistoryDateRange(ts)) return false;
-
-      return true;
-    }).toList();
-
     return ListView(
       padding: EdgeInsets.fromLTRB(
         16,
@@ -2189,16 +2053,23 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
         MediaQuery.of(context).padding.bottom + 36,
       ),
       children: [
-        // 1. Общая касса и Сейф (адаптивная сетка: 2 колонки на широком, стопка на узком)
+        // 1. Общая касса (кликабельная) и Сейф
         LayoutBuilder(
           builder: (context, constraints) {
             final bool twoCols = constraints.maxWidth >= 640;
             final dailyCard = _buildWalletCard(
               title: 'Общая касса',
-              subtitle: 'Накопительно в офисе (до закрытия кассы)',
               balance: wallets.dailyCash,
               icon: Icons.point_of_sale_rounded,
               tone: c.success,
+              onTap: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => const GeneralCashScreen(),
+                  ),
+                );
+              },
               footerAction: SizedBox(
                 width: double.infinity,
                 child: OutlinedButton.icon(
@@ -2210,7 +2081,7 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
                   onPressed: wallets.dailyCash > 0.009
                       ? () => _showEncashmentDialog(wallets.dailyCash)
                       : null,
-                  icon: const Icon(Icons.account_balance_outlined, size: 18),
+                  icon: const Icon(Icons.assignment_turned_in_outlined, size: 18),
                   label: const Text(
                     'Закрыть кассу',
                     style: TextStyle(fontWeight: FontWeight.w700),
@@ -2221,10 +2092,19 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
 
             final safeCard = _buildWalletCard(
               title: 'Сейф',
-              subtitle: 'Умный сейф, конверты и платежи месяца',
               balance: wallets.safeCash,
-              icon: Icons.savings_outlined,
+              icon: Icons.account_balance_outlined,
               tone: c.accentText,
+              onTap: _canViewFullCash
+                  ? () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => const SafeScreen(),
+                        ),
+                      );
+                    }
+                  : null,
               footerAction: _canViewFullCash
                   ? SizedBox(
                       width: double.infinity,
@@ -2523,11 +2403,12 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
                               borderRadius: BorderRadius.circular(10),
                             ),
                           ),
-                          onPressed: () => _showSettleMasterDialog(
-                            master: m,
-                            wallets: wallets,
-                            sortedOps: sortedOps,
-                          ),
+                          onPressed: _isLoadingMasterSettleOps
+                              ? null
+                              : () => _showSettleMasterDialog(
+                                    master: m,
+                                    wallets: wallets,
+                                  ),
                           icon: const Icon(Icons.handshake_outlined, size: 19),
                           label: Text(
                             'Принять кассу (${formatCashAmount(m.balance)} TMT)',
@@ -2585,300 +2466,225 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
 
         const SizedBox(height: 24),
 
-        // 4. Новая «История операций» (по дням, мастеру, типу и календарю)
-        Text(
-          'ИСТОРИЯ ОПЕРАЦИЙ (${cashOps.length})',
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w800,
-            letterSpacing: 0.9,
-            color: c.textSecondary,
-          ),
-        ),
-        const SizedBox(height: 10),
-
-        // Выбор периода строго через календарь (С даты — По дату) + кнопка сброса
-        Row(
-          children: [
-            Expanded(
-              child: OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(
-                  alignment: Alignment.centerLeft,
-                  foregroundColor: _historyDateRange != null
-                      ? c.accentText
-                      : c.textPrimary,
-                  backgroundColor: _historyDateRange != null
-                      ? c.accent.withOpacity(0.08)
-                      : c.surface,
-                  side: BorderSide(
-                    color: _historyDateRange != null ? c.accent : c.border,
-                  ),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 11,
-                  ),
-                ),
-                onPressed: _pickHistoryDateRange,
-                icon: Icon(
-                  Icons.date_range_rounded,
-                  size: 18,
-                  color: _historyDateRange != null
-                      ? c.accentText
-                      : c.textSecondary,
-                ),
-                label: Text(
-                  _historyDateRange != null
-                      ? '${DateFormat('dd.MM.yyyy').format(_historyDateRange!.start)} — ${DateFormat('dd.MM.yyyy').format(_historyDateRange!.end)}'
-                      : 'Период: С даты — По дату',
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
+        // 4. Ленивая «История операций» (по умолчанию скрыта и НЕ подписывается на Firestore)
+        if (!_isHistoryVisible)
+          OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(
+              foregroundColor: c.accentText,
+              side: BorderSide(color: c.accent.withOpacity(0.55)),
+              padding: const EdgeInsets.symmetric(vertical: 13),
             ),
-            if (_historyDateRange != null) ...[
-              const SizedBox(width: 8),
-              OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: c.danger,
-                  side: BorderSide(color: c.danger.withOpacity(0.5)),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 11,
-                  ),
-                ),
-                onPressed: () => setState(() => _historyDateRange = null),
-                icon: const Icon(Icons.close_rounded, size: 17),
-                label: const Text(
-                  'Сбросить',
-                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
-                ),
-              ),
-            ],
-          ],
-        ),
-        const SizedBox(height: 10),
-
-        // Фильтр по кошельку
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: [
-              _buildFilterChip('all', 'Все', historyMasterChoices),
-              const SizedBox(width: 6),
-              _buildFilterChip(
-                CashWalletType.dailyCash,
-                'Общая касса',
-                historyMasterChoices,
-              ),
-              const SizedBox(width: 6),
-              _buildFilterChip(
-                CashWalletType.safeCash,
-                'Сейф',
-                historyMasterChoices,
-              ),
-              const SizedBox(width: 6),
-              _buildFilterChip(
-                CashWalletType.fieldCash,
-                'Касса мастеров',
-                historyMasterChoices,
-              ),
-            ],
-          ),
-        ),
-
-        // Выбор конкретного мастера сразу при выборе «Касса мастеров»
-        if (_historyWalletFilter == CashWalletType.fieldCash) ...[
-          const SizedBox(height: 10),
-          if (historyMasterChoices.isEmpty)
-            Text(
-              'Нет сотрудников для отображения истории Кассы мастеров.',
-              style: TextStyle(fontSize: 12.5, color: c.textSecondary),
-            )
-          else
-            DropdownButtonFormField<String>(
-              value: effectiveMasterPhone,
-              dropdownColor: c.surface,
-              style: TextStyle(color: c.textPrimary),
-              decoration: InputDecoration(
-                labelText: 'Выберите мастера',
-                prefixIcon: const Icon(Icons.engineering_outlined),
-                filled: true,
-                fillColor: c.surface,
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 10,
-                ),
-              ),
-              items: historyMasterChoices
-                  .map(
-                    (entry) => DropdownMenuItem<String>(
-                      value: entry.key,
-                      child: Text(
-                        '${entry.value} (${formatCashAmount(wallets.fieldBalanceOf(entry.key))} TMT)',
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  )
-                  .toList(),
-              onChanged: (val) {
-                if (val != null) {
-                  setState(() => _historySelectedMasterPhone = val);
-                }
-              },
-            ),
-        ],
-
-        const SizedBox(height: 10),
-
-        // Фильтр по типу операции
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: [
-              _buildHistoryTypeChip('all', 'Все'),
-              const SizedBox(width: 6),
-              _buildHistoryTypeChip('income', 'Приходы'),
-              const SizedBox(width: 6),
-              _buildHistoryTypeChip('expense', 'Расходы'),
-              const SizedBox(width: 6),
-              _buildHistoryTypeChip(
-                'transfers_closures',
-                'Закрытия и переводы',
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 12),
-
-        if (cashOps.isEmpty)
-          Card(
-            elevation: 0,
-            color: c.surface,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
-              side: BorderSide(color: c.border),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.all(20),
-              child: Center(
-                child: Text(
-                  'Операций по выбранному фильтру пока нет.',
-                  style: TextStyle(color: c.textSecondary),
-                ),
-              ),
+            onPressed: _toggleMainHistory,
+            icon: const Icon(Icons.history_rounded, size: 20),
+            label: const Text(
+              'Показать историю',
+              style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700),
             ),
           )
-        else
-          ..._buildGroupedHistoryWidgets(cashOps),
+        else if (_operationsStream != null)
+          StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+            stream: _operationsStream,
+            builder: (context, opsSnap) {
+              if (opsSnap.connectionState == ConnectionState.waiting &&
+                  !opsSnap.hasData) {
+                return Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 24),
+                  child: Center(
+                    child: CircularProgressIndicator(color: c.accent),
+                  ),
+                );
+              }
+
+              final sortedOps = (opsSnap.data?.docs ?? const [])
+                  .map((d) => d.data())
+                  .toList()
+                ..sort((a, b) {
+                  final aTs = a['created_at'] as Timestamp?;
+                  final bTs = b['created_at'] as Timestamp?;
+                  if (aTs == null && bTs == null) return 0;
+                  if (aTs == null) return -1;
+                  if (bTs == null) return 1;
+                  return bTs.compareTo(aTs);
+                });
+
+              final historyMasterChoices =
+                  _buildHistoryMasterChoices(masters, sortedOps);
+              String? effectiveMasterPhone = _historySelectedMasterPhone;
+              if (_historyWalletFilter == CashWalletType.fieldCash &&
+                  historyMasterChoices.isNotEmpty) {
+                if (effectiveMasterPhone == null ||
+                    !historyMasterChoices
+                        .any((e) => e.key == effectiveMasterPhone)) {
+                  effectiveMasterPhone = historyMasterChoices.first.key;
+                }
+              }
+
+              // Полностью убираем Безнал и операции Сейфа из истории главного экрана Кассы!
+              final cashOps = sortedOps.where((op) {
+                final w = (op['wallet'] ?? '').toString();
+                if (w == CashWalletType.cashless ||
+                    w == CashWalletType.safeCash) {
+                  return false;
+                }
+
+                if (_historyWalletFilter != 'all') {
+                  if (w != _historyWalletFilter) return false;
+                  if (_historyWalletFilter == CashWalletType.fieldCash) {
+                    if (effectiveMasterPhone == null ||
+                        effectiveMasterPhone.isEmpty) {
+                      return false;
+                    }
+                    final opPhone = normalizeCashMasterPhone(
+                      (op['master_phone'] ?? '').toString(),
+                    );
+                    if (opPhone != effectiveMasterPhone) return false;
+                  }
+                }
+
+                if (!_matchesHistoryTypeFilter(op)) return false;
+
+                final ts = op['created_at'] as Timestamp?;
+                if (!_isWithinHistoryDateRange(ts)) return false;
+
+                return true;
+              }).toList();
+
+              final String filterSummary =
+                  _buildActiveFilterSummary(historyMasterChoices);
+
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'ИСТОРИЯ ОПЕРАЦИЙ (${cashOps.length})',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.9,
+                            color: c.textSecondary,
+                          ),
+                        ),
+                      ),
+                      TextButton.icon(
+                        style: TextButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          foregroundColor: c.textSecondary,
+                        ),
+                        onPressed: _toggleMainHistory,
+                        icon: const Icon(Icons.visibility_off_outlined,
+                            size: 16),
+                        label: const Text(
+                          'Скрыть историю',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+
+                  // Компактный фильтр в 1 строку: кнопка «Фильтр» + краткая подпись активного фильтра
+                  Row(
+                    children: [
+                      OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: _hasActiveHistoryFilter
+                              ? Colors.white
+                              : c.accentText,
+                          backgroundColor: _hasActiveHistoryFilter
+                              ? c.accent
+                              : c.surface,
+                          side: BorderSide(
+                            color: _hasActiveHistoryFilter
+                                ? c.accent
+                                : c.accent.withOpacity(0.55),
+                          ),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 10,
+                          ),
+                        ),
+                        onPressed: () => _showHistoryFilterSheet(
+                          wallets: wallets,
+                          masterChoices: historyMasterChoices,
+                        ),
+                        icon: const Icon(Icons.filter_list_rounded, size: 18),
+                        label: const Text(
+                          'Фильтр',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          filterSummary,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: _hasActiveHistoryFilter
+                                ? FontWeight.w700
+                                : FontWeight.w500,
+                            color: _hasActiveHistoryFilter
+                                ? c.accentText
+                                : c.textSecondary,
+                          ),
+                        ),
+                      ),
+                      if (_hasActiveHistoryFilter)
+                        IconButton(
+                          tooltip: 'Сбросить фильтр',
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => setState(() {
+                            _historyWalletFilter = 'all';
+                            _historySelectedMasterPhone = null;
+                            _historyTypeFilter = 'all';
+                            _historyDateRange = null;
+                          }),
+                          icon: Icon(
+                            Icons.close_rounded,
+                            size: 18,
+                            color: c.danger,
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+
+                  if (cashOps.isEmpty)
+                    Card(
+                      elevation: 0,
+                      color: c.surface,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        side: BorderSide(color: c.border),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.all(20),
+                        child: Center(
+                          child: Text(
+                            'Операций по выбранному фильтру пока нет.',
+                            style: TextStyle(color: c.textSecondary),
+                          ),
+                        ),
+                      ),
+                    )
+                  else
+                    ...buildGroupedCashHistoryList(context, cashOps),
+                ],
+              );
+            },
+          ),
       ],
     );
-  }
-
-  Widget _buildFilterChip(
-    String key,
-    String label,
-    List<MapEntry<String, String>> masterChoices,
-  ) {
-    final c = context.appColors;
-    final bool selected = _historyWalletFilter == key;
-    return ChoiceChip(
-      showCheckmark: false,
-      selected: selected,
-      selectedColor: c.accent,
-      backgroundColor: c.surface,
-      side: BorderSide(color: selected ? c.accent : c.border),
-      label: Text(
-        label,
-        style: TextStyle(
-          fontSize: 12.5,
-          fontWeight: FontWeight.w600,
-          color: selected ? Colors.white : c.textPrimary,
-        ),
-      ),
-      onSelected: (_) => setState(() {
-        _historyWalletFilter = key;
-        if (key == CashWalletType.fieldCash &&
-            masterChoices.isNotEmpty &&
-            (_historySelectedMasterPhone == null ||
-                !masterChoices
-                    .any((e) => e.key == _historySelectedMasterPhone))) {
-          _historySelectedMasterPhone = masterChoices.first.key;
-        }
-      }),
-    );
-  }
-
-  Widget _buildHistoryTypeChip(String key, String label) {
-    final c = context.appColors;
-    final bool selected = _historyTypeFilter == key;
-    return ChoiceChip(
-      showCheckmark: false,
-      selected: selected,
-      selectedColor: c.accent,
-      backgroundColor: c.surface,
-      side: BorderSide(color: selected ? c.accent : c.border),
-      label: Text(
-        label,
-        style: TextStyle(
-          fontSize: 12,
-          fontWeight: FontWeight.w600,
-          color: selected ? Colors.white : c.textPrimary,
-        ),
-      ),
-      onSelected: (_) => setState(() => _historyTypeFilter = key),
-    );
-  }
-
-  Widget _buildDayDividerHeader(DateTime day) {
-    final c = context.appColors;
-    return Padding(
-      padding: const EdgeInsets.only(top: 10, bottom: 8),
-      child: Row(
-        children: [
-          Expanded(child: Divider(height: 1, color: c.border)),
-          Container(
-            margin: const EdgeInsets.symmetric(horizontal: 10),
-            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 4),
-            decoration: BoxDecoration(
-              color: c.surfaceSubtle,
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(color: c.border),
-            ),
-            child: Text(
-              formatCashHistoryDayHeader(day),
-              style: TextStyle(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w700,
-                color: c.textSecondary,
-              ),
-            ),
-          ),
-          Expanded(child: Divider(height: 1, color: c.border)),
-        ],
-      ),
-    );
-  }
-
-  List<Widget> _buildGroupedHistoryWidgets(List<Map<String, dynamic>> ops) {
-    final List<Widget> widgets = [];
-    String? lastDayKey;
-
-    for (final op in ops) {
-      final ts = op['created_at'] as Timestamp?;
-      final DateTime dt = ts != null ? ts.toDate() : DateTime.now();
-      final DateTime day = DateTime(dt.year, dt.month, dt.day);
-      final String dayKey = '${day.year}-${day.month}-${day.day}';
-      if (dayKey != lastDayKey) {
-        widgets.add(_buildDayDividerHeader(day));
-        lastDayKey = dayKey;
-      }
-      widgets.add(_buildOperationTile(op));
-    }
-
-    return widgets;
   }
 
   Widget _buildCashlessReferenceTab(List<Map<String, dynamic>> sortedOps) {
@@ -3361,92 +3167,122 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
                   stream: _walletsStream,
                   builder: (context, walletsSnap) {
                     return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-                      stream: _operationsStream,
-                      builder: (context, opsSnap) {
-                        return StreamBuilder<
-                            QuerySnapshot<Map<String, dynamic>>>(
-                          stream: _employeesStream,
-                          builder: (context, empSnap) {
-                            if (walletsSnap.connectionState ==
-                                    ConnectionState.waiting &&
-                                !walletsSnap.hasData) {
-                              return Center(
-                                child: CircularProgressIndicator(
-                                    color: c.accent),
-                              );
-                            }
+                      stream: _employeesStream,
+                      builder: (context, empSnap) {
+                        if (walletsSnap.connectionState ==
+                                ConnectionState.waiting &&
+                            !walletsSnap.hasData) {
+                          return Center(
+                            child: CircularProgressIndicator(color: c.accent),
+                          );
+                        }
 
-                            final wallets = CashWalletsState.fromDoc(
-                              walletsSnap.data?.data(),
-                            );
-                            final empDocs = empSnap.data?.docs ?? const [];
-                            final masters =
-                                _buildMasterOptions(wallets, empDocs);
+                        final wallets = CashWalletsState.fromDoc(
+                          walletsSnap.data?.data(),
+                        );
+                        final empDocs = empSnap.data?.docs ?? const [];
+                        final masters = _buildMasterOptions(wallets, empDocs);
 
-                            // Локальная сортировка журнала по created_at убыванию (0 составных индексов)
-                            final sortedOps = (opsSnap.data?.docs ?? const [])
-                                .map((d) => d.data())
-                                .toList()
-                              ..sort((a, b) {
-                                final aTs = a['created_at'] as Timestamp?;
-                                final bTs = b['created_at'] as Timestamp?;
-                                if (aTs == null && bTs == null) return 0;
-                                if (aTs == null) return -1;
-                                if (bTs == null) return 1;
-                                return bTs.compareTo(aTs);
-                              });
-
-                            if (!_canViewFullCash) {
+                        if (!_canViewFullCash) {
+                          return StreamBuilder<
+                              QuerySnapshot<Map<String, dynamic>>>(
+                            stream: _masterOpsStream,
+                            builder: (context, mOpsSnap) {
+                              final masterOps =
+                                  (mOpsSnap.data?.docs ?? const [])
+                                      .map((d) => d.data())
+                                      .toList()
+                                    ..sort((a, b) {
+                                      final aTs = a['created_at'] as Timestamp?;
+                                      final bTs = b['created_at'] as Timestamp?;
+                                      if (aTs == null && bTs == null) return 0;
+                                      if (aTs == null) return -1;
+                                      if (bTs == null) return 1;
+                                      return bTs.compareTo(aTs);
+                                    });
                               return _buildMasterOnlyView(
                                 wallets: wallets,
-                                sortedOps: sortedOps,
+                                sortedOps: masterOps,
                               );
-                            }
+                            },
+                          );
+                        }
 
-                            return Column(
-                              children: [
-                                // Переключатель вкладок: Наличные кошельки / Безнал (справочно)
-                                Container(
-                                  padding: const EdgeInsets.fromLTRB(
-                                      16, 10, 16, 10),
-                                  decoration: BoxDecoration(
-                                    color: c.surface,
-                                    border: Border(
-                                      bottom: BorderSide(color: c.border),
+                        return Column(
+                          children: [
+                            // Переключатель вкладок: Наличные кошельки / Безнал (справочно)
+                            Container(
+                              padding:
+                                  const EdgeInsets.fromLTRB(16, 10, 16, 10),
+                              decoration: BoxDecoration(
+                                color: c.surface,
+                                border: Border(
+                                  bottom: BorderSide(color: c.border),
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: _buildTabButton(
+                                      index: 0,
+                                      icon: Icons.payments_outlined,
+                                      label: 'Наличные кошельки',
                                     ),
                                   ),
-                                  child: Row(
-                                    children: [
-                                      Expanded(
-                                        child: _buildTabButton(
-                                          index: 0,
-                                          icon: Icons.payments_outlined,
-                                          label: 'Наличные кошельки',
-                                        ),
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Expanded(
-                                        child: _buildTabButton(
-                                          index: 1,
-                                          icon: Icons.credit_card_outlined,
-                                          label: 'Безнал (справочно)',
-                                        ),
-                                      ),
-                                    ],
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: _buildTabButton(
+                                      index: 1,
+                                      icon: Icons.credit_card_outlined,
+                                      label: 'Безнал (справочно)',
+                                    ),
                                   ),
-                                ),
-                                Expanded(
-                                  child: _activeTab == 0
-                                      ? _buildCashWalletsTab(
-                                          wallets: wallets,
-                                          masters: masters,
-                                          sortedOps: sortedOps,
-                                        )
-                                      : _buildCashlessReferenceTab(sortedOps),
-                                ),
-                              ],
-                            );
-                          },
+                                ],
+                              ),
+                            ),
+                            Expanded(
+                              child: _activeTab == 0
+                                  ? _buildCashWalletsTab(
+                                      wallets: wallets,
+                                      masters: masters,
+                                    )
+                                  : StreamBuilder<
+                                      QuerySnapshot<Map<String, dynamic>>>(
+                                      stream: _operationsStream,
+                                      builder: (context, opsSnap) {
+                                        if (opsSnap.connectionState ==
+                                                ConnectionState.waiting &&
+                                            !opsSnap.hasData) {
+                                          return Center(
+                                            child: CircularProgressIndicator(
+                                              color: c.accent,
+                                            ),
+                                          );
+                                        }
+                                        final sortedOps =
+                                            (opsSnap.data?.docs ?? const [])
+                                                .map((d) => d.data())
+                                                .toList()
+                                              ..sort((a, b) {
+                                                final aTs = a['created_at']
+                                                    as Timestamp?;
+                                                final bTs = b['created_at']
+                                                    as Timestamp?;
+                                                if (aTs == null &&
+                                                    bTs == null) {
+                                                  return 0;
+                                                }
+                                                if (aTs == null) return -1;
+                                                if (bTs == null) return 1;
+                                                return bTs.compareTo(aTs);
+                                              });
+                                        return _buildCashlessReferenceTab(
+                                          sortedOps,
+                                        );
+                                      },
+                                    ),
+                            ),
+                          ],
                         );
                       },
                     );
@@ -3466,7 +3302,15 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
     final bool active = _activeTab == index;
     return InkWell(
       borderRadius: BorderRadius.circular(10),
-      onTap: () => setState(() => _activeTab = index),
+      onTap: () => setState(() {
+        _activeTab = index;
+        if (index == 1) {
+          _operationsStream ??=
+              cashOperationsColRef(FirebaseFirestore.instance).snapshots();
+        } else if (!_isHistoryVisible) {
+          _operationsStream = null;
+        }
+      }),
       child: Container(
         padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 10),
         decoration: BoxDecoration(

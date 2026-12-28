@@ -40,6 +40,11 @@ dependencies:
   pdf: ^3.11.3
   printing: ^5.14.3
 
+  # --- Embedded Map Picker & Android GPS ---
+  flutter_map: ^7.0.2
+  latlong2: ^0.9.1
+  location: ^8.0.0
+
 dev_dependencies:
   flutter_test:
     sdk: flutter

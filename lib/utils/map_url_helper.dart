@@ -1,6 +1,50 @@
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+/// Простая пара координат (широта / долгота).
+class MapCoordinates {
+  final double lat;
+  final double lng;
+
+  const MapCoordinates(this.lat, this.lng);
+}
+
+/// Формирует универсальную ссылку Google Карт по координатам выбранной точки.
+String buildGoogleMapsPointUrl(double lat, double lng) {
+  return 'https://maps.google.com/?q=${lat.toStringAsFixed(6)},${lng.toStringAsFixed(6)}';
+}
+
+/// Пытается извлечь координаты (lat, lng) из ссылки карты или текстовой строки.
+MapCoordinates? parseMapCoordinates(String rawInput) {
+  final cleaned = rawInput.trim();
+  if (cleaned.isEmpty) return null;
+
+  final patterns = <RegExp>[
+    RegExp(r'[?&](?:q|query|ll)=(-?\d{1,2}\.\d+)\s*[,+%2C\s]+\s*(-?\d{1,3}\.\d+)',
+        caseSensitive: false),
+    RegExp(r'@(-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+)'),
+    RegExp(r'geo:(-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+)', caseSensitive: false),
+    RegExp(r'^(-?\d{1,2}(?:\.\d+)?)\s*[,;\s]\s*(-?\d{1,3}(?:\.\d+)?)$'),
+  ];
+
+  for (final re in patterns) {
+    final m = re.firstMatch(cleaned);
+    if (m != null) {
+      final lat = double.tryParse(m.group(1)!);
+      final lng = double.tryParse(m.group(2)!);
+      if (lat != null &&
+          lng != null &&
+          lat >= -90 &&
+          lat <= 90 &&
+          lng >= -180 &&
+          lng <= 180) {
+        return MapCoordinates(lat, lng);
+      }
+    }
+  }
+  return null;
+}
+
 /// Преобразует введённую ссылку Google Карт или координаты (`37.95, 58.38`)
 /// в корректный внешний `Uri` для открытия навигации/маршрута.
 Uri? buildExternalMapUri(String rawInput) {

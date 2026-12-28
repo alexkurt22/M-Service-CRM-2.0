@@ -17,7 +17,7 @@ enum ChatsScreenMode {
 
 /// Строго разделённый экран чатов CRM:
 /// - `ChatsScreenMode.clients` («Чат с клиентами») — только список клиентских чатов (без переключения на команду);
-/// - `ChatsScreenMode.team` («Чат команды») — только общий чат, группы и личные 1-на-1 диалоги команды (без переключения на клиентов).
+/// - `ChatsScreenMode.team` («Чат команды») — группы и личные 1-на-1 диалоги команды (без переключения на клиентов).
 class _SeparatedChatsScreen extends StatefulWidget {
   final ChatsScreenMode mode;
 
@@ -220,20 +220,6 @@ class _SeparatedChatsScreenState extends State<_SeparatedChatsScreen> {
     }
   }
 
-  Future<void> _openGeneralTeamChat() async {
-    final roomId = await getOrCreateTeamGeneralChatRoom(_myNormalizedPhone);
-    if (!mounted) return;
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (_) => PrivateChatScreen(
-          roomId: roomId,
-          targetName: 'Общий чат команды',
-        ),
-      ),
-    );
-  }
-
   Future<void> _startChatWithEmployee(
       String empPhone, String empName) async {
     final myNorm = _myNormalizedPhone;
@@ -278,6 +264,8 @@ class _SeparatedChatsScreenState extends State<_SeparatedChatsScreen> {
     final nameController = TextEditingController();
     final List<String> selectedPhones = [];
     bool isSaving = false;
+    final employeesFuture =
+        FirebaseFirestore.instance.collection('employees').get();
 
     showModalBottomSheet(
       context: context,
@@ -332,20 +320,10 @@ class _SeparatedChatsScreenState extends State<_SeparatedChatsScreen> {
                         labelStyle: TextStyle(color: c.textSecondary),
                       ),
                     ),
-                    const SizedBox(height: 16),
-                    Text(
-                      'Выберите участников:',
-                      style: TextStyle(
-                        fontWeight: FontWeight.bold,
-                        color: c.textSecondary,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
+                    const SizedBox(height: 14),
                     Expanded(
                       child: FutureBuilder<QuerySnapshot>(
-                        future: FirebaseFirestore.instance
-                            .collection('employees')
-                            .get(),
+                        future: employeesFuture,
                         builder: (context, snapshot) {
                           if (snapshot.connectionState ==
                               ConnectionState.waiting) {
@@ -362,7 +340,20 @@ class _SeparatedChatsScreenState extends State<_SeparatedChatsScreen> {
                             final empData = d.data() as Map<String, dynamic>;
                             if (empData['is_approved'] == false) return false;
                             return !_isSelfEmployee(d.id, empData);
-                          }).toList();
+                          }).toList()
+                            ..sort((a, b) {
+                              final aName = ((a.data()
+                                          as Map<String, dynamic>)['name'] ??
+                                      '')
+                                  .toString()
+                                  .toLowerCase();
+                              final bName = ((b.data()
+                                          as Map<String, dynamic>)['name'] ??
+                                      '')
+                                  .toString()
+                                  .toLowerCase();
+                              return aName.compareTo(bName);
+                            });
 
                           if (emps.isEmpty) {
                             return Center(
@@ -373,45 +364,105 @@ class _SeparatedChatsScreenState extends State<_SeparatedChatsScreen> {
                             );
                           }
 
-                          return ListView.builder(
-                            itemCount: emps.length,
-                            itemBuilder: (context, i) {
-                              final empDoc = emps[i];
-                              final empData =
-                                  empDoc.data() as Map<String, dynamic>;
-                              final phone =
-                                  _resolveEmployeePhone(empDoc.id, empData);
-                              final name =
-                                  (empData['name'] ?? 'Сотрудник').toString();
-                              final role = (empData['role'] ?? '').toString();
-                              return CheckboxListTile(
-                                activeColor: c.accent,
-                                checkColor: Colors.white,
-                                title: Text(
-                                  name,
-                                  style: TextStyle(color: c.textPrimary),
-                                ),
-                                subtitle: Text(
-                                  role.isNotEmpty ? '$role • $phone' : phone,
-                                  style: TextStyle(
-                                    color: c.textSecondary,
-                                    fontSize: 12,
+                          final allEmpPhones = emps
+                              .map((d) => _resolveEmployeePhone(
+                                    d.id,
+                                    d.data() as Map<String, dynamic>,
+                                  ))
+                              .where((p) => p.isNotEmpty)
+                              .toList();
+                          final bool allSelected = allEmpPhones.isNotEmpty &&
+                              allEmpPhones
+                                  .every((p) => selectedPhones.contains(p));
+
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Container(
+                                decoration: BoxDecoration(
+                                  color: c.surfaceSubtle,
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(
+                                    color: allSelected ? c.accent : c.border,
                                   ),
                                 ),
-                                value: selectedPhones.contains(phone),
-                                onChanged: (val) {
-                                  setModalState(() {
-                                    if (val == true) {
-                                      if (!selectedPhones.contains(phone)) {
-                                        selectedPhones.add(phone);
+                                child: CheckboxListTile(
+                                  dense: true,
+                                  activeColor: c.accent,
+                                  checkColor: Colors.white,
+                                  controlAffinity:
+                                      ListTileControlAffinity.leading,
+                                  title: Text(
+                                    allSelected
+                                        ? 'Снять выбор (${selectedPhones.length}/${allEmpPhones.length})'
+                                        : 'Выбрать всех (${selectedPhones.length}/${allEmpPhones.length})',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 13.5,
+                                      color: allSelected
+                                          ? c.accentText
+                                          : c.textPrimary,
+                                    ),
+                                  ),
+                                  value: allSelected,
+                                  onChanged: (val) {
+                                    setModalState(() {
+                                      selectedPhones.clear();
+                                      if (val == true) {
+                                        selectedPhones.addAll(allEmpPhones);
                                       }
-                                    } else {
-                                      selectedPhones.remove(phone);
-                                    }
-                                  });
-                                },
-                              );
-                            },
+                                    });
+                                  },
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              Expanded(
+                                child: ListView.builder(
+                                  itemCount: emps.length,
+                                  itemBuilder: (context, i) {
+                                    final empDoc = emps[i];
+                                    final empData =
+                                        empDoc.data() as Map<String, dynamic>;
+                                    final phone = _resolveEmployeePhone(
+                                        empDoc.id, empData);
+                                    final name = (empData['name'] ?? 'Сотрудник')
+                                        .toString();
+                                    final role =
+                                        (empData['role'] ?? '').toString();
+                                    return CheckboxListTile(
+                                      activeColor: c.accent,
+                                      checkColor: Colors.white,
+                                      title: Text(
+                                        name,
+                                        style: TextStyle(color: c.textPrimary),
+                                      ),
+                                      subtitle: Text(
+                                        role.isNotEmpty
+                                            ? '$role • $phone'
+                                            : phone,
+                                        style: TextStyle(
+                                          color: c.textSecondary,
+                                          fontSize: 12,
+                                        ),
+                                      ),
+                                      value: selectedPhones.contains(phone),
+                                      onChanged: (val) {
+                                        setModalState(() {
+                                          if (val == true) {
+                                            if (!selectedPhones
+                                                .contains(phone)) {
+                                              selectedPhones.add(phone);
+                                            }
+                                          } else {
+                                            selectedPhones.remove(phone);
+                                          }
+                                        });
+                                      },
+                                    );
+                                  },
+                                ),
+                              ),
+                            ],
                           );
                         },
                       ),
@@ -748,18 +799,6 @@ class _SeparatedChatsScreenState extends State<_SeparatedChatsScreen> {
       return bTime.compareTo(aTime);
     });
 
-    final generalData = roomsById[kTeamGeneralChatRoomId];
-    final int generalUnread =
-        (generalData?['unread_count'] as num?)?.toInt() ?? 0;
-    final String generalLastSender =
-        (generalData?['last_sender'] ?? '').toString();
-    final bool generalHasUnread = generalUnread > 0 &&
-        generalLastSender.isNotEmpty &&
-        (normalizeTmPhone(generalLastSender) ?? generalLastSender) != myNorm;
-    final String generalLastMsg =
-        (generalData?['last_message'] ?? 'Общая переписка всех сотрудников')
-            .toString();
-
     return StreamBuilder<QuerySnapshot>(
       stream: _employeesStream,
       builder: (context, empSnapshot) {
@@ -794,69 +833,7 @@ class _SeparatedChatsScreenState extends State<_SeparatedChatsScreen> {
               bottom: MediaQuery.of(context).padding.bottom + 84,
             ),
             children: [
-              // 1. ОБЩИЙ ЧАТ СОТРУДНИКОВ
-              Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                child: Text(
-                  'ОБЩИЙ ЧАТ',
-                  style: TextStyle(
-                    fontWeight: FontWeight.bold,
-                    color: c.textSecondary,
-                    fontSize: 12,
-                    letterSpacing: 0.8,
-                  ),
-                ),
-              ),
-              Card(
-                elevation: 0,
-                color: c.surface,
-                margin: const EdgeInsets.symmetric(vertical: 4, horizontal: 8),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(AppTheme.radiusCard),
-                  side: BorderSide(
-                    color: generalHasUnread
-                        ? c.accent.withOpacity(0.55)
-                        : c.border,
-                    width: 1,
-                  ),
-                ),
-                child: ListTile(
-                  leading: Badge(
-                    isLabelVisible: generalHasUnread,
-                    backgroundColor: c.danger,
-                    label: Text(generalUnread.toString()),
-                    child: Container(
-                      width: 42,
-                      height: 42,
-                      decoration: BoxDecoration(
-                        color: c.accent.withOpacity(0.14),
-                        shape: BoxShape.circle,
-                        border: Border.all(color: c.accent.withOpacity(0.35)),
-                      ),
-                      child: Icon(Icons.forum_outlined, color: c.accentText),
-                    ),
-                  ),
-                  title: Text(
-                    'Общий чат команды',
-                    style: TextStyle(
-                      fontWeight: FontWeight.bold,
-                      color: c.textPrimary,
-                    ),
-                  ),
-                  subtitle: Text(
-                    generalLastMsg,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: c.textSecondary),
-                  ),
-                  trailing:
-                      Icon(Icons.chevron_right_rounded, color: c.textSecondary),
-                  onTap: _openGeneralTeamChat,
-                ),
-              ),
-
-              // 2. ГРУППОВЫЕ ЧАТЫ СОТРУДНИКОВ
+              // 1. ГРУППОВЫЕ ЧАТЫ СОТРУДНИКОВ
               if (customGroups.isNotEmpty) ...[
                 Padding(
                   padding:

@@ -8,6 +8,8 @@ import 'package:intl/intl.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:file_picker/file_picker.dart';
 import '../services/media_service.dart';
+import '../utils/chat_helper.dart';
+import '../utils/phone_helper.dart';
 import '../widgets/drive_media_widgets.dart';
 import '../widgets/responsive_layout.dart';
 
@@ -66,9 +68,22 @@ class _PrivateChatScreenState extends State<PrivateChatScreen> {
 
   // Защита от повторных записей is_read при каждом скролле
   final Set<String> _markedReadIds = {};
+  bool _isResettingRoomUnread = false;
   late Stream<QuerySnapshot> _messagesStream;
 
   bool get _isClientChat => widget.roomId.startsWith('private_');
+
+  String get _myNormPhone {
+    final raw = (_myPhone ?? '').trim();
+    if (raw.isEmpty) return '';
+    return normalizeTmPhone(raw) ?? raw;
+  }
+
+  String _normPhone(String? raw) {
+    final s = (raw ?? '').trim();
+    if (s.isEmpty) return '';
+    return normalizeTmPhone(s) ?? s;
+  }
 
   Stream<QuerySnapshot> _createMessagesStream(String roomId) {
     return FirebaseFirestore.instance
@@ -82,6 +97,15 @@ class _PrivateChatScreenState extends State<PrivateChatScreen> {
   @override
   void initState() {
     super.initState();
+    if (_isClientChat) {
+      final parsedClient = extractClientPhoneFromRoom(
+        const <String, dynamic>{},
+        roomId: widget.roomId,
+      );
+      if (parsedClient.isNotEmpty) {
+        _clientPhone = parsedClient;
+      }
+    }
     _messagesStream = _createMessagesStream(widget.roomId);
     _loadMyData();
   }
@@ -388,7 +412,8 @@ class _PrivateChatScreenState extends State<PrivateChatScreen> {
 
   Future<void> _loadMyData() async {
     final prefs = await SharedPreferences.getInstance();
-    final phone = (prefs.getString('employee_phone') ?? '').trim();
+    final rawPhone = (prefs.getString('employee_phone') ?? '').trim();
+    final phone = _normPhone(rawPhone);
     if (mounted) setState(() => _myPhone = phone);
 
     if (phone.isNotEmpty) {
@@ -409,16 +434,61 @@ class _PrivateChatScreenState extends State<PrivateChatScreen> {
             .collection('chat_rooms')
             .doc(widget.roomId)
             .get();
-        final participants =
-            (roomSnap.data()?['participants'] as List<dynamic>?) ?? [];
-        for (final p in participants) {
-          final pStr = p.toString();
-          if (pStr.isNotEmpty && pStr != 'admin' && pStr != phone) {
-            if (mounted) setState(() => _clientPhone = pStr);
-            break;
-          }
+        final roomData = roomSnap.data() ?? const <String, dynamic>{};
+        final extracted =
+            extractClientPhoneFromRoom(roomData, roomId: widget.roomId);
+        if (extracted.isNotEmpty && mounted) {
+          setState(() => _clientPhone = extracted);
         }
       } catch (_) {}
+    }
+
+    // Сбрасываем непрочитанный счётчик комнаты сразу при открытии чата,
+    // даже если сотрудник только прочитал сообщения и вышел без ответа.
+    await _resetRoomUnreadIfIncoming();
+  }
+
+  Future<void> _resetRoomUnreadIfIncoming() async {
+    if (_isResettingRoomUnread) return;
+    _isResettingRoomUnread = true;
+    try {
+      final roomRef = FirebaseFirestore.instance
+          .collection('chat_rooms')
+          .doc(widget.roomId);
+      final roomSnap = await roomRef.get();
+      if (!roomSnap.exists || roomSnap.data() == null) return;
+      final roomData = roomSnap.data()!;
+
+      final int unread = (roomData['unread_count'] as num?)?.toInt() ?? 0;
+      if (unread <= 0) return;
+
+      final String lastSenderRaw = (roomData['last_sender'] ?? '').toString();
+      final String lastSenderNorm = _normPhone(lastSenderRaw);
+      final String myNorm = _myNormPhone;
+
+      bool lastIsIncoming;
+      if (_isClientChat) {
+        final String clientNorm = _normPhone(_clientPhone).isNotEmpty
+            ? _normPhone(_clientPhone)
+            : extractClientPhoneFromRoom(roomData, roomId: widget.roomId);
+        if (clientNorm.isNotEmpty) {
+          lastIsIncoming = lastSenderNorm == clientNorm;
+        } else {
+          lastIsIncoming = lastSenderNorm.isNotEmpty &&
+              lastSenderNorm != 'admin' &&
+              lastSenderNorm != myNorm;
+        }
+      } else {
+        lastIsIncoming = lastSenderNorm.isNotEmpty &&
+            (myNorm.isEmpty || lastSenderNorm != myNorm);
+      }
+
+      if (lastIsIncoming) {
+        await roomRef.update({'unread_count': 0});
+      }
+    } catch (_) {
+    } finally {
+      _isResettingRoomUnread = false;
     }
   }
 
@@ -656,18 +726,7 @@ class _PrivateChatScreenState extends State<PrivateChatScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       try {
         await msgRef.update({'is_read': true});
-        // Обнуляем unread_count только если последнее сообщение в комнате действительно входящее
-        final roomRef = FirebaseFirestore.instance
-            .collection('chat_rooms')
-            .doc(widget.roomId);
-        final roomSnap = await roomRef.get();
-        final lastSender = roomSnap.data()?['last_sender']?.toString();
-        final bool lastIsIncoming = _isClientChat
-            ? (_clientPhone != null && lastSender == _clientPhone)
-            : (lastSender != null && lastSender != _myPhone);
-        if (lastIsIncoming && (roomSnap.data()?['unread_count'] as int? ?? 0) > 0) {
-          await roomRef.update({'unread_count': 0});
-        }
+        await _resetRoomUnreadIfIncoming();
       } catch (_) {}
     });
   }
@@ -1246,12 +1305,16 @@ class _PrivateChatScreenState extends State<PrivateChatScreen> {
 
                           final data = displayedMessages[i].data()
                               as Map<String, dynamic>;
-                          final senderPhone = data['sender_phone']?.toString();
-                          final bool isExactMe = senderPhone == _myPhone;
+                          final senderNorm =
+                              _normPhone(data['sender_phone']?.toString());
+                          final myNorm = _myNormPhone;
+                          final clientNorm = _normPhone(_clientPhone);
+                          final bool isExactMe =
+                              myNorm.isNotEmpty && senderNorm == myNorm;
                           final bool isIncoming = _isClientChat
-                              ? (_clientPhone != null
-                                  ? senderPhone == _clientPhone
-                                  : !isExactMe && senderPhone != 'admin')
+                              ? (clientNorm.isNotEmpty
+                                  ? senderNorm == clientNorm
+                                  : !isExactMe && senderNorm != 'admin')
                               : !isExactMe;
                           final bool isRightSide = !isIncoming;
 
