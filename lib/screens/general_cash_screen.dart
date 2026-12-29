@@ -6,6 +6,44 @@ import '../theme/app_theme.dart';
 import '../utils/cash_wallet_helper.dart';
 import '../utils/debt_helper.dart';
 import '../widgets/responsive_layout.dart';
+import 'order_details_screen.dart';
+
+/// Открывает `OrderDetailsScreen` по `orderId` (для кликабельных номеров `MS-...`).
+Future<void> openOrderDetailsById(
+  BuildContext context,
+  String orderId,
+) async {
+  final cleanId = orderId.trim();
+  if (cleanId.isEmpty) return;
+  try {
+    final doc = await FirebaseFirestore.instance
+        .collection('orders')
+        .doc(cleanId)
+        .get();
+    if (!context.mounted) return;
+    if (!doc.exists || doc.data() == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Заказ не найден в базе данных')),
+      );
+      return;
+    }
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => OrderDetailsScreen(
+          orderId: doc.id,
+          orderData: doc.data()!,
+        ),
+      ),
+    );
+  } catch (e) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Не удалось открыть заказ: $e')),
+      );
+    }
+  }
+}
 
 /// Общий упрощённый диалог закрытия Общей кассы (используется и в `GeneralCashScreen`,
 /// и с карточки «Общая касса» на главном экране `CashRegisterScreen`).
@@ -269,26 +307,50 @@ Widget buildSharedCashOperationTile(
   BuildContext context,
   Map<String, dynamic> op, {
   bool isCashlessView = false,
+  bool forSafeView = false,
 }) {
   final c = context.appColors;
   final String type = (op['type'] ?? '').toString();
   final String wallet = (op['wallet'] ?? '').toString();
+  final String toWallet = (op['to_wallet'] ?? '').toString();
   final String walletLabel = (op['wallet_label'] ?? '').toString().trim();
   final String method =
       CashPaymentMethod.normalize(op['payment_method']?.toString());
   final String direction = (op['direction'] ?? 'in').toString();
   final double amount = roundCashAmount(parseOrderAmount(op['amount']));
-  final double delta = roundCashAmount(parseOrderAmount(op['delta']));
-  final double before = roundCashAmount(parseOrderAmount(op['balance_before']));
-  final double after = roundCashAmount(parseOrderAmount(op['balance_after']));
-  final String comment = (op['comment'] ?? '').toString().trim();
+  final bool isIncomingEnvelopeTransferInSafe = forSafeView &&
+      wallet != CashWalletType.safeCash &&
+      toWallet == CashWalletType.safeCash;
+  final double delta = isIncomingEnvelopeTransferInSafe
+      ? amount
+      : roundCashAmount(parseOrderAmount(op['delta']));
+  final double before = isIncomingEnvelopeTransferInSafe
+      ? roundCashAmount(parseOrderAmount(op['safe_balance_before']))
+      : roundCashAmount(parseOrderAmount(op['balance_before']));
+  final double after = isIncomingEnvelopeTransferInSafe
+      ? roundCashAmount(parseOrderAmount(op['safe_balance_after']))
+      : roundCashAmount(parseOrderAmount(op['balance_after']));
+  final String rawComment = (op['comment'] ?? '').toString().trim();
   final String byName = (op['created_by_name'] ?? 'Сотрудник').toString();
   final String masterName = (op['master_name'] ?? '').toString().trim();
+  final String debtOwnerName = (op['debt_owner_name'] ?? '').toString().trim();
+  final String orderId = (op['order_id'] ?? '').toString().trim();
   final String orderNum = (op['order_number_label'] ?? '').toString().trim();
   final ts = op['created_at'] as Timestamp?;
   final String dateStr = ts != null
       ? DateFormat('dd.MM.yyyy HH:mm').format(ts.toDate())
       : 'сейчас';
+
+  // Для операций погашения долга: убираем имя клиента и показываем «Мастер: [Имя]»
+  String comment = rawComment;
+  if (type == CashOperationType.debtPayment) {
+    final String ownerLabel =
+        debtOwnerName.isNotEmpty ? debtOwnerName : masterName;
+    if (orderNum.isNotEmpty || ownerLabel.isNotEmpty) {
+      comment =
+          'Погашение долга${orderNum.isNotEmpty ? ' ($orderNum)' : ''}${ownerLabel.isNotEmpty ? ' • Мастер: $ownerLabel' : ''}';
+    }
+  }
 
   final bool isPositive = isCashlessView
       ? true
@@ -332,6 +394,7 @@ Widget buildSharedCashOperationTile(
       opIcon = Icons.assignment_returned_outlined;
       break;
     case CashOperationType.safeEnvelopeSpend:
+    case CashOperationType.safeEnvelopeTransfer:
       opIcon = Icons.folder_special_outlined;
       break;
     case CashOperationType.safeBillPayment:
@@ -416,21 +479,48 @@ Widget buildSharedCashOperationTile(
                           ),
                         ),
                         if (orderNum.isNotEmpty)
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: c.accent.withOpacity(0.12),
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: Text(
-                              orderNum,
-                              style: TextStyle(
-                                fontSize: 10.5,
-                                fontWeight: FontWeight.w700,
-                                color: c.accentText,
+                          InkWell(
+                            borderRadius: BorderRadius.circular(6),
+                            onTap: orderId.isNotEmpty
+                                ? () => openOrderDetailsById(context, orderId)
+                                : null,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: c.accent.withOpacity(0.14),
+                                borderRadius: BorderRadius.circular(6),
+                                border: orderId.isNotEmpty
+                                    ? Border.all(
+                                        color: c.accent.withOpacity(0.45),
+                                      )
+                                    : null,
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    orderNum,
+                                    style: TextStyle(
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: c.accentText,
+                                      decoration: orderId.isNotEmpty
+                                          ? TextDecoration.underline
+                                          : null,
+                                    ),
+                                  ),
+                                  if (orderId.isNotEmpty) ...[
+                                    const SizedBox(width: 2),
+                                    Icon(
+                                      Icons.open_in_new_rounded,
+                                      size: 11,
+                                      color: c.accentText,
+                                    ),
+                                  ],
+                                ],
                               ),
                             ),
                           ),
@@ -513,8 +603,9 @@ Widget buildSharedCashOperationTile(
 /// Строит сгруппированный по дням список виджетов истории операций.
 List<Widget> buildGroupedCashHistoryList(
   BuildContext context,
-  List<Map<String, dynamic>> ops,
-) {
+  List<Map<String, dynamic>> ops, {
+  bool forSafeView = false,
+}) {
   final c = context.appColors;
   final List<Widget> widgets = [];
   String? lastDayKey;
@@ -556,7 +647,13 @@ List<Widget> buildGroupedCashHistoryList(
       );
       lastDayKey = dayKey;
     }
-    widgets.add(buildSharedCashOperationTile(context, op));
+    widgets.add(
+      buildSharedCashOperationTile(
+        context,
+        op,
+        forSafeView: forSafeView,
+      ),
+    );
   }
 
   return widgets;
@@ -1642,15 +1739,75 @@ class _GeneralCashScreenState extends State<GeneralCashScreen> {
                                           ],
                                         ),
                                         const SizedBox(height: 16),
-                                        Text(
-                                          '${formatCashAmount(wallets.dailyCash)} TMT',
-                                          style: AppTheme.displayStyle(
-                                            fontSize: 32,
-                                            fontWeight: FontWeight.w800,
-                                            color: wallets.dailyCash < 0
-                                                ? c.danger
-                                                : c.success,
-                                          ),
+                                        Row(
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.spaceBetween,
+                                          children: [
+                                            Text(
+                                              'Приход',
+                                              style: TextStyle(
+                                                fontSize: 14,
+                                                fontWeight: FontWeight.w600,
+                                                color: c.textSecondary,
+                                              ),
+                                            ),
+                                            Text(
+                                              '${formatCashAmount(wallets.effectiveDailyShiftIncome)} TMT',
+                                              style: AppTheme.displayStyle(
+                                                fontSize: 16.5,
+                                                fontWeight: FontWeight.w800,
+                                                color: c.accentText,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                        const SizedBox(height: 8),
+                                        Row(
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.spaceBetween,
+                                          children: [
+                                            Text(
+                                              'Расход',
+                                              style: TextStyle(
+                                                fontSize: 14,
+                                                fontWeight: FontWeight.w600,
+                                                color: c.textSecondary,
+                                              ),
+                                            ),
+                                            Text(
+                                              '${formatCashAmount(wallets.dailyShiftExpense)} TMT',
+                                              style: AppTheme.displayStyle(
+                                                fontSize: 16.5,
+                                                fontWeight: FontWeight.w800,
+                                                color: c.danger,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                        Divider(height: 22, color: c.border),
+                                        Row(
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.spaceBetween,
+                                          children: [
+                                            Text(
+                                              'Итог',
+                                              style: AppTheme.displayStyle(
+                                                fontSize: 16,
+                                                fontWeight: FontWeight.w800,
+                                                color: c.textPrimary,
+                                              ),
+                                            ),
+                                            Text(
+                                              '${formatCashAmount(wallets.dailyCash)} TMT',
+                                              style: AppTheme.displayStyle(
+                                                fontSize: 24,
+                                                fontWeight: FontWeight.w800,
+                                                color: wallets.dailyCash < 0
+                                                    ? c.danger
+                                                    : c.success,
+                                              ),
+                                            ),
+                                          ],
                                         ),
                                       ],
                                     ),

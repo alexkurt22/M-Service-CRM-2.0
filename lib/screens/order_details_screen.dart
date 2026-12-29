@@ -112,10 +112,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
   final TextEditingController _cancelReasonCtrl = TextEditingController();
   final TextEditingController _cancelSumCtrl = TextEditingController();
 
-  // Аналитика 2.0: словарь автодополнения и себестоимость (себестоимость строго только для view_finance)
+  // Аналитика 2.0: словарь категорий и себестоимость (себестоимость строго только для view_finance)
   AnalyticsDictionary _analyticsDict = AnalyticsDictionary.defaults();
-  List<WorkPhraseSuggestion> _workSuggestions = const [];
-  final Map<String, String> _selectedAutocompletePhraseToCat = {};
   bool _costPriceManuallyEdited = false;
   AutoOrderCostResult? _autoCostResult;
   bool _didLoadAutoCost = false;
@@ -1674,31 +1672,6 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     } catch (_) {}
   }
 
-  void _onJobDetailsChanged(String value) {
-    final nextSuggestions = suggestWorkPhrases(
-      text: value,
-      dictionary: _analyticsDict,
-      maxResults: 6,
-    );
-    setState(() {
-      _workSuggestions = nextSuggestions;
-    });
-  }
-
-  void _applyWorkSuggestion(WorkPhraseSuggestion suggestion) {
-    final nextText =
-        applyWorkPhraseSuggestion(_jobDetailsCtrl.text, suggestion.phrase);
-    setState(() {
-      _selectedAutocompletePhraseToCat[suggestion.phrase.toLowerCase()] =
-          suggestion.categoryName;
-      _jobDetailsCtrl.text = nextText;
-      _jobDetailsCtrl.selection = TextSelection.fromPosition(
-        TextPosition(offset: nextText.length),
-      );
-      _workSuggestions = const [];
-    });
-  }
-
   Future<void> _showEditCostAndCategoriesDialog() async {
     if (!_hasFinanceAccess) return;
     final db = FirebaseFirestore.instance;
@@ -3151,12 +3124,6 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
 
           // Автоматическое определение аналитических категорий
           final List<String> explicitCats = [];
-          final String jobLow = cleanedJobDetails.toLowerCase();
-          _selectedAutocompletePhraseToCat.forEach((phraseLow, catName) {
-            if (jobLow.contains(phraseLow) && !explicitCats.contains(catName)) {
-              explicitCats.add(catName);
-            }
-          });
           if (autoCost != null) {
             for (final sc in autoCost.storeCategories) {
               if (!explicitCats.contains(sc)) explicitCats.add(sc);
@@ -3171,6 +3138,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
             refillsAddedOverride: refillsAdded,
           );
           updates['analytics_categories'] = resolvedAnalyticsCategories;
+          updates['review_completed'] = false;
 
           // Себестоимость: ручной ввод (только для view_finance) либо автоснимок из Магазина/Сейфа
           if (_hasFinanceAccess &&
@@ -3200,6 +3168,26 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
           updates['debt_amount'] = formatOrderAmount(manualDebt);
           updates['debt_amount_num'] = manualDebt;
           updates['has_debt'] = hasDebt;
+          if (hasDebt) {
+            final String existingOwnerPhone = normalizeCashMasterPhone(
+              (freshOrder['debt_owner_phone'] ?? '').toString(),
+            );
+            if (existingOwnerPhone.isEmpty) {
+              final String assignedPhone = normalizeCashMasterPhone(
+                (freshOrder['assigned_to'] ?? '').toString(),
+              );
+              final String assignedName =
+                  (freshOrder['assigned_name'] ?? '').toString().trim();
+              final String resolvedOwnerPhone = assignedPhone.isNotEmpty
+                  ? assignedPhone
+                  : normalizeCashMasterPhone((_myPhone ?? '').trim());
+              final String resolvedOwnerName = assignedPhone.isNotEmpty
+                  ? (assignedName.isNotEmpty ? assignedName : assignedPhone)
+                  : _myName;
+              updates['debt_owner_phone'] = resolvedOwnerPhone;
+              updates['debt_owner_name'] = resolvedOwnerName;
+            }
+          }
           updates['is_just_delayed'] = false;
 
           final String normalizedMethod =
@@ -5650,6 +5638,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                                 mainAxisAlignment:
                                                     MainAxisAlignment
                                                         .spaceBetween,
+                                                crossAxisAlignment:
+                                                    CrossAxisAlignment.center,
                                                 children: [
                                                   Expanded(
                                                     child: Column(
@@ -5658,27 +5648,40 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                                               .start,
                                                       children: [
                                                         Row(
+                                                          crossAxisAlignment:
+                                                              CrossAxisAlignment
+                                                                  .start,
                                                           children: [
-                                                            Icon(
-                                                              Icons.print,
-                                                              color:
-                                                                  context.appColors.warning,
-                                                              size: 18,
+                                                            Padding(
+                                                              padding:
+                                                                  const EdgeInsets
+                                                                      .only(
+                                                                      top: 1),
+                                                              child: Icon(
+                                                                Icons.print,
+                                                                color: context
+                                                                    .appColors
+                                                                    .warning,
+                                                                size: 18,
+                                                              ),
                                                             ),
                                                             const SizedBox(
                                                                 width: 6),
-                                                            Text(
-                                                              'Заправка картриджей',
-                                                              style: TextStyle(
-                                                                fontWeight:
-                                                                    FontWeight
-                                                                        .bold,
-                                                                fontSize: 14,
-                                                                color: isDark
-                                                                    ? Colors
-                                                                        .white
-                                                                    : Colors
-                                                                        .black87,
+                                                            Expanded(
+                                                              child: Text(
+                                                                'Заправка картриджей',
+                                                                softWrap: true,
+                                                                style: TextStyle(
+                                                                  fontWeight:
+                                                                      FontWeight
+                                                                          .bold,
+                                                                  fontSize: 14,
+                                                                  color: isDark
+                                                                      ? Colors
+                                                                          .white
+                                                                      : Colors
+                                                                          .black87,
+                                                                ),
                                                               ),
                                                             ),
                                                           ],
@@ -5687,12 +5690,15 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                                             height: 2),
                                                         Text(
                                                           'На карте заправок: $progress/$_punchCycle (всего $_clientRefills шт.)',
+                                                          softWrap: true,
                                                           style: TextStyle(
                                                             fontSize: 12,
                                                             fontWeight:
                                                                 FontWeight.w600,
                                                             color: isDark
-                                                                ? context.appColors.textSecondary
+                                                                ? context
+                                                                    .appColors
+                                                                    .textSecondary
                                                                 : Colors
                                                                     .blueGrey[
                                                                     700],
@@ -5701,6 +5707,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                                       ],
                                                     ),
                                                   ),
+                                                  const SizedBox(width: 8),
                                                   Container(
                                                     decoration: BoxDecoration(
                                                       color: context.appColors.surfaceSubtle,
@@ -5833,139 +5840,18 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                     ),
                                     TextField(
                                       controller: _jobDetailsCtrl,
-                                      onChanged: _onJobDetailsChanged,
                                       style: TextStyle(
                                         color: context.appColors.textPrimary,
                                       ),
                                       decoration: InputDecoration(
                                         labelText:
                                             'Выполненные работы (детали)',
-                                        helperText:
-                                            'Начните вводить работу — появятся быстрые подсказки (можно писать свободно)',
-                                        helperMaxLines: 2,
                                         labelStyle: TextStyle(
                                           color: context.appColors.textSecondary,
                                         ),
                                       ),
                                       maxLines: 3,
                                     ),
-                                    if (_workSuggestions.isNotEmpty)
-                                      Container(
-                                        margin: const EdgeInsets.only(top: 6),
-                                        decoration: BoxDecoration(
-                                          color: context.appColors.surface,
-                                          borderRadius:
-                                              BorderRadius.circular(10),
-                                          border: Border.all(
-                                            color: context.appColors.accent
-                                                .withOpacity(0.5),
-                                          ),
-                                          boxShadow: [
-                                            BoxShadow(
-                                              color: Colors.black.withOpacity(
-                                                isDark ? 0.25 : 0.06,
-                                              ),
-                                              blurRadius: 6,
-                                              offset: const Offset(0, 2),
-                                            ),
-                                          ],
-                                        ),
-                                        child: Column(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: List<Widget>.generate(
-                                            _workSuggestions.length,
-                                            (idx) {
-                                              final s = _workSuggestions[idx];
-                                              return Column(
-                                                mainAxisSize: MainAxisSize.min,
-                                                children: [
-                                                  InkWell(
-                                                    borderRadius:
-                                                        BorderRadius.vertical(
-                                                      top: idx == 0
-                                                          ? const Radius
-                                                              .circular(10)
-                                                          : Radius.zero,
-                                                      bottom: idx ==
-                                                              _workSuggestions
-                                                                      .length -
-                                                                  1
-                                                          ? const Radius
-                                                              .circular(10)
-                                                          : Radius.zero,
-                                                    ),
-                                                    onTap: () =>
-                                                        _applyWorkSuggestion(s),
-                                                    child: Padding(
-                                                      padding: const EdgeInsets
-                                                          .symmetric(
-                                                        horizontal: 12,
-                                                        vertical: 9,
-                                                      ),
-                                                      child: Row(
-                                                        children: [
-                                                          Icon(
-                                                            Icons
-                                                                .auto_awesome_outlined,
-                                                            size: 15,
-                                                            color: context
-                                                                .appColors
-                                                                .accentText,
-                                                          ),
-                                                          const SizedBox(
-                                                              width: 8),
-                                                          Expanded(
-                                                            child: Text(
-                                                              s.phrase,
-                                                              maxLines: 1,
-                                                              overflow:
-                                                                  TextOverflow
-                                                                      .ellipsis,
-                                                              style: TextStyle(
-                                                                fontSize: 13,
-                                                                fontWeight:
-                                                                    FontWeight
-                                                                        .w600,
-                                                                color: context
-                                                                    .appColors
-                                                                    .textPrimary,
-                                                              ),
-                                                            ),
-                                                          ),
-                                                          const SizedBox(
-                                                              width: 8),
-                                                          Text(
-                                                            s.categoryName,
-                                                            maxLines: 1,
-                                                            overflow:
-                                                                TextOverflow
-                                                                    .ellipsis,
-                                                            style: TextStyle(
-                                                              fontSize: 11,
-                                                              color: context
-                                                                  .appColors
-                                                                  .textSecondary,
-                                                            ),
-                                                          ),
-                                                        ],
-                                                      ),
-                                                    ),
-                                                  ),
-                                                  if (idx <
-                                                      _workSuggestions.length -
-                                                          1)
-                                                    Divider(
-                                                      height: 1,
-                                                      color: context
-                                                          .appColors.border
-                                                          .withOpacity(0.7),
-                                                    ),
-                                                ],
-                                              );
-                                            },
-                                          ),
-                                        ),
-                                      ),
                                     const SizedBox(height: 8),
                                   ],
                                   if (_hasPrepaidBonuses)

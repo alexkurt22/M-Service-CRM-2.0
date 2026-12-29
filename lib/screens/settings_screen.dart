@@ -9,12 +9,14 @@ import '../services/windows_desktop_service.dart';
 import '../theme/app_theme.dart';
 import '../theme/brand_config.dart';
 import '../utils/auth_helper.dart';
+import '../utils/cash_wallet_helper.dart';
 import '../widgets/responsive_layout.dart';
 import 'admin_notes_screen.dart';
 import 'bonus_distribution_screen.dart';
 import 'categories_management_screen.dart';
 import 'employees_management_screen.dart';
 import 'reviews_management_screen.dart';
+import 'statistics_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -63,6 +65,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
         _userRole == 'Менеджер' ||
         _userPermissions.contains('manage_settings');
   }
+
+  bool get _hasFinanceAccess =>
+      canViewFullCashRegister(_userRole, _userPermissions);
 
   @override
   void initState() {
@@ -888,7 +893,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
     ];
   }
 
-  List<Widget> _buildOrdersAndReferencesContent({required bool isAdmin}) {
+  List<Widget> _buildOrdersAndReferencesContent({
+    required bool isAdmin,
+    required bool hasFinanceAccess,
+  }) {
     final c = context.appColors;
     return [
       _buildNavRow(
@@ -901,6 +909,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
           MaterialPageRoute(builder: (_) => const AdminNotesScreen()),
         ),
       ),
+      if (hasFinanceAccess)
+        _buildNavRow(
+          icon: Icons.analytics_outlined,
+          iconColor: c.accentText,
+          title: 'Категории услуг и аналитика',
+          subtitle: 'Словарь направлений, категорий и ключевых слов статистики',
+          onTap: () => showAnalyticsDictionaryEditorSheet(
+            context,
+            updatedBy: _userName.isNotEmpty ? _userName : _userRole,
+          ),
+        ),
       if (isAdmin) ...[
         _buildNavRow(
           icon: Icons.category_outlined,
@@ -1259,6 +1278,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Widget build(BuildContext context) {
     final c = context.appColors;
     final bool isAdmin = _isAdmin;
+    final bool hasFinanceAccess = _hasFinanceAccess;
     final bool isWindows = !kIsWeb && Platform.isWindows;
     final bool showNotificationsCategory = isAdmin || isWindows;
 
@@ -1300,19 +1320,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
                     // 3. ЗАКАЗЫ И СПРАВОЧНИКИ (База знаний видна всем; остальное — строго по RBAC)
                     _buildCategoryCard(
-                      icon: isAdmin
+                      icon: (isAdmin || hasFinanceAccess)
                           ? Icons.tune_rounded
                           : Icons.menu_book_outlined,
                       iconColor: c.accentText,
-                      title: isAdmin
+                      title: (isAdmin || hasFinanceAccess)
                           ? 'Заказы и справочники'
                           : 'База знаний',
                       subtitle: isAdmin
-                          ? 'База знаний, категории заявок, сотрудники и отзывы'
-                          : 'Внутренние заметки и инструкции для работы',
+                          ? 'База знаний, категории услуг и заявок, сотрудники и отзывы'
+                          : (hasFinanceAccess
+                              ? 'База знаний и категории услуг аналитики'
+                              : 'Внутренние заметки и инструкции для работы'),
                       initiallyExpanded: !isAdmin,
-                      children:
-                          _buildOrdersAndReferencesContent(isAdmin: isAdmin),
+                      children: _buildOrdersAndReferencesContent(
+                        isAdmin: isAdmin,
+                        hasFinanceAccess: hasFinanceAccess,
+                      ),
                     ),
 
                     // 4. УВЕДОМЛЕНИЯ И WINDOWS DESKTOP

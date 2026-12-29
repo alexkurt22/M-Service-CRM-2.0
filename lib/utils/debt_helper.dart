@@ -196,30 +196,22 @@ Future<bool> showPayDebtDialog({
   bool paidSuccess = false;
   String? validationError;
   String selectedPaymentMethod = CashPaymentMethod.cash;
-  bool creditToAssignedMaster = false;
 
   final bool isOffice = isOfficeCashRole(staffRole, staffPermissions);
-  final String rawAssignedPhone =
-      (orderData['assigned_to'] ?? orderData['master_phone'] ?? '')
+  final String rawOwnerPhone = (orderData['debt_owner_phone'] ??
+          orderData['assigned_to'] ??
+          orderData['master_phone'] ??
+          '')
+      .toString()
+      .trim();
+  final String debtOwnerPhone = normalizeCashMasterPhone(rawOwnerPhone);
+  final String rawOwnerName =
+      (orderData['debt_owner_name'] ?? orderData['assigned_name'] ?? '')
           .toString()
           .trim();
-  final String assignedPhone = normalizeCashMasterPhone(rawAssignedPhone);
-  final String rawAssignedName =
-      (orderData['assigned_name'] ?? '').toString().trim();
-  final String assignedName = rawAssignedName.isNotEmpty
-      ? rawAssignedName
-      : (assignedPhone.isNotEmpty ? assignedPhone : 'Мастер');
-  final bool hasAssignedMaster = assignedPhone.isNotEmpty;
-
-  // Если на заказ мастер НЕ назначен, загружаем активных сотрудников (включая Владельца)
-  // один раз для ручного выбора при оплате наличными в «Кассу мастера».
-  final Future<QuerySnapshot<Map<String, dynamic>>>? activeEmployeesFuture =
-      (isOffice && !hasAssignedMaster)
-          ? FirebaseFirestore.instance.collection('employees').get()
-          : null;
-
-  String? selectedManualMasterPhone;
-  String? selectedManualMasterName;
+  final String debtOwnerName = rawOwnerName.isNotEmpty
+      ? rawOwnerName
+      : (debtOwnerPhone.isNotEmpty ? debtOwnerPhone : '');
 
   await showDialog(
     context: context,
@@ -229,34 +221,17 @@ Future<bool> showPayDebtDialog({
         builder: (dialogCtx, setDialogState) {
           final c = dialogCtx.appColors;
           final bool isCash = CashPaymentMethod.isCash(selectedPaymentMethod);
-          final bool canChooseCashBox = isOffice && isCash;
-
-          final String effectiveMasterName = hasAssignedMaster
-              ? assignedName
-              : (selectedManualMasterName ?? '');
 
           String destinationHint;
           if (!isCash) {
             destinationHint =
                 'Запишется справочно в «Безнал ($selectedPaymentMethod)» — наличные кошельки не изменятся.';
           } else if (isOffice) {
-            if (creditToAssignedMaster) {
-              if (hasAssignedMaster) {
-                destinationHint =
-                    'Наличные поступят строго в Кассу мастера ($assignedName).';
-              } else if (selectedManualMasterPhone != null &&
-                  selectedManualMasterPhone!.isNotEmpty) {
-                destinationHint =
-                    'Наличные поступят в Кассу мастера ($effectiveMasterName).';
-              } else {
-                destinationHint =
-                    'Выберите сотрудника ниже для зачисления в Кассу мастера.';
-              }
-            } else {
-              destinationHint = 'Наличные поступят в Общую кассу.';
-            }
+            destinationHint =
+                'Наличные автоматически поступят в Общую кассу.';
           } else {
-            destinationHint = 'Наличные поступят в вашу Кассу мастера.';
+            destinationHint =
+                'Наличные поступят в вашу кассу (раздел «Погашение долгов»).';
           }
 
           return AlertDialog(
@@ -352,207 +327,10 @@ Future<bool> showPayDebtDialog({
                               : (_) => setDialogState(() {
                                     selectedPaymentMethod = method;
                                     validationError = null;
-                                    if (!CashPaymentMethod.isCash(method)) {
-                                      creditToAssignedMaster = false;
-                                    }
                                   }),
                         );
                       }).toList(),
                     ),
-                    if (canChooseCashBox) ...[
-                      const SizedBox(height: 12),
-                      Text(
-                        'В кассу:',
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w700,
-                          color: c.textSecondary,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 6,
-                        children: [
-                          ChoiceChip(
-                            showCheckmark: false,
-                            selected: !creditToAssignedMaster,
-                            selectedColor: c.success,
-                            backgroundColor: c.surfaceSubtle,
-                            side: BorderSide(
-                              color: !creditToAssignedMaster
-                                  ? c.success
-                                  : c.border,
-                            ),
-                            label: Text(
-                              'Общая касса',
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                                color: !creditToAssignedMaster
-                                    ? Colors.white
-                                    : c.textPrimary,
-                              ),
-                            ),
-                            onSelected: isSaving
-                                ? null
-                                : (_) => setDialogState(() {
-                                      creditToAssignedMaster = false;
-                                      validationError = null;
-                                    }),
-                          ),
-                          ChoiceChip(
-                            showCheckmark: false,
-                            selected: creditToAssignedMaster,
-                            selectedColor: c.warning,
-                            backgroundColor: c.surfaceSubtle,
-                            side: BorderSide(
-                              color:
-                                  creditToAssignedMaster ? c.warning : c.border,
-                            ),
-                            label: Text(
-                              hasAssignedMaster
-                                  ? 'Касса мастера ($assignedName)'
-                                  : 'Касса мастера',
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                                color: creditToAssignedMaster
-                                    ? Colors.white
-                                    : c.textPrimary,
-                              ),
-                            ),
-                            onSelected: isSaving
-                                ? null
-                                : (_) => setDialogState(() {
-                                      creditToAssignedMaster = true;
-                                      validationError = null;
-                                    }),
-                          ),
-                        ],
-                      ),
-                      if (creditToAssignedMaster &&
-                          !hasAssignedMaster &&
-                          activeEmployeesFuture != null) ...[
-                        const SizedBox(height: 10),
-                        FutureBuilder<QuerySnapshot<Map<String, dynamic>>>(
-                          future: activeEmployeesFuture,
-                          builder: (context, empSnap) {
-                            if (empSnap.connectionState ==
-                                ConnectionState.waiting) {
-                              return const Padding(
-                                padding: EdgeInsets.symmetric(vertical: 8),
-                                child: LinearProgressIndicator(minHeight: 3),
-                              );
-                            }
-                            final Map<String, String> activeByPhone = {};
-                            for (final doc in (empSnap.data?.docs ?? const [])) {
-                              final d = doc.data();
-                              if (d['is_approved'] == false) continue;
-                              final rawPhone =
-                                  (d['phone'] ?? doc.id).toString().trim();
-                              final norm = normalizeCashMasterPhone(
-                                rawPhone.isNotEmpty ? rawPhone : doc.id,
-                              );
-                              if (norm.isEmpty) continue;
-                              final name =
-                                  (d['name'] ?? '').toString().trim();
-                              final role =
-                                  (d['role'] ?? '').toString().trim();
-                              final label = name.isNotEmpty
-                                  ? (role.isNotEmpty ? '$name ($role)' : name)
-                                  : norm;
-                              activeByPhone[norm] = label;
-                            }
-                            // Гарантируем, что текущий сотрудник (включая Владельца) есть в списке
-                            final myNorm = normalizeCashMasterPhone(staffPhone);
-                            if (myNorm.isNotEmpty &&
-                                !activeByPhone.containsKey(myNorm)) {
-                              activeByPhone[myNorm] =
-                                  staffName.trim().isNotEmpty
-                                      ? staffName.trim()
-                                      : myNorm;
-                            }
-
-                            final entries = activeByPhone.entries.toList()
-                              ..sort((a, b) => a.value
-                                  .toLowerCase()
-                                  .compareTo(b.value.toLowerCase()));
-
-                            if (entries.isEmpty) {
-                              return Text(
-                                'Нет активных сотрудников для выбора.',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: c.danger,
-                                ),
-                              );
-                            }
-
-                            final String? validSelection =
-                                (selectedManualMasterPhone != null &&
-                                        entries.any((e) =>
-                                            e.key == selectedManualMasterPhone))
-                                    ? selectedManualMasterPhone
-                                    : null;
-
-                            return DropdownButtonFormField<String>(
-                              value: validSelection,
-                              dropdownColor: c.surface,
-                              style: TextStyle(color: c.textPrimary),
-                              decoration: const InputDecoration(
-                                labelText: 'Выберите сотрудника *',
-                                prefixIcon: Icon(Icons.engineering_outlined),
-                              ),
-                              items: entries
-                                  .map(
-                                    (e) => DropdownMenuItem<String>(
-                                      value: e.key,
-                                      child: Text(
-                                        e.value,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                    ),
-                                  )
-                                  .toList(),
-                              onChanged: isSaving
-                                  ? null
-                                  : (val) {
-                                      if (val == null) return;
-                                      String cleanName = val;
-                                      for (final doc
-                                          in (empSnap.data?.docs ?? const [])) {
-                                        final d = doc.data();
-                                        final rawP = (d['phone'] ?? doc.id)
-                                            .toString()
-                                            .trim();
-                                        final norm = normalizeCashMasterPhone(
-                                          rawP.isNotEmpty ? rawP : doc.id,
-                                        );
-                                        if (norm == val) {
-                                          final n = (d['name'] ?? '')
-                                              .toString()
-                                              .trim();
-                                          if (n.isNotEmpty) cleanName = n;
-                                          break;
-                                        }
-                                      }
-                                      if (cleanName == val && val == myNorm) {
-                                        cleanName = staffName.trim().isNotEmpty
-                                            ? staffName.trim()
-                                            : val;
-                                      }
-                                      setDialogState(() {
-                                        selectedManualMasterPhone = val;
-                                        selectedManualMasterName = cleanName;
-                                        validationError = null;
-                                      });
-                                    },
-                            );
-                          },
-                        ),
-                      ],
-                    ],
                     const SizedBox(height: 10),
                     Container(
                       padding: const EdgeInsets.all(10),
@@ -619,17 +397,6 @@ Future<bool> showPayDebtDialog({
                           });
                           return;
                         }
-                        if (canChooseCashBox &&
-                            creditToAssignedMaster &&
-                            !hasAssignedMaster &&
-                            (selectedManualMasterPhone == null ||
-                                selectedManualMasterPhone!.isEmpty)) {
-                          setDialogState(() {
-                            validationError =
-                                'Выберите сотрудника для зачисления в Кассу мастера';
-                          });
-                          return;
-                        }
 
                         setDialogState(() {
                           validationError = null;
@@ -686,31 +453,36 @@ Future<bool> showPayDebtDialog({
                             final String orderNumLabel =
                                 rawDocNum.isNotEmpty ? rawDocNum : shortId;
 
-                            final String freshAssignedRaw =
-                                (current['assigned_to'] ??
+                            final String freshOwnerRaw =
+                                (current['debt_owner_phone'] ??
+                                        current['assigned_to'] ??
                                         current['master_phone'] ??
                                         '')
                                     .toString()
                                     .trim();
-                            final String freshAssignedPhone =
-                                normalizeCashMasterPhone(freshAssignedRaw);
-                            final String freshAssignedName =
-                                (current['assigned_name'] ?? '')
+                            final String freshOwnerPhone =
+                                normalizeCashMasterPhone(freshOwnerRaw);
+                            final String freshOwnerNameRaw =
+                                (current['debt_owner_name'] ??
+                                        current['assigned_name'] ??
+                                        '')
                                     .toString()
                                     .trim();
-
-                            final String? targetMasterPhone =
-                                freshAssignedPhone.isNotEmpty
-                                    ? freshAssignedPhone
-                                    : selectedManualMasterPhone;
-                            final String? targetMasterName =
-                                freshAssignedPhone.isNotEmpty
-                                    ? (freshAssignedName.isNotEmpty
-                                        ? freshAssignedName
-                                        : assignedName)
-                                    : selectedManualMasterName;
+                            final String resolvedDebtOwnerPhone =
+                                freshOwnerPhone.isNotEmpty
+                                    ? freshOwnerPhone
+                                    : debtOwnerPhone;
+                            final String resolvedDebtOwnerName =
+                                freshOwnerNameRaw.isNotEmpty
+                                    ? freshOwnerNameRaw
+                                    : (debtOwnerName.isNotEmpty
+                                        ? debtOwnerName
+                                        : (resolvedDebtOwnerPhone.isNotEmpty
+                                            ? resolvedDebtOwnerPhone
+                                            : staffName));
 
                             // 2. Атомарное зачисление в живую Кассу / справочный Безнал
+                            // Владелец / офис -> строго Общая касса; сотрудник -> его касса
                             final creditRes = applyPaymentInTransaction(
                               tx: tx,
                               db: db,
@@ -722,9 +494,11 @@ Future<bool> showPayDebtDialog({
                               staffName: staffName,
                               staffRole: staffRole,
                               staffPermissions: staffPermissions,
-                              creditToAssignedMaster: creditToAssignedMaster,
-                              assignedMasterPhone: targetMasterPhone,
-                              assignedMasterName: targetMasterName,
+                              creditToAssignedMaster: false,
+                              assignedMasterPhone: resolvedDebtOwnerPhone,
+                              assignedMasterName: resolvedDebtOwnerName,
+                              debtOwnerPhone: resolvedDebtOwnerPhone,
+                              debtOwnerName: resolvedDebtOwnerName,
                               orderId: orderId,
                               orderNumberLabel: orderNumLabel,
                               clientName: (current['client_name'] ?? '')
