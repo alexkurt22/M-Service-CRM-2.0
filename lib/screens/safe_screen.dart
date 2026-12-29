@@ -1527,6 +1527,319 @@ class _SafeScreenState extends State<SafeScreen> {
     commentCtrl.dispose();
   }
 
+  // ==================== ДИАЛОГ: ЗАПЛАНИРОВАТЬ ПЕРЕЧИСЛЕНИЕМ ====================
+  Future<void> _showPlanNonCashBillDialog({
+    required SafeMonthlyBill bill,
+  }) async {
+    if (!bill.isUnpaid) return;
+    final double remaining = bill.remainingAmount > 0.009
+        ? bill.remainingAmount
+        : bill.amount;
+    if (remaining <= 0.009) return;
+
+    final bool hadPlan = bill.hasPlannedNonCash;
+    final double initialAmount =
+        hadPlan ? bill.effectivePlannedNonCash : remaining;
+    final amountCtrl = TextEditingController(
+      text: formatCashAmount(initialAmount),
+    );
+    bool isSaving = false;
+    String? errorText;
+
+    final String monthLabel = formatSafeMonthKeyLabel(bill.monthKey);
+
+    await showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => SafeArea(
+        child: StatefulBuilder(
+          builder: (dCtx, setDlgState) {
+            final c = dCtx.appColors;
+            final double entered = parseOrderAmount(amountCtrl.text);
+            final bool isOver = entered > remaining + 0.009;
+            final double previewCashLoad = !isOver && entered > 0.009
+                ? roundCashAmount(remaining - entered)
+                : remaining;
+            final double clampedCashLoad =
+                previewCashLoad > 0.009 ? previewCashLoad : 0.0;
+
+            return AlertDialog(
+              title: Row(
+                children: [
+                  Icon(Icons.credit_card_outlined, color: c.success),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'План оплаты перечислением',
+                      style: AppTheme.displayStyle(
+                        fontSize: 16.5,
+                        fontWeight: FontWeight.w700,
+                        color: c.textPrimary,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              content: SizedBox(
+                width: 430,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: c.surfaceSubtle,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: c.border),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '${bill.title} • $monthLabel',
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w700,
+                                color: c.textPrimary,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    'Остаток к оплате: ${formatCashAmount(remaining)} TMT',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                      color: c.textSecondary,
+                                    ),
+                                  ),
+                                ),
+                                TextButton(
+                                  style: TextButton.styleFrom(
+                                    visualDensity: VisualDensity.compact,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                    ),
+                                  ),
+                                  onPressed: isSaving
+                                      ? null
+                                      : () => setDlgState(() {
+                                            amountCtrl.text =
+                                                formatCashAmount(remaining);
+                                            errorText = null;
+                                          }),
+                                  child: const Text(
+                                    'Весь остаток',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              'Счёт останется в чек-листе до фактической оплаты, но сразу разгрузит наличный Сейф.',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: c.textSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: amountCtrl,
+                        enabled: !isSaving,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        style: TextStyle(color: c.textPrimary),
+                        onChanged: (_) => setDlgState(() => errorText = null),
+                        decoration: InputDecoration(
+                          labelText: 'Сумма перечислением (TMT) *',
+                          helperText: !isOver && entered > 0.009
+                              ? 'Безнал: ${formatCashAmount(entered)} TMT • В нагрузке на Сейф: ${formatCashAmount(clampedCashLoad)} TMT'
+                              : 'Укажите всю сумму остатка или часть',
+                          helperMaxLines: 2,
+                          errorText: isOver
+                              ? 'Не больше остатка (${formatCashAmount(remaining)} TMT)'
+                              : null,
+                          prefixIcon: Icon(
+                            Icons.credit_card_outlined,
+                            color: c.success,
+                          ),
+                        ),
+                      ),
+                      if (hadPlan) ...[
+                        const SizedBox(height: 12),
+                        OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: c.danger,
+                            side: BorderSide(
+                              color: c.danger.withOpacity(0.55),
+                            ),
+                          ),
+                          onPressed: isSaving
+                              ? null
+                              : () async {
+                                  setDlgState(() {
+                                    errorText = null;
+                                    isSaving = true;
+                                  });
+                                  try {
+                                    await setSafeBillPlannedNonCash(
+                                      db: FirebaseFirestore.instance,
+                                      billId: bill.id,
+                                      plannedAmount: 0.0,
+                                      staffPhone: _myPhone,
+                                    );
+                                    if (ctx.mounted) Navigator.pop(ctx);
+                                    if (mounted) {
+                                      ScaffoldMessenger.of(context)
+                                          .showSnackBar(
+                                        SnackBar(
+                                          content: Text(
+                                            'План безналом по «${bill.title}» снят',
+                                          ),
+                                        ),
+                                      );
+                                    }
+                                  } catch (e) {
+                                    setDlgState(() {
+                                      isSaving = false;
+                                      errorText = _friendlyError(e);
+                                    });
+                                  }
+                                },
+                          icon: const Icon(Icons.close_rounded, size: 17),
+                          label: const Text(
+                            'Снять план',
+                            style: TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                      ],
+                      if (errorText != null) ...[
+                        const SizedBox(height: 10),
+                        Text(
+                          errorText!,
+                          style: TextStyle(
+                            color: c.danger,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: isSaving ? null : () => Navigator.pop(ctx),
+                  child: Text('Отмена',
+                      style: TextStyle(color: c.textSecondary)),
+                ),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: c.success,
+                    foregroundColor: Colors.white,
+                  ),
+                  onPressed: (isSaving || isOver)
+                      ? null
+                      : () async {
+                          final amt = parseOrderAmount(amountCtrl.text);
+                          if (amt <= 0.009) {
+                            if (hadPlan) {
+                              setDlgState(() {
+                                errorText = null;
+                                isSaving = true;
+                              });
+                              try {
+                                await setSafeBillPlannedNonCash(
+                                  db: FirebaseFirestore.instance,
+                                  billId: bill.id,
+                                  plannedAmount: 0.0,
+                                  staffPhone: _myPhone,
+                                );
+                                if (ctx.mounted) Navigator.pop(ctx);
+                                if (mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                        'План безналом по «${bill.title}» снят',
+                                      ),
+                                    ),
+                                  );
+                                }
+                              } catch (e) {
+                                setDlgState(() {
+                                  isSaving = false;
+                                  errorText = _friendlyError(e);
+                                });
+                              }
+                              return;
+                            }
+                            setDlgState(() =>
+                                errorText = 'Введите сумму больше 0 TMT');
+                            return;
+                          }
+                          setDlgState(() {
+                            errorText = null;
+                            isSaving = true;
+                          });
+                          try {
+                            final saved = await setSafeBillPlannedNonCash(
+                              db: FirebaseFirestore.instance,
+                              billId: bill.id,
+                              plannedAmount: amt,
+                              staffPhone: _myPhone,
+                            );
+                            if (ctx.mounted) Navigator.pop(ctx);
+                            if (mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    'Запланировано безналом: ${formatCashAmount(saved)} TMT («${bill.title}»)',
+                                  ),
+                                  backgroundColor: Colors.green,
+                                ),
+                              );
+                            }
+                          } catch (e) {
+                            setDlgState(() {
+                              isSaving = false;
+                              errorText = _friendlyError(e);
+                            });
+                          }
+                        },
+                  child: isSaving
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Text('СОХРАНИТЬ'),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+
+    amountCtrl.dispose();
+  }
+
   // ==================== ДИАЛОГ: ОПЛАТИТЬ ОБЯЗАТЕЛЬНЫЙ ПЛАТЁЖ ====================
   Future<void> _showPayBillDialog({
     required SafeMonthlyBill bill,
@@ -1535,11 +1848,15 @@ class _SafeScreenState extends State<SafeScreen> {
     final double remaining = bill.remainingAmount > 0.009
         ? bill.remainingAmount
         : bill.amount;
+    final double plannedNonCash = bill.effectivePlannedNonCash;
+    final bool hasPlan = plannedNonCash > 0.009;
+    final double defaultPayAmount = hasPlan ? plannedNonCash : remaining;
+
     final amountCtrl = TextEditingController(
-      text: formatCashAmount(remaining),
+      text: formatCashAmount(defaultPayAmount),
     );
     final commentCtrl = TextEditingController();
-    bool payWithSafeCash = true;
+    bool payWithSafeCash = !hasPlan;
     bool isSaving = false;
     String? errorText;
 
@@ -1618,6 +1935,19 @@ class _SafeScreenState extends State<SafeScreen> {
                                     : FontWeight.w400,
                               ),
                             ),
+                            if (hasPlan) ...[
+                              const SizedBox(height: 4),
+                              Text(
+                                bill.cashRemainingAmount > 0.009
+                                    ? 'План безналом: ${formatCashAmount(plannedNonCash)} TMT • Наличные: ${formatCashAmount(bill.cashRemainingAmount)} TMT'
+                                    : 'Запланировано перечислением: ${formatCashAmount(plannedNonCash)} TMT',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: c.success,
+                                ),
+                              ),
+                            ],
                           ],
                         ),
                       ),
@@ -1872,6 +2202,7 @@ class _SafeScreenState extends State<SafeScreen> {
     required double totalSafeFunds,
     required double envelopesSum,
     required double unpaidBillsSum,
+    required double totalPlannedNonCash,
     required double obligations,
   }) {
     final c = context.appColors;
@@ -1984,6 +2315,42 @@ class _SafeScreenState extends State<SafeScreen> {
               valueColor: c.textPrimary,
               valueSize: 17.5,
             ),
+            if (totalPlannedNonCash > 0.009) ...[
+              const SizedBox(height: 6),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: c.success.withOpacity(isDark ? 0.16 : 0.10),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: c.success.withOpacity(0.35)),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.credit_card_outlined,
+                        size: 14,
+                        color: c.success,
+                      ),
+                      const SizedBox(width: 5),
+                      Text(
+                        'План безналом: ${formatCashAmount(totalPlannedNonCash)} TMT',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: c.success,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
             const SizedBox(height: 12),
 
             // 6. Прогресс-бар
@@ -2467,11 +2834,14 @@ class _SafeScreenState extends State<SafeScreen> {
         return bMs.compareTo(aMs);
       });
 
-    double unpaidTotal = 0.0;
+    double unpaidCashTotal = 0.0;
+    double plannedNonCashTotal = 0.0;
     for (final b in unpaidBills) {
-      unpaidTotal += b.remainingAmount;
+      unpaidCashTotal += b.cashRemainingAmount;
+      plannedNonCashTotal += b.effectivePlannedNonCash;
     }
-    unpaidTotal = roundCashAmount(unpaidTotal);
+    unpaidCashTotal = roundCashAmount(unpaidCashTotal);
+    plannedNonCashTotal = roundCashAmount(plannedNonCashTotal);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2483,7 +2853,9 @@ class _SafeScreenState extends State<SafeScreen> {
             const SizedBox(width: 6),
             Expanded(
               child: Text(
-                'ОБЯЗАТЕЛЬНЫЕ ПЛАТЕЖИ МЕСЯЦА (${formatCashAmount(unpaidTotal)} TMT)',
+                plannedNonCashTotal > 0.009
+                    ? 'ОБЯЗАТЕЛЬНЫЕ ПЛАТЕЖИ МЕСЯЦА (${formatCashAmount(unpaidCashTotal)} TMT • план безналом ${formatCashAmount(plannedNonCashTotal)} TMT)'
+                    : 'ОБЯЗАТЕЛЬНЫЕ ПЛАТЕЖИ МЕСЯЦА (${formatCashAmount(unpaidCashTotal)} TMT)',
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w800,
@@ -2533,6 +2905,11 @@ class _SafeScreenState extends State<SafeScreen> {
             final bool isPastMonth = bill.monthKey.isNotEmpty &&
                 bill.monthKey.compareTo(currentMonthKey) < 0;
             final String monthLabel = formatSafeMonthKeyLabel(bill.monthKey);
+            final double plannedNonCash = bill.effectivePlannedNonCash;
+            final double cashRemaining = bill.cashRemainingAmount;
+            final bool hasPlan = plannedNonCash > 0.009;
+            final bool isFullyPlannedNonCash =
+                hasPlan && cashRemaining <= 0.009;
 
             return Card(
               elevation: 0,
@@ -2541,111 +2918,198 @@ class _SafeScreenState extends State<SafeScreen> {
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(12),
                 side: BorderSide(
-                  color: isPastMonth ? c.warning.withOpacity(0.75) : c.border,
-                  width: isPastMonth ? 1.3 : 1.0,
+                  color: isPastMonth
+                      ? c.warning.withOpacity(0.75)
+                      : isFullyPlannedNonCash
+                          ? c.success.withOpacity(0.55)
+                          : c.border,
+                  width: (isPastMonth || isFullyPlannedNonCash) ? 1.3 : 1.0,
                 ),
               ),
               child: Padding(
                 padding: const EdgeInsets.all(12),
-                child: Row(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  '${bill.title} • $monthLabel',
-                                  style: TextStyle(
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w700,
-                                    color: c.textPrimary,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 4),
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 4,
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            children: [
-                              Text(
-                                bill.isPartiallyPaid
-                                    ? 'Осталось ${formatCashAmount(bill.remainingAmount)} из ${formatCashAmount(bill.amount)} TMT'
-                                    : '${formatCashAmount(bill.amount)} TMT',
-                                style: AppTheme.displayStyle(
-                                  fontSize: bill.isPartiallyPaid ? 14.5 : 16,
-                                  fontWeight: FontWeight.w800,
-                                  color: (isPastMonth || bill.isPartiallyPaid)
-                                      ? c.warning
-                                      : c.textPrimary,
-                                ),
-                              ),
-                              if (bill.isPartiallyPaid)
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 7,
-                                    vertical: 2,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: c.success.withOpacity(0.12),
-                                    borderRadius: BorderRadius.circular(6),
-                                  ),
-                                  child: Text(
-                                    'Внесено: ${formatCashAmount(bill.paidTotal)} TMT',
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w700,
-                                      color: c.success,
-                                    ),
-                                  ),
-                                ),
-                              if (isPastMonth)
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 7,
-                                    vertical: 2,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: c.warning.withOpacity(0.14),
-                                    borderRadius: BorderRadius.circular(6),
-                                  ),
-                                  child: Text(
-                                    'Прошлый месяц',
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w700,
-                                      color: c.warning,
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ],
+                    Text(
+                      '${bill.title} • $monthLabel',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        color: c.textPrimary,
                       ),
                     ),
-                    const SizedBox(width: 10),
-                    ElevatedButton(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: c.accent,
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 10,
+                    const SizedBox(height: 5),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 5,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(
+                          bill.isPartiallyPaid
+                              ? 'Осталось ${formatCashAmount(bill.remainingAmount)} из ${formatCashAmount(bill.amount)} TMT'
+                              : '${formatCashAmount(bill.amount)} TMT',
+                          style: AppTheme.displayStyle(
+                            fontSize: bill.isPartiallyPaid ? 14.5 : 16,
+                            fontWeight: FontWeight.w800,
+                            color: (isPastMonth || bill.isPartiallyPaid)
+                                ? c.warning
+                                : c.textPrimary,
+                          ),
                         ),
-                      ),
-                      onPressed: () => _showPayBillDialog(
-                        bill: bill,
-                        wallets: wallets,
-                      ),
-                      child: const Text(
-                        'Оплатить',
-                        style: TextStyle(fontWeight: FontWeight.w700),
-                      ),
+                        if (bill.isPartiallyPaid)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: c.success.withOpacity(0.12),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              'Внесено: ${formatCashAmount(bill.paidTotal)} TMT',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: c.success,
+                              ),
+                            ),
+                          ),
+                        if (hasPlan)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: c.success.withOpacity(0.14),
+                              borderRadius: BorderRadius.circular(6),
+                              border: Border.all(
+                                color: c.success.withOpacity(0.4),
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.credit_card_outlined,
+                                  size: 13,
+                                  color: c.success,
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  'План: безнал ${formatCashAmount(plannedNonCash)} TMT',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                    color: c.success,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        if (hasPlan && cashRemaining > 0.009)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: c.warning.withOpacity(0.12),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              'Наличные: ${formatCashAmount(cashRemaining)} TMT',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: c.warning,
+                              ),
+                            ),
+                          ),
+                        if (isPastMonth)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: c.warning.withOpacity(0.14),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              'Прошлый месяц',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: c.warning,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      alignment: WrapAlignment.end,
+                      children: [
+                        OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor:
+                                hasPlan ? c.success : c.textSecondary,
+                            backgroundColor: hasPlan
+                                ? c.success.withOpacity(0.08)
+                                : Colors.transparent,
+                            side: BorderSide(
+                              color: hasPlan
+                                  ? c.success.withOpacity(0.6)
+                                  : c.border,
+                            ),
+                            visualDensity: VisualDensity.compact,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 8,
+                            ),
+                          ),
+                          onPressed: () => _showPlanNonCashBillDialog(
+                            bill: bill,
+                          ),
+                          icon: Icon(
+                            hasPlan
+                                ? Icons.check_circle_outline_rounded
+                                : Icons.credit_card_outlined,
+                            size: 16,
+                          ),
+                          label: Text(
+                            hasPlan ? 'План безнал ✓' : 'План: безнал',
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        ElevatedButton(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: c.accent,
+                            foregroundColor: Colors.white,
+                            visualDensity: VisualDensity.compact,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 9,
+                            ),
+                          ),
+                          onPressed: () => _showPayBillDialog(
+                            bill: bill,
+                            wallets: wallets,
+                          ),
+                          child: const Text(
+                            'Оплатить',
+                            style: TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),
@@ -3327,17 +3791,23 @@ class _SafeScreenState extends State<SafeScreen> {
                                     final double envelopesSum =
                                         config.totalEnvelopesReserved;
 
-                                    double unpaidBillsSum = 0.0;
+                                    double unpaidCashBillsSum = 0.0;
+                                    double totalPlannedNonCash = 0.0;
                                     for (final b in allBills) {
                                       if (b.isUnpaid) {
-                                        unpaidBillsSum += b.remainingAmount;
+                                        unpaidCashBillsSum +=
+                                            b.cashRemainingAmount;
+                                        totalPlannedNonCash +=
+                                            b.effectivePlannedNonCash;
                                       }
                                     }
-                                    unpaidBillsSum =
-                                        roundCashAmount(unpaidBillsSum);
+                                    unpaidCashBillsSum =
+                                        roundCashAmount(unpaidCashBillsSum);
+                                    totalPlannedNonCash =
+                                        roundCashAmount(totalPlannedNonCash);
 
                                     final double obligations = roundCashAmount(
-                                        envelopesSum + unpaidBillsSum);
+                                        envelopesSum + unpaidCashBillsSum);
                                     final double unallocatedPool =
                                         roundCashAmount(
                                             totalSafeFunds - envelopesSum);
@@ -3357,7 +3827,9 @@ class _SafeScreenState extends State<SafeScreen> {
                                           pendingRefunds: pendingRefunds,
                                           totalSafeFunds: totalSafeFunds,
                                           envelopesSum: envelopesSum,
-                                          unpaidBillsSum: unpaidBillsSum,
+                                          unpaidBillsSum: unpaidCashBillsSum,
+                                          totalPlannedNonCash:
+                                              totalPlannedNonCash,
                                           obligations: obligations,
                                         ),
                                         const SizedBox(height: 12),
@@ -4056,6 +4528,7 @@ class _SafeSettingsScreenState extends State<SafeSettingsScreen> {
     final amountCtrl = TextEditingController(
       text: existing != null ? formatCashAmount(existing.amount) : '',
     );
+    bool defaultNonCash = existing?.defaultNonCash ?? false;
     bool isSaving = false;
     String? errorText;
 
@@ -4109,6 +4582,49 @@ class _SafeSettingsScreenState extends State<SafeSettingsScreen> {
                           prefixIcon: Icon(Icons.payments_outlined),
                         ),
                       ),
+                      const SizedBox(height: 12),
+                      Container(
+                        decoration: BoxDecoration(
+                          color: defaultNonCash
+                              ? c.success.withOpacity(0.10)
+                              : c.surfaceSubtle,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: defaultNonCash
+                                ? c.success.withOpacity(0.5)
+                                : c.border,
+                          ),
+                        ),
+                        child: CheckboxListTile(
+                          value: defaultNonCash,
+                          activeColor: c.success,
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 2,
+                          ),
+                          controlAffinity: ListTileControlAffinity.leading,
+                          title: Text(
+                            'По умолчанию перечислением',
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w700,
+                              color: c.textPrimary,
+                            ),
+                          ),
+                          subtitle: Text(
+                            'Новые месяцы будут создаваться в плане безналом и не грузить наличный Сейф.',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: c.textSecondary,
+                            ),
+                          ),
+                          onChanged: isSaving
+                              ? null
+                              : (val) => setDlgState(
+                                    () => defaultNonCash = val == true,
+                                  ),
+                        ),
+                      ),
                       if (errorText != null) ...[
                         const SizedBox(height: 10),
                         Text(
@@ -4157,6 +4673,7 @@ class _SafeSettingsScreenState extends State<SafeSettingsScreen> {
                               title: title,
                               amount: amt,
                               isActive: existing?.isActive ?? true,
+                              defaultNonCash: defaultNonCash,
                               staffPhone: widget.myPhone,
                             );
                             if (ctx.mounted) Navigator.pop(ctx);
@@ -4647,6 +5164,48 @@ class _SafeSettingsScreenState extends State<SafeSettingsScreen> {
                                                 fontWeight: FontWeight.w600,
                                               ),
                                             ),
+                                            if (tmpl.defaultNonCash) ...[
+                                              const SizedBox(height: 4),
+                                              Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                  horizontal: 7,
+                                                  vertical: 2,
+                                                ),
+                                                decoration: BoxDecoration(
+                                                  color: c.success
+                                                      .withOpacity(0.12),
+                                                  borderRadius:
+                                                      BorderRadius.circular(6),
+                                                  border: Border.all(
+                                                    color: c.success
+                                                        .withOpacity(0.35),
+                                                  ),
+                                                ),
+                                                child: Row(
+                                                  mainAxisSize:
+                                                      MainAxisSize.min,
+                                                  children: [
+                                                    Icon(
+                                                      Icons
+                                                          .credit_card_outlined,
+                                                      size: 12,
+                                                      color: c.success,
+                                                    ),
+                                                    const SizedBox(width: 4),
+                                                    Text(
+                                                      'Безнал по умолч.',
+                                                      style: TextStyle(
+                                                        fontSize: 11,
+                                                        fontWeight:
+                                                            FontWeight.w700,
+                                                        color: c.success,
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                            ],
                                           ],
                                         ),
                                       ),

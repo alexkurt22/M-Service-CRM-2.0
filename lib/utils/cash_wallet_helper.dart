@@ -1751,6 +1751,7 @@ class SafeBillTemplate {
   final String title;
   final double amount;
   final bool isActive;
+  final bool defaultNonCash;
   final Timestamp? createdAt;
   final Timestamp? updatedAt;
 
@@ -1759,6 +1760,7 @@ class SafeBillTemplate {
     required this.title,
     required this.amount,
     required this.isActive,
+    this.defaultNonCash = false,
     this.createdAt,
     this.updatedAt,
   });
@@ -1770,6 +1772,7 @@ class SafeBillTemplate {
       title: (data['title'] ?? 'Платёж').toString().trim(),
       amount: amt > 0 ? amt : 0.0,
       isActive: data['is_active'] != false,
+      defaultNonCash: data['default_non_cash'] == true,
       createdAt: data['created_at'] is Timestamp
           ? data['created_at'] as Timestamp
           : null,
@@ -1783,6 +1786,7 @@ class SafeBillTemplate {
     String? title,
     double? amount,
     bool? isActive,
+    bool? defaultNonCash,
     Timestamp? updatedAt,
   }) {
     return SafeBillTemplate(
@@ -1790,6 +1794,7 @@ class SafeBillTemplate {
       title: title ?? this.title,
       amount: roundCashAmount(amount ?? this.amount),
       isActive: isActive ?? this.isActive,
+      defaultNonCash: defaultNonCash ?? this.defaultNonCash,
       createdAt: createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
     );
@@ -1801,6 +1806,7 @@ class SafeBillTemplate {
       'title': title.trim(),
       'amount': roundCashAmount(amount < 0 ? 0.0 : amount),
       'is_active': isActive,
+      'default_non_cash': defaultNonCash,
       if (createdAt != null) 'created_at': createdAt,
       'updated_at': updatedAt ?? Timestamp.now(),
     };
@@ -1904,6 +1910,7 @@ class SafeMonthlyBill {
   final String monthKey;
   final double amount;
   final String status;
+  final double plannedNonCashAmount;
   final Timestamp? paidAt;
   final double? paidAmount;
   final List<Map<String, dynamic>> payments;
@@ -1919,6 +1926,7 @@ class SafeMonthlyBill {
     required this.monthKey,
     required this.amount,
     required this.status,
+    this.plannedNonCashAmount = 0.0,
     this.paidAt,
     this.paidAmount,
     this.payments = const [],
@@ -1947,6 +1955,27 @@ class SafeMonthlyBill {
     final rem = roundCashAmount(amount - paidTotal);
     return rem > 0.009 ? rem : 0.0;
   }
+
+  /// Запланированная сумма к оплате перечислением (безналом),
+  /// всегда в пределах `0 .. remainingAmount`.
+  double get effectivePlannedNonCash {
+    if (!isUnpaid) return 0.0;
+    final double rem = remainingAmount;
+    if (rem <= 0.009) return 0.0;
+    final double raw = roundCashAmount(plannedNonCashAmount);
+    if (raw <= 0.009) return 0.0;
+    return raw >= rem - 0.009 ? rem : raw;
+  }
+
+  /// Реальная нагрузка на наличный Сейф по этому счёту (`max(0, remaining - plannedNonCash)`).
+  double get cashRemainingAmount {
+    if (!isUnpaid) return 0.0;
+    final double cashRem =
+        roundCashAmount(remainingAmount - effectivePlannedNonCash);
+    return cashRem > 0.009 ? cashRem : 0.0;
+  }
+
+  bool get hasPlannedNonCash => effectivePlannedNonCash > 0.009;
 
   /// Счёт частично оплачен, но ещё не закрыт полностью.
   bool get isPartiallyPaid =>
@@ -1985,6 +2014,9 @@ class SafeMonthlyBill {
 
   factory SafeMonthlyBill.fromDoc(String id, Map<String, dynamic> data) {
     final amt = roundCashAmount(parseOrderAmount(data['amount']));
+    final rawPlanned = roundCashAmount(
+      parseOrderAmount(data['planned_non_cash_amount']),
+    );
     final rawPaidAmt = data['paid_amount'];
     final double? pAmt = rawPaidAmt != null
         ? roundCashAmount(parseOrderAmount(rawPaidAmt))
@@ -2005,6 +2037,7 @@ class SafeMonthlyBill {
       monthKey: (data['month_key'] ?? '').toString().trim(),
       amount: amt > 0 ? amt : 0.0,
       status: (data['status'] ?? SafeMonthlyBillStatus.unpaid).toString(),
+      plannedNonCashAmount: rawPlanned > 0.009 ? rawPlanned : 0.0,
       paidAt:
           data['paid_at'] is Timestamp ? data['paid_at'] as Timestamp : null,
       paidAmount: pAmt,
@@ -2612,6 +2645,7 @@ Future<String> upsertSafeBillTemplate({
   required String title,
   required double amount,
   bool isActive = true,
+  bool defaultNonCash = false,
   required String staffPhone,
 }) async {
   final String cleanTitle = title.trim();
@@ -2645,6 +2679,7 @@ Future<String> upsertSafeBillTemplate({
       title: cleanTitle,
       amount: safeAmount,
       isActive: existing != null ? isActive : true,
+      defaultNonCash: defaultNonCash,
       createdAt: existing?.createdAt ?? Timestamp.now(),
       updatedAt: Timestamp.now(),
     );
@@ -2659,9 +2694,17 @@ Future<String> upsertSafeBillTemplate({
     if (currentBillSnap.exists && currentBillSnap.data() != null) {
       final billData = currentBillSnap.data()!;
       if ((billData['status'] ?? '') == SafeMonthlyBillStatus.unpaid) {
+        final existingBill =
+            SafeMonthlyBill.fromDoc(currentBillSnap.id, billData);
+        final double rawNewRem =
+            roundCashAmount(safeAmount - existingBill.paidTotal);
+        final double clampedRem = rawNewRem > 0.009 ? rawNewRem : 0.0;
+        final double currentPlanned = existingBill.plannedNonCashAmount;
+        final bool needClampPlanned = currentPlanned > clampedRem + 0.009;
         tx.update(currentBillRef, {
           'title': cleanTitle,
           'amount': safeAmount,
+          if (needClampPlanned) 'planned_non_cash_amount': clampedRem,
           'updated_at': FieldValue.serverTimestamp(),
         });
       }
@@ -2886,6 +2929,9 @@ Future<void> syncSafeMonthlyBills({
 
     // Идемпотентное создание внутри транзакции (защита от дублей при параллельном открытии)
     final billRef = billsCol.doc(targetBillId);
+    final double billAmount = roundCashAmount(template.amount);
+    final double initialPlannedNonCash =
+        template.defaultNonCash ? billAmount : 0.0;
     await db.runTransaction((tx) async {
       final snap = await tx.get(billRef);
       if (snap.exists) return;
@@ -2893,8 +2939,9 @@ Future<void> syncSafeMonthlyBills({
         'template_id': template.id,
         'title': template.title,
         'month_key': currentMonthKey,
-        'amount': roundCashAmount(template.amount),
+        'amount': billAmount,
         'status': SafeMonthlyBillStatus.unpaid,
+        'planned_non_cash_amount': initialPlannedNonCash,
         'paid_at': null,
         'paid_amount': null,
         'created_at': FieldValue.serverTimestamp(),
@@ -2902,6 +2949,58 @@ Future<void> syncSafeMonthlyBills({
       });
     });
   }
+}
+
+/// Устанавливает (или сбрасывает при `plannedAmount == 0`) запланированную сумму
+/// оплаты обязательного платежа перечислением/безналом (`planned_non_cash_amount`).
+/// Не закрывает счёт и не трогает наличные кошельки; всегда ограничивает в `0 .. remainingAmount`.
+Future<double> setSafeBillPlannedNonCash({
+  required FirebaseFirestore db,
+  required String billId,
+  required double plannedAmount,
+  required String staffPhone,
+}) async {
+  final double requested = roundCashAmount(plannedAmount);
+  if (requested < -0.009) {
+    throw const CashWalletException(
+      'Сумма планирования не может быть отрицательной.',
+    );
+  }
+
+  final billRef = safeMonthlyBillsColRef(db).doc(billId);
+  final String actorPhone = staffPhone.trim();
+  double savedAmount = 0.0;
+
+  await db.runTransaction((tx) async {
+    final billSnap = await tx.get(billRef);
+    if (!billSnap.exists || billSnap.data() == null) {
+      throw const CashWalletException('Запись платежа не найдена.');
+    }
+
+    final bill = SafeMonthlyBill.fromDoc(billId, billSnap.data()!);
+    if (!bill.isUnpaid) {
+      throw const CashWalletException('Этот платёж уже полностью оплачен.');
+    }
+
+    final double rem = bill.remainingAmount;
+    double clamped;
+    if (requested < 0.01 || rem <= 0.009) {
+      clamped = 0.0;
+    } else if (requested >= rem - 0.009) {
+      clamped = rem;
+    } else {
+      clamped = roundCashAmount(requested);
+    }
+
+    savedAmount = clamped;
+    tx.update(billRef, {
+      'planned_non_cash_amount': clamped,
+      'planned_non_cash_updated_by': actorPhone,
+      'updated_at': FieldValue.serverTimestamp(),
+    });
+  });
+
+  return savedAmount;
 }
 
 /// Оплата обязательного платежа месяца (поддерживает честную частичную и смешанную оплату):
@@ -2950,6 +3049,23 @@ Future<bool> paySafeMonthlyBill({
     final double newPaid = roundCashAmount(bill.paidTotal + safeAmount);
     final bool isFullyPaid = newPaid >= bill.amount - 0.009;
     becameFullyPaid = isFullyPaid;
+
+    final double rawNewRemaining = roundCashAmount(bill.amount - newPaid);
+    final double newRemaining =
+        (isFullyPaid || rawNewRemaining <= 0.009) ? 0.0 : rawNewRemaining;
+    final double currentPlanned = bill.effectivePlannedNonCash;
+    double newPlannedNonCash;
+    if (isFullyPaid) {
+      newPlannedNonCash = 0.0;
+    } else if (!payWithSafeCash) {
+      double diff = roundCashAmount(currentPlanned - safeAmount);
+      if (diff < 0.01) diff = 0.0;
+      newPlannedNonCash = diff > newRemaining ? newRemaining : diff;
+    } else {
+      newPlannedNonCash =
+          currentPlanned > newRemaining ? newRemaining : currentPlanned;
+      if (newPlannedNonCash < 0.01) newPlannedNonCash = 0.0;
+    }
 
     final rawPayments = billData['payments'];
     final List<dynamic> updatedPayments =
@@ -3030,6 +3146,7 @@ Future<bool> paySafeMonthlyBill({
     tx.update(billRef, {
       'status': nextStatus,
       'paid_amount': newPaid,
+      'planned_non_cash_amount': newPlannedNonCash,
       'payments': updatedPayments,
       if (isFullyPaid) 'paid_at': FieldValue.serverTimestamp(),
       'last_payment_at': FieldValue.serverTimestamp(),
