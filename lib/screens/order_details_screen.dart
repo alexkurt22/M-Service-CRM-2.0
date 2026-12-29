@@ -17,9 +17,9 @@ import '../services/pdf_document_service.dart';
 import '../utils/analytics_helper.dart';
 import '../utils/cash_wallet_helper.dart';
 import '../utils/chat_helper.dart';
+import '../utils/client_address_helper.dart';
 import '../utils/debt_helper.dart';
 import '../utils/loyalty_helper.dart';
-import '../utils/map_url_helper.dart';
 import '../utils/order_number_helper.dart';
 import '../utils/phone_helper.dart';
 import '../utils/store_helper.dart';
@@ -64,6 +64,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
   // Подтянутый адрес, карта и данные лояльности клиента
   String _clientProfileAddress = '';
   String _clientProfileMapUrl = '';
+  List<ClientAddress> _clientSavedAddresses = [];
   int _clientRefills = 0;
   int _clientBonuses = 0;
   int _punchCycle = 5;
@@ -2096,9 +2097,14 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
         }
       }
       if (mounted && clientData != null) {
-        final addr = (clientData['address'] ?? '').toString().trim();
-        final mapUrl = (clientData['address_map_url'] ?? '').toString().trim();
+        final savedAddrs = parseClientAddresses(clientData);
+        final primary = savedAddrs.isNotEmpty ? savedAddrs.first : null;
+        final addr =
+            primary?.address ?? (clientData['address'] ?? '').toString().trim();
+        final mapUrl = primary?.effectiveMapUrl ??
+            (clientData['address_map_url'] ?? '').toString().trim();
         setState(() {
+          _clientSavedAddresses = savedAddrs;
           if (addr.isNotEmpty) _clientProfileAddress = addr;
           if (mapUrl.isNotEmpty) _clientProfileMapUrl = mapUrl;
           _clientRefills = getClientRefills(clientData);
@@ -2249,146 +2255,217 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
 
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(
-          (_effectiveAddress.isEmpty && _effectiveMapUrl.isEmpty)
-              ? 'Добавить адрес и карту'
-              : 'Изменить адрес и карту',
-          style: TextStyle(
-            color: context.appColors.textPrimary,
-            fontWeight: FontWeight.bold,
-          ),
-        ),
-        content: SizedBox(
-          width: 420,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: addrCtrl,
-                  maxLines: 3,
-                  autofocus: true,
-                  style: TextStyle(color: context.appColors.textPrimary),
-                  decoration: const InputDecoration(
-                    labelText: 'Письменный адрес клиента',
-                    hintText: 'Например: 11 мкр, дом 15, кв 42',
-                    prefixIcon: Icon(Icons.location_on_outlined),
-                  ),
+      builder: (ctx) => SafeArea(
+        child: StatefulBuilder(
+          builder: (dialogCtx, setDlgState) {
+            final c = dialogCtx.appColors;
+            return AlertDialog(
+              title: Text(
+                (_effectiveAddress.isEmpty && _effectiveMapUrl.isEmpty)
+                    ? 'Добавить адрес и карту'
+                    : 'Изменить адрес и карту',
+                style: TextStyle(
+                  color: c.textPrimary,
+                  fontWeight: FontWeight.bold,
                 ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: mapUrlCtrl,
-                  keyboardType: TextInputType.url,
-                  style: TextStyle(color: context.appColors.textPrimary),
-                  decoration: const InputDecoration(
-                    labelText: 'Ссылка Google Карт / координаты',
-                    hintText: 'https://maps.app.goo.gl/... или 37.95, 58.38',
-                    prefixIcon: Icon(Icons.map_outlined),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: context.appColors.accentText,
-                      side: BorderSide(
-                        color: context.appColors.accent.withOpacity(0.6),
-                      ),
-                    ),
-                    onPressed: () async {
-                      final pickedUrl = await Navigator.push<String>(
-                        ctx,
-                        MaterialPageRoute(
-                          builder: (_) => MapPickerScreen(
-                            initialMapUrl: mapUrlCtrl.text.trim(),
+              ),
+              content: SizedBox(
+                width: 420,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (_clientSavedAddresses.isNotEmpty) ...[
+                        Text(
+                          'Сохранённые адреса клиента:',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: c.textSecondary,
                           ),
                         ),
-                      );
-                      if (pickedUrl != null && pickedUrl.trim().isNotEmpty) {
-                        mapUrlCtrl.text = pickedUrl.trim();
-                      }
-                    },
-                    icon: const Icon(Icons.add_location_alt_outlined, size: 18),
-                    label: const Text(
-                      'Выбрать на карте',
-                      style: TextStyle(fontWeight: FontWeight.w600),
-                    ),
+                        const SizedBox(height: 6),
+                        ..._clientSavedAddresses.map((saved) {
+                          final bool isPicked =
+                              normalizeClientAddressText(addrCtrl.text) ==
+                                      normalizeClientAddressText(
+                                          saved.address) &&
+                                  mapUrlCtrl.text.trim() ==
+                                      saved.effectiveMapUrl;
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 6),
+                            child: ClientAddressRow(
+                              item: saved,
+                              selected: isPicked,
+                              leading: Icon(
+                                isPicked
+                                    ? Icons.check_circle_rounded
+                                    : Icons.location_on_outlined,
+                                size: 17,
+                                color: isPicked ? c.accent : c.textSecondary,
+                              ),
+                              onTap: () {
+                                setDlgState(() {
+                                  addrCtrl.text = saved.address;
+                                  mapUrlCtrl.text = saved.effectiveMapUrl;
+                                });
+                              },
+                            ),
+                          );
+                        }),
+                        const SizedBox(height: 10),
+                      ],
+                      TextField(
+                        controller: addrCtrl,
+                        maxLines: 3,
+                        autofocus: _clientSavedAddresses.isEmpty,
+                        style: TextStyle(color: c.textPrimary),
+                        onChanged: (_) => setDlgState(() {}),
+                        decoration: const InputDecoration(
+                          labelText: 'Письменный адрес клиента',
+                          hintText: 'Например: 11 мкр, дом 15, кв 42',
+                          prefixIcon: Icon(Icons.location_on_outlined),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: mapUrlCtrl,
+                        keyboardType: TextInputType.url,
+                        style: TextStyle(color: c.textPrimary),
+                        onChanged: (_) => setDlgState(() {}),
+                        decoration: const InputDecoration(
+                          labelText: 'Ссылка Google Карт / координаты',
+                          hintText:
+                              'https://maps.app.goo.gl/... или 37.95, 58.38',
+                          prefixIcon: Icon(Icons.map_outlined),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: c.accentText,
+                            side: BorderSide(
+                              color: c.accent.withOpacity(0.6),
+                            ),
+                          ),
+                          onPressed: () async {
+                            final pickedUrl = await Navigator.push<String>(
+                              ctx,
+                              MaterialPageRoute(
+                                builder: (_) => MapPickerScreen(
+                                  initialMapUrl: mapUrlCtrl.text.trim(),
+                                ),
+                              ),
+                            );
+                            if (pickedUrl != null &&
+                                pickedUrl.trim().isNotEmpty) {
+                              setDlgState(() {
+                                mapUrlCtrl.text = pickedUrl.trim();
+                              });
+                            }
+                          },
+                          icon: const Icon(Icons.add_location_alt_outlined,
+                              size: 18),
+                          label: const Text(
+                            'Выбрать на карте',
+                            style: TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child:
+                      Text('Отмена', style: TextStyle(color: c.textSecondary)),
+                ),
+                ElevatedButton(
+                  onPressed: () async {
+                    final newAddr = addrCtrl.text.trim();
+                    final newMapUrl = mapUrlCtrl.text.trim();
+                    Navigator.pop(ctx);
+                    setState(() => _isLoading = true);
+                    try {
+                      await FirebaseFirestore.instance
+                          .collection('orders')
+                          .doc(widget.orderId)
+                          .update({
+                        'address': newAddr,
+                        'address_map_url': newMapUrl,
+                      });
+
+                      // Автосохранение уточнённого/нового адреса в clients/{phone}.addresses
+                      // с защитой от дублей и обновлением координат у существующего без точки.
+                      final phone = (_orderData['phone'] ?? '').toString().trim();
+                      if (phone.isNotEmpty &&
+                          (newAddr.isNotEmpty || newMapUrl.isNotEmpty)) {
+                        await upsertAddressInClientProfile(
+                          db: FirebaseFirestore.instance,
+                          rawPhone: phone,
+                          address: newAddr,
+                          mapUrl: newMapUrl,
+                        );
+                      }
+
+                      if (mounted) {
+                        setState(() {
+                          _orderData['address'] = newAddr;
+                          _orderData['address_map_url'] = newMapUrl;
+                          _clientSavedAddresses = mergeClientAddressIntoList(
+                            _clientSavedAddresses,
+                            address: newAddr,
+                            mapUrl: newMapUrl,
+                          );
+                          if (_clientProfileAddress.isEmpty &&
+                              newAddr.isNotEmpty) {
+                            _clientProfileAddress = newAddr;
+                          }
+                          if (_clientProfileMapUrl.isEmpty &&
+                              newMapUrl.isNotEmpty) {
+                            _clientProfileMapUrl = newMapUrl;
+                          }
+                        });
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text(
+                              'Адрес сохранён в заказе и добавлен в профиль клиента!',
+                            ),
+                            backgroundColor: Colors.green,
+                          ),
+                        );
+                      }
+                    } catch (e) {
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text('Ошибка сохранения адреса: $e'),
+                            backgroundColor: Colors.red,
+                          ),
+                        );
+                      }
+                    } finally {
+                      if (mounted) setState(() => _isLoading = false);
+                    }
+                  },
+                  child: const Text('Сохранить'),
+                ),
               ],
-            ),
-          ),
+            );
+          },
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: Text('Отмена',
-                style: TextStyle(color: context.appColors.textSecondary)),
-          ),
-          ElevatedButton(
-            onPressed: () async {
-              final newAddr = addrCtrl.text.trim();
-              final newMapUrl = mapUrlCtrl.text.trim();
-              Navigator.pop(ctx);
-              setState(() => _isLoading = true);
-              try {
-                await FirebaseFirestore.instance
-                    .collection('orders')
-                    .doc(widget.orderId)
-                    .update({
-                  'address': newAddr,
-                  'address_map_url': newMapUrl,
-                });
-
-                final phone = (_orderData['phone'] ?? '').toString().trim();
-                if (phone.isNotEmpty) {
-                  await FirebaseFirestore.instance
-                      .collection('clients')
-                      .doc(phone)
-                      .set(
-                    {
-                      'address': newAddr,
-                      'address_map_url': newMapUrl,
-                    },
-                    SetOptions(merge: true),
-                  );
-                }
-
-                if (mounted) {
-                  setState(() {
-                    _orderData['address'] = newAddr;
-                    _orderData['address_map_url'] = newMapUrl;
-                    _clientProfileAddress = newAddr;
-                    _clientProfileMapUrl = newMapUrl;
-                  });
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content:
-                          Text('Адрес и карта обновлены в заказе и профиле!'),
-                      backgroundColor: Colors.green,
-                    ),
-                  );
-                }
-              } catch (e) {
-                if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text('Ошибка сохранения адреса: $e'),
-                      backgroundColor: Colors.red,
-                    ),
-                  );
-                }
-              } finally {
-                if (mounted) setState(() => _isLoading = false);
-              }
-            },
-            child: const Text('Сохранить'),
-          ),
-        ],
       ),
-    );
+    ).then((_) {
+      Future.delayed(const Duration(milliseconds: 300), () {
+        addrCtrl.dispose();
+        mapUrlCtrl.dispose();
+      });
+    });
   }
 
   void _showEditOrderDialog() {
@@ -4680,118 +4757,88 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                               color: context.appColors.surfaceSubtle,
                               borderRadius: BorderRadius.circular(10),
                             ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.center,
                               children: [
-                                Row(
-                                  crossAxisAlignment: CrossAxisAlignment.center,
-                                  children: [
-                                    Icon(
-                                      Icons.location_on,
-                                      size: 20,
+                                Icon(
+                                  Icons.location_on,
+                                  size: 20,
+                                  color: (_effectiveAddress.isNotEmpty ||
+                                          _effectiveMapUrl.isNotEmpty)
+                                      ? Colors.redAccent
+                                      : context.appColors.textSecondary,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    _effectiveAddress.isNotEmpty
+                                        ? _effectiveAddress
+                                        : (_effectiveMapUrl.isNotEmpty
+                                            ? 'Точка на карте'
+                                            : 'Адрес не указан'),
+                                    softWrap: true,
+                                    style: TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: (_effectiveAddress
+                                                  .isNotEmpty ||
+                                              _effectiveMapUrl.isNotEmpty)
+                                          ? FontWeight.w600
+                                          : FontWeight.normal,
                                       color: (_effectiveAddress.isNotEmpty ||
                                               _effectiveMapUrl.isNotEmpty)
-                                          ? Colors.redAccent
+                                          ? context.appColors.textPrimary
                                           : context.appColors.textSecondary,
                                     ),
-                                    const SizedBox(width: 8),
-                                    Expanded(
-                                      child: Text(
-                                        _effectiveAddress.isNotEmpty
-                                            ? _effectiveAddress
-                                            : (_effectiveMapUrl.isNotEmpty
-                                                ? 'Указана точка на карте'
-                                                : 'Адрес не указан'),
-                                        style: TextStyle(
-                                          fontSize: 14,
-                                          fontWeight: (_effectiveAddress
-                                                      .isNotEmpty ||
-                                                  _effectiveMapUrl.isNotEmpty)
-                                              ? FontWeight.w600
-                                              : FontWeight.normal,
-                                          color: (_effectiveAddress
-                                                      .isNotEmpty ||
-                                                  _effectiveMapUrl.isNotEmpty)
-                                              ? context.appColors.textPrimary
-                                              : context.appColors.textSecondary,
-                                        ),
-                                      ),
-                                    ),
-                                    if (_effectiveAddress.isNotEmpty)
-                                      IconButton(
-                                        tooltip: 'Копировать адрес',
-                                        icon: Icon(Icons.copy,
-                                            size: 18,
-                                            color:
-                                                context.appColors.accentText),
-                                        padding: EdgeInsets.zero,
-                                        constraints: const BoxConstraints(
-                                          minWidth: 34,
-                                          minHeight: 34,
-                                        ),
-                                        onPressed: () {
-                                          Clipboard.setData(
-                                            ClipboardData(
-                                                text: _effectiveAddress),
-                                          );
-                                          ScaffoldMessenger.of(context)
-                                              .showSnackBar(
-                                            const SnackBar(
-                                              content: Text('Адрес скопирован!'),
-                                              duration: Duration(seconds: 2),
-                                            ),
-                                          );
-                                        },
-                                      ),
-                                    IconButton(
-                                      tooltip: (_effectiveAddress.isEmpty &&
-                                              _effectiveMapUrl.isEmpty)
-                                          ? 'Добавить адрес и карту'
-                                          : 'Изменить адрес и карту',
-                                      icon: Icon(
-                                        (_effectiveAddress.isEmpty &&
-                                                _effectiveMapUrl.isEmpty)
-                                            ? Icons.add_location_alt_outlined
-                                            : Icons.edit_location_alt_outlined,
-                                        size: 20,
-                                        color: context.appColors.warning,
-                                      ),
-                                      padding: EdgeInsets.zero,
-                                      constraints: const BoxConstraints(
-                                        minWidth: 34,
-                                        minHeight: 34,
-                                      ),
-                                      onPressed: _showEditAddressDialog,
-                                    ),
-                                  ],
+                                  ),
                                 ),
                                 if (_effectiveMapUrl.isNotEmpty) ...[
-                                  const SizedBox(height: 8),
-                                  OutlinedButton.icon(
-                                    style: OutlinedButton.styleFrom(
-                                      foregroundColor: c.accentText,
-                                      side: BorderSide(
-                                        color: c.accent.withOpacity(0.55),
-                                      ),
-                                      visualDensity: VisualDensity.compact,
-                                    ),
-                                    onPressed: () => launchExternalMapUrl(
-                                      context,
-                                      _effectiveMapUrl,
-                                    ),
-                                    icon: const Icon(
-                                      Icons.directions_outlined,
-                                      size: 18,
-                                    ),
-                                    label: const Text(
-                                      'Открыть на карте / Маршрут',
-                                      style: TextStyle(
-                                        fontWeight: FontWeight.w600,
-                                        fontSize: 13,
-                                      ),
-                                    ),
-                                  ),
+                                  const SizedBox(width: 8),
+                                  FindOnMapButton(mapUrl: _effectiveMapUrl),
                                 ],
+                                if (_effectiveAddress.isNotEmpty)
+                                  IconButton(
+                                    tooltip: 'Копировать адрес',
+                                    icon: Icon(Icons.copy,
+                                        size: 18,
+                                        color: context.appColors.accentText),
+                                    padding: EdgeInsets.zero,
+                                    constraints: const BoxConstraints(
+                                      minWidth: 32,
+                                      minHeight: 32,
+                                    ),
+                                    onPressed: () {
+                                      Clipboard.setData(
+                                        ClipboardData(text: _effectiveAddress),
+                                      );
+                                      ScaffoldMessenger.of(context)
+                                          .showSnackBar(
+                                        const SnackBar(
+                                          content: Text('Адрес скопирован!'),
+                                          duration: Duration(seconds: 2),
+                                        ),
+                                      );
+                                    },
+                                  ),
+                                IconButton(
+                                  tooltip: (_effectiveAddress.isEmpty &&
+                                          _effectiveMapUrl.isEmpty)
+                                      ? 'Добавить адрес и карту'
+                                      : 'Изменить адрес и карту',
+                                  icon: Icon(
+                                    (_effectiveAddress.isEmpty &&
+                                            _effectiveMapUrl.isEmpty)
+                                        ? Icons.add_location_alt_outlined
+                                        : Icons.edit_location_alt_outlined,
+                                    size: 20,
+                                    color: context.appColors.warning,
+                                  ),
+                                  padding: EdgeInsets.zero,
+                                  constraints: const BoxConstraints(
+                                    minWidth: 32,
+                                    minHeight: 32,
+                                  ),
+                                  onPressed: _showEditAddressDialog,
+                                ),
                               ],
                             ),
                           ),

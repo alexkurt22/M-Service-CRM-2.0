@@ -31,6 +31,7 @@ import 'bulk_push_screen.dart';
 import 'content_manager_screen.dart';
 import 'store_management_screen.dart';
 import 'cash_register_screen.dart';
+import 'my_finances_screen.dart';
 import 'login_screen.dart';
 import 'company_editor_screen.dart';
 
@@ -436,6 +437,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
                             color: c.textPrimary)),
                     onTap: () => _openFromSidebar(
                         context, isDrawer, const CashRegisterScreen()),
+                  ),
+                if (_myRole != 'Владелец')
+                  ListTile(
+                    leading: Icon(Icons.pie_chart_outline_rounded,
+                        color: c.accentText),
+                    title: Text('Мои финансы',
+                        style: TextStyle(
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w600,
+                            color: c.textPrimary)),
+                    onTap: () => _openFromSidebar(
+                        context, isDrawer, const MyFinancesScreen()),
                   ),
                 if (_hasPermission('send_push'))
                   ListTile(

@@ -8,6 +8,7 @@ import '../utils/cash_wallet_helper.dart';
 import '../utils/debt_helper.dart';
 import '../widgets/responsive_layout.dart';
 import 'general_cash_screen.dart';
+import 'my_finances_screen.dart';
 
 class SafeScreen extends StatefulWidget {
   const SafeScreen({super.key});
@@ -2974,21 +2975,60 @@ class _SafeScreenState extends State<SafeScreen> {
                     const SizedBox(height: 10),
                     Align(
                       alignment: Alignment.centerRight,
-                      child: ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: c.danger,
-                          foregroundColor: Colors.white,
-                          visualDensity: VisualDensity.compact,
-                        ),
-                        onPressed: (env.reservedAmount > 0.009 &&
-                                wallets.safeCash > 0.009)
-                            ? () => _showEnvelopeSpendDialog(
-                                  envelope: env,
-                                  wallets: wallets,
-                                )
-                            : null,
-                        icon: const Icon(Icons.outbox_rounded, size: 16),
-                        label: const Text('Выдать'),
+                      child: Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        alignment: WrapAlignment.end,
+                        children: [
+                          if (env.isSalaryEnvelope &&
+                              extractSalaryEnvelopeEmployeePhone(env)
+                                  .isNotEmpty)
+                            OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: c.accentText,
+                                side: BorderSide(
+                                  color: c.accent.withOpacity(0.55),
+                                ),
+                                visualDensity: VisualDensity.compact,
+                              ),
+                              onPressed: () {
+                                final empPhone =
+                                    extractSalaryEnvelopeEmployeePhone(env);
+                                final empName =
+                                    extractSalaryEnvelopeEmployeeName(env);
+                                Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) => MyFinancesScreen(
+                                      employeePhone: empPhone,
+                                      employeeName: empName,
+                                    ),
+                                  ),
+                                );
+                              },
+                              icon: const Icon(
+                                Icons.pie_chart_outline_rounded,
+                                size: 16,
+                              ),
+                              label: const Text('Финансы'),
+                            ),
+                          ElevatedButton.icon(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: c.danger,
+                              foregroundColor: Colors.white,
+                              visualDensity: VisualDensity.compact,
+                            ),
+                            onPressed: (env.reservedAmount > 0.009 &&
+                                    wallets.safeCash > 0.009)
+                                ? () => _showEnvelopeSpendDialog(
+                                      envelope: env,
+                                      wallets: wallets,
+                                    )
+                                : null,
+                            icon: const Icon(Icons.outbox_rounded, size: 16),
+                            label: const Text('Выдать'),
+                          ),
+                        ],
                       ),
                     ),
                   ],

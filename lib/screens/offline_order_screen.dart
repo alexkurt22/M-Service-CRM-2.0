@@ -3,6 +3,7 @@ import '../widgets/responsive_layout.dart';
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/services.dart';
+import '../utils/client_address_helper.dart';
 import '../utils/order_number_helper.dart';
 import '../utils/phone_helper.dart';
 import 'map_picker_screen.dart';
@@ -36,6 +37,10 @@ class _OfflineOrderScreenState extends State<OfflineOrderScreen> {
   List<DocumentSnapshot> _suggestedClients = [];
   bool _isSearchingClient = false;
   bool _isClientSelectedFromDb = false;
+
+  // Сохранённые адреса выбранного клиента
+  List<ClientAddress> _selectedClientAddresses = [];
+  String? _selectedAddressId; // null = ввод нового адреса вручную
 
   @override
   void initState() {
@@ -140,14 +145,25 @@ class _OfflineOrderScreenState extends State<OfflineOrderScreen> {
   // Выбор клиента из подсказок
   void _selectClient(DocumentSnapshot doc) {
     final data = doc.data() as Map<String, dynamic>;
-    final fullPhone = data['phone'] ?? '';
-    final shortPhone = fullPhone.startsWith('+993') ? fullPhone.substring(4) : fullPhone;
+    final fullPhone = (data['phone'] ?? '').toString();
+    final shortPhone =
+        fullPhone.startsWith('+993') ? fullPhone.substring(4) : fullPhone;
+    final parsedAddresses = parseClientAddresses(data);
 
     setState(() {
       _phoneController.text = shortPhone;
-      _nameController.text = data['name'] ?? '';
-      _addressController.text = (data['address'] ?? '').toString();
-      _addressMapUrlController.text = (data['address_map_url'] ?? '').toString();
+      _nameController.text = (data['name'] ?? '').toString();
+      _selectedClientAddresses = parsedAddresses;
+      if (parsedAddresses.isNotEmpty) {
+        final first = parsedAddresses.first;
+        _selectedAddressId = first.id;
+        _addressController.text = first.address;
+        _addressMapUrlController.text = first.effectiveMapUrl;
+      } else {
+        _selectedAddressId = null;
+        _addressController.clear();
+        _addressMapUrlController.clear();
+      }
       _isClientSelectedFromDb = true; // Блокируем поле имени
       _suggestedClients = [];
     });
@@ -169,6 +185,15 @@ class _OfflineOrderScreenState extends State<OfflineOrderScreen> {
     String clientName = _nameController.text.trim();
     String clientAddress = _addressController.text.trim();
     String clientAddressMapUrl = _addressMapUrlController.text.trim();
+    if (_selectedAddressId != null && _selectedClientAddresses.isNotEmpty) {
+      final matched = _selectedClientAddresses
+          .where((a) => a.id == _selectedAddressId)
+          .toList();
+      if (matched.isNotEmpty) {
+        clientAddress = matched.first.address.trim();
+        clientAddressMapUrl = matched.first.effectiveMapUrl;
+      }
+    }
     String problemDesc = _issueController.text.trim();
 
     try {
@@ -227,6 +252,7 @@ class _OfflineOrderScreenState extends State<OfflineOrderScreen> {
       });
 
       // 2. Проверяем, есть ли такой клиент в базе (по doc(phone) и по полю phone)
+      // и автосохраняем новый/уточнённый адрес в `addresses` (с защитой от дублей и синхронизацией индекса 0)
       final clientRef =
           FirebaseFirestore.instance.collection('clients').doc(finalPhone);
       final directClient = await clientRef.get();
@@ -237,42 +263,41 @@ class _OfflineOrderScreenState extends State<OfflineOrderScreen> {
             .limit(1)
             .get();
         if (clientQuery.docs.isEmpty) {
+          final initialAddresses = (clientAddress.isNotEmpty ||
+                  clientAddressMapUrl.isNotEmpty)
+              ? [
+                  ClientAddress.create(
+                    address: clientAddress,
+                    mapUrl: clientAddressMapUrl,
+                  ),
+                ]
+              : const <ClientAddress>[];
           await clientRef.set({
             'name': clientName,
             'phone': finalPhone,
-            if (clientAddress.isNotEmpty) 'address': clientAddress,
-            if (clientAddressMapUrl.isNotEmpty)
-              'address_map_url': clientAddressMapUrl,
+            if (initialAddresses.isNotEmpty)
+              ...buildClientAddressesFirestorePayload(initialAddresses),
             'is_approved': true,
             'is_offline': true,
             'created_at': FieldValue.serverTimestamp(),
             'source': 'Оффлайн',
           }, SetOptions(merge: true));
-        } else {
-          final existingDoc = clientQuery.docs.first;
-          final Map<String, dynamic> profilePatch = {};
-          if (clientAddress.isNotEmpty) {
-            profilePatch['address'] = clientAddress;
-          }
-          if (clientAddressMapUrl.isNotEmpty) {
-            profilePatch['address_map_url'] = clientAddressMapUrl;
-          }
-          if (profilePatch.isNotEmpty) {
-            await existingDoc.reference
-                .set(profilePatch, SetOptions(merge: true));
-          }
+        } else if (clientAddress.isNotEmpty ||
+            clientAddressMapUrl.isNotEmpty) {
+          await upsertAddressInClientProfile(
+            db: FirebaseFirestore.instance,
+            rawPhone: finalPhone,
+            address: clientAddress,
+            mapUrl: clientAddressMapUrl,
+          );
         }
-      } else {
-        final Map<String, dynamic> profilePatch = {};
-        if (clientAddress.isNotEmpty) {
-          profilePatch['address'] = clientAddress;
-        }
-        if (clientAddressMapUrl.isNotEmpty) {
-          profilePatch['address_map_url'] = clientAddressMapUrl;
-        }
-        if (profilePatch.isNotEmpty) {
-          await clientRef.set(profilePatch, SetOptions(merge: true));
-        }
+      } else if (clientAddress.isNotEmpty || clientAddressMapUrl.isNotEmpty) {
+        await upsertAddressInClientProfile(
+          db: FirebaseFirestore.instance,
+          rawPhone: finalPhone,
+          address: clientAddress,
+          mapUrl: clientAddressMapUrl,
+        );
       }
 
       if (mounted) {
@@ -355,6 +380,8 @@ class _OfflineOrderScreenState extends State<OfflineOrderScreen> {
                                 onPressed: () {
                                   setState(() {
                                     _isClientSelectedFromDb = false;
+                                    _selectedClientAddresses = [];
+                                    _selectedAddressId = null;
                                     _nameController.clear();
                                     _phoneController.clear();
                                     _addressController.clear();
@@ -429,62 +456,142 @@ class _OfflineOrderScreenState extends State<OfflineOrderScreen> {
                     
                     const SizedBox(height: 16),
 
-                    // --- 2.5. АДРЕС И ССЫЛКА GOOGLE КАРТ (НЕОБЯЗАТЕЛЬНО) ---
-                    TextFormField(
-                      controller: _addressController,
-                      style: TextStyle(color: context.appColors.textPrimary),
-                      decoration: InputDecoration(
-                        labelText: 'Адрес (необязательно)',
-                        prefixIcon: Icon(Icons.location_on_outlined, color: context.appColors.textSecondary),
-                        filled: true,
+                    // --- 2.5. АДРЕС И ТОЧКА НА КАРТЕ (выбор из сохранённых или новый) ---
+                    if (_selectedClientAddresses.isNotEmpty) ...[
+                      Text(
+                        'АДРЕС КЛИЕНТА',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 1.0,
+                          color: c.textSecondary,
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 12),
-                    TextFormField(
-                      controller: _addressMapUrlController,
-                      keyboardType: TextInputType.url,
-                      style: TextStyle(color: context.appColors.textPrimary),
-                      decoration: InputDecoration(
-                        labelText: 'Google Карты / координаты (необязательно)',
-                        hintText: 'https://maps.app.goo.gl/... или 37.95, 58.38',
-                        prefixIcon: Icon(Icons.map_outlined, color: context.appColors.textSecondary),
-                        filled: true,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: context.appColors.accentText,
-                          side: BorderSide(
-                            color: context.appColors.accent.withOpacity(0.6),
+                      const SizedBox(height: 8),
+                      ..._selectedClientAddresses.map((addr) {
+                        final bool isSelected = _selectedAddressId == addr.id;
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: ClientAddressRow(
+                            item: addr,
+                            selected: isSelected,
+                            leading: Icon(
+                              isSelected
+                                  ? Icons.radio_button_checked_rounded
+                                  : Icons.radio_button_unchecked_rounded,
+                              size: 20,
+                              color: isSelected ? c.accent : c.textSecondary,
+                            ),
+                            onTap: () {
+                              setState(() {
+                                _selectedAddressId = addr.id;
+                                _addressController.text = addr.address;
+                                _addressMapUrlController.text =
+                                    addr.effectiveMapUrl;
+                              });
+                            },
+                          ),
+                        );
+                      }),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: _selectedAddressId == null
+                                ? c.accent
+                                : c.accentText,
+                            side: BorderSide(
+                              color: _selectedAddressId == null
+                                  ? c.accent
+                                  : c.accent.withOpacity(0.55),
+                              width: _selectedAddressId == null ? 1.5 : 1.0,
+                            ),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          onPressed: () {
+                            setState(() {
+                              _selectedAddressId = null;
+                              _addressController.clear();
+                              _addressMapUrlController.clear();
+                            });
+                          },
+                          icon: const Icon(
+                            Icons.add_location_alt_outlined,
+                            size: 17,
+                          ),
+                          label: const Text(
+                            '+ Ввести новый адрес',
+                            style: TextStyle(fontWeight: FontWeight.w600),
                           ),
                         ),
-                        onPressed: () async {
-                          final pickedUrl = await Navigator.push<String>(
-                            context,
-                            MaterialPageRoute(
-                              builder: (_) => MapPickerScreen(
-                                initialMapUrl: _addressMapUrlController.text.trim(),
-                              ),
-                            ),
-                          );
-                          if (pickedUrl != null &&
-                              pickedUrl.trim().isNotEmpty &&
-                              mounted) {
-                            setState(() {
-                              _addressMapUrlController.text = pickedUrl.trim();
-                            });
-                          }
-                        },
-                        icon: const Icon(Icons.add_location_alt_outlined, size: 18),
-                        label: const Text(
-                          'Выбрать на карте',
-                          style: TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                      if (_selectedAddressId == null)
+                        const SizedBox(height: 12),
+                    ],
+                    if (_selectedClientAddresses.isEmpty ||
+                        _selectedAddressId == null) ...[
+                      TextFormField(
+                        controller: _addressController,
+                        style: TextStyle(color: context.appColors.textPrimary),
+                        decoration: InputDecoration(
+                          labelText: 'Адрес (необязательно)',
+                          prefixIcon: Icon(Icons.location_on_outlined,
+                              color: context.appColors.textSecondary),
+                          filled: true,
                         ),
                       ),
-                    ),
+                      const SizedBox(height: 12),
+                      TextFormField(
+                        controller: _addressMapUrlController,
+                        keyboardType: TextInputType.url,
+                        style: TextStyle(color: context.appColors.textPrimary),
+                        decoration: InputDecoration(
+                          labelText: 'Google Карты / координаты (необязательно)',
+                          hintText:
+                              'https://maps.app.goo.gl/... или 37.95, 58.38',
+                          prefixIcon: Icon(Icons.map_outlined,
+                              color: context.appColors.textSecondary),
+                          filled: true,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: context.appColors.accentText,
+                            side: BorderSide(
+                              color: context.appColors.accent.withOpacity(0.6),
+                            ),
+                          ),
+                          onPressed: () async {
+                            final pickedUrl = await Navigator.push<String>(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => MapPickerScreen(
+                                  initialMapUrl:
+                                      _addressMapUrlController.text.trim(),
+                                ),
+                              ),
+                            );
+                            if (pickedUrl != null &&
+                                pickedUrl.trim().isNotEmpty &&
+                                mounted) {
+                              setState(() {
+                                _addressMapUrlController.text =
+                                    pickedUrl.trim();
+                              });
+                            }
+                          },
+                          icon: const Icon(Icons.add_location_alt_outlined,
+                              size: 18),
+                          label: const Text(
+                            'Выбрать на карте',
+                            style: TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                      ),
+                    ],
 
                     // --- 2.7. КАТЕГОРИЯ ЗАЯВКИ (только если включено show_categories в settings/categories_v2) ---
                     if (_showCategories) ...[

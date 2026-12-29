@@ -8,11 +8,10 @@ import 'package:url_launcher/url_launcher.dart';
 import '../theme/app_theme.dart';
 import '../utils/analytics_helper.dart';
 import '../utils/chat_helper.dart';
+import '../utils/client_address_helper.dart';
 import '../utils/debt_helper.dart';
 import '../utils/loyalty_helper.dart';
-import '../utils/map_url_helper.dart';
 import '../widgets/responsive_layout.dart';
-import 'map_picker_screen.dart';
 import 'order_details_screen.dart';
 import 'private_chat_screen.dart';
 
@@ -217,155 +216,157 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
     Future.delayed(const Duration(milliseconds: 300), ctrl.dispose);
   }
 
-  Future<void> _showEditClientAddressDialog(
-    String currentAddress,
-    String currentMapUrl,
-  ) async {
-    final ctrl = TextEditingController(text: currentAddress);
-    final mapCtrl = TextEditingController(text: currentMapUrl);
-    bool isSaving = false;
+  bool get _canEditAddresses => _canManageClients || _canManageDebts;
 
-    await showDialog(
+  Future<void> _addClientAddress(List<ClientAddress> currentList) async {
+    if (!_canEditAddresses) return;
+    final added = await showClientAddressEditorDialog(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (dialogCtx, setDlgState) {
-          final c = dialogCtx.appColors;
-          return AlertDialog(
-            title: Text(
-              (currentAddress.isEmpty && currentMapUrl.isEmpty)
-                  ? 'Добавить адрес'
-                  : 'Изменить адрес и карту',
-              style: const TextStyle(fontWeight: FontWeight.bold),
+      title: 'Добавить адрес',
+    );
+    if (added == null || !mounted) return;
+
+    final updated = mergeClientAddressIntoList(
+      currentList,
+      address: added.address,
+      mapUrl: added.effectiveMapUrl,
+      overwriteExistingMapPoint: true,
+    );
+
+    try {
+      await saveClientAddressesList(
+        db: FirebaseFirestore.instance,
+        clientDocId: widget.clientId,
+        addresses: updated,
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text('Адрес сохранён'),
+            backgroundColor: context.appColors.success,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Ошибка сохранения адреса: $e'),
+            backgroundColor: context.appColors.danger,
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _editClientAddress(
+    List<ClientAddress> currentList,
+    int index,
+  ) async {
+    if (!_canEditAddresses || index < 0 || index >= currentList.length) return;
+    final target = currentList[index];
+    final edited = await showClientAddressEditorDialog(
+      context: context,
+      initial: target,
+      title: 'Редактировать адрес',
+    );
+    if (edited == null || !mounted) return;
+
+    final updated = List<ClientAddress>.from(currentList);
+    updated[index] = edited;
+
+    try {
+      await saveClientAddressesList(
+        db: FirebaseFirestore.instance,
+        clientDocId: widget.clientId,
+        addresses: updated,
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text('Адрес обновлён'),
+            backgroundColor: context.appColors.success,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Ошибка обновления адреса: $e'),
+            backgroundColor: context.appColors.danger,
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _deleteClientAddress(
+    List<ClientAddress> currentList,
+    int index,
+  ) async {
+    if (!_canEditAddresses || index < 0 || index >= currentList.length) return;
+    final target = currentList[index];
+    final c = context.appColors;
+
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(
+          'Удалить адрес?',
+          style: AppTheme.displayStyle(
+            fontSize: 17,
+            fontWeight: FontWeight.w700,
+            color: c.textPrimary,
+          ),
+        ),
+        content: Text(
+          'Удалить «${target.displayText}» из профиля клиента?',
+          style: TextStyle(color: c.textSecondary),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text('Отмена', style: TextStyle(color: c.textSecondary)),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: c.danger,
+              foregroundColor: Colors.white,
             ),
-            content: SizedBox(
-              width: 420,
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    TextField(
-                      controller: ctrl,
-                      maxLines: 3,
-                      autofocus: true,
-                      style: TextStyle(color: c.textPrimary),
-                      decoration: const InputDecoration(
-                        labelText: 'Письменный адрес клиента',
-                        prefixIcon: Icon(Icons.location_on_outlined),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: mapCtrl,
-                      keyboardType: TextInputType.url,
-                      style: TextStyle(color: c.textPrimary),
-                      decoration: const InputDecoration(
-                        labelText: 'Ссылка Google Карт / координаты',
-                        hintText: 'https://maps.app.goo.gl/... или 37.95, 58.38',
-                        prefixIcon: Icon(Icons.map_outlined),
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: c.accentText,
-                          side: BorderSide(color: c.accent.withOpacity(0.6)),
-                        ),
-                        onPressed: isSaving
-                            ? null
-                            : () async {
-                                final pickedUrl = await Navigator.push<String>(
-                                  ctx,
-                                  MaterialPageRoute(
-                                    builder: (_) => MapPickerScreen(
-                                      initialMapUrl: mapCtrl.text.trim(),
-                                    ),
-                                  ),
-                                );
-                                if (pickedUrl != null &&
-                                    pickedUrl.trim().isNotEmpty) {
-                                  setDlgState(() {
-                                    mapCtrl.text = pickedUrl.trim();
-                                  });
-                                }
-                              },
-                        icon: const Icon(
-                          Icons.add_location_alt_outlined,
-                          size: 18,
-                        ),
-                        label: const Text(
-                          'Выбрать на карте',
-                          style: TextStyle(fontWeight: FontWeight.w600),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: isSaving ? null : () => Navigator.pop(ctx),
-                child: Text('Отмена', style: TextStyle(color: c.textSecondary)),
-              ),
-              ElevatedButton(
-                onPressed: isSaving
-                    ? null
-                    : () async {
-                        setDlgState(() => isSaving = true);
-                        try {
-                          await FirebaseFirestore.instance
-                              .collection('clients')
-                              .doc(widget.clientId)
-                              .set(
-                            {
-                              'address': ctrl.text.trim(),
-                              'address_map_url': mapCtrl.text.trim(),
-                            },
-                            SetOptions(merge: true),
-                          );
-                          if (ctx.mounted) Navigator.pop(ctx);
-                          if (mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: const Text('Адрес и карта сохранены'),
-                                backgroundColor: c.success,
-                              ),
-                            );
-                          }
-                        } catch (e) {
-                          setDlgState(() => isSaving = false);
-                          if (mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text('Ошибка сохранения адреса: $e'),
-                                backgroundColor: c.danger,
-                              ),
-                            );
-                          }
-                        }
-                      },
-                child: isSaving
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: Colors.white,
-                        ),
-                      )
-                    : const Text('Сохранить'),
-              ),
-            ],
-          );
-        },
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Удалить'),
+          ),
+        ],
       ),
     );
-    Future.delayed(const Duration(milliseconds: 300), () {
-      ctrl.dispose();
-      mapCtrl.dispose();
-    });
+    if (confirm != true || !mounted) return;
+
+    final updated = List<ClientAddress>.from(currentList)..removeAt(index);
+    try {
+      await saveClientAddressesList(
+        db: FirebaseFirestore.instance,
+        clientDocId: widget.clientId,
+        addresses: updated,
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text('Адрес удалён'),
+            backgroundColor: context.appColors.warning,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Ошибка удаления адреса: $e'),
+            backgroundColor: context.appColors.danger,
+          ),
+        );
+      }
+    }
   }
 
   Future<void> _makePhoneCall(String phoneNumber) async {
@@ -1292,10 +1293,8 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
               Timestamp? lastActive =
                   (widget.clientData['last_seen'] ??
                       widget.clientData['last_active']) as Timestamp?;
-              String clientAddress =
-                  (widget.clientData['address'] ?? '').toString().trim();
-              String clientAddressMapUrl =
-                  (widget.clientData['address_map_url'] ?? '').toString().trim();
+              List<ClientAddress> clientAddresses =
+                  parseClientAddresses(widget.clientData);
 
               if (clientSnap.hasData && clientSnap.data!.exists) {
                 final clientMap =
@@ -1312,10 +1311,7 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
                   lastActive = (clientMap['last_seen'] ??
                       clientMap['last_active']) as Timestamp?;
                   isDeleted = clientMap['app_deleted'] == true;
-                  clientAddress =
-                      (clientMap['address'] ?? '').toString().trim();
-                  clientAddressMapUrl =
-                      (clientMap['address_map_url'] ?? '').toString().trim();
+                  clientAddresses = parseClientAddresses(clientMap);
                 }
               }
 
@@ -1601,123 +1597,199 @@ class _ClientProfileScreenState extends State<ClientProfileScreen> {
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
                               // Адрес и Google Карты клиента
+                              // Адреса клиента (единая строка + «Найти на карте» + добавление/редактирование/удаление)
                               Container(
                                 margin: const EdgeInsets.only(bottom: 12),
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                  vertical: 10,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: c.surfaceSubtle,
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
                                 child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
                                   children: [
-                                    Row(
-                                      children: [
-                                        Icon(
-                                          Icons.location_on,
-                                          size: 20,
-                                          color: (clientAddress.isNotEmpty ||
-                                                  clientAddressMapUrl.isNotEmpty)
-                                              ? Colors.redAccent
-                                              : c.textSecondary,
+                                    if (clientAddresses.isEmpty)
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 12,
+                                          vertical: 10,
                                         ),
-                                        const SizedBox(width: 8),
-                                        Expanded(
-                                          child: Text(
-                                            clientAddress.isNotEmpty
-                                                ? clientAddress
-                                                : (clientAddressMapUrl.isNotEmpty
-                                                    ? 'Указана точка на карте'
-                                                    : 'Адрес не указан'),
-                                            style: TextStyle(
-                                              fontSize: 14,
-                                              fontWeight:
-                                                  (clientAddress.isNotEmpty ||
-                                                          clientAddressMapUrl
-                                                              .isNotEmpty)
-                                                      ? FontWeight.w600
-                                                      : FontWeight.normal,
-                                              color:
-                                                  (clientAddress.isNotEmpty ||
-                                                          clientAddressMapUrl
-                                                              .isNotEmpty)
-                                                      ? c.textPrimary
-                                                      : c.textSecondary,
-                                            ),
-                                          ),
+                                        decoration: BoxDecoration(
+                                          color: c.surfaceSubtle,
+                                          borderRadius:
+                                              BorderRadius.circular(10),
+                                          border: Border.all(color: c.border),
                                         ),
-                                        if (clientAddress.isNotEmpty)
-                                          IconButton(
-                                            icon: Icon(
-                                              Icons.copy,
-                                              size: 18,
-                                              color: c.accentText,
+                                        child: Row(
+                                          children: [
+                                            Icon(
+                                              Icons.location_on_outlined,
+                                              size: 19,
+                                              color: c.textSecondary,
                                             ),
-                                            padding: EdgeInsets.zero,
-                                            constraints: const BoxConstraints(
-                                              minWidth: 32,
-                                              minHeight: 32,
+                                            const SizedBox(width: 8),
+                                            Expanded(
+                                              child: Text(
+                                                'Адрес не указан',
+                                                style: TextStyle(
+                                                  fontSize: 13.5,
+                                                  color: c.textSecondary,
+                                                ),
+                                              ),
                                             ),
-                                            onPressed: () {
-                                              Clipboard.setData(
-                                                ClipboardData(
-                                                  text: clientAddress,
-                                                ),
-                                              );
-                                              ScaffoldMessenger.of(context)
-                                                  .showSnackBar(
-                                                const SnackBar(
-                                                  content:
-                                                      Text('Адрес скопирован!'),
-                                                ),
-                                              );
-                                            },
-                                          ),
-                                        IconButton(
-                                          icon: Icon(
-                                            Icons.edit_location_alt_outlined,
-                                            size: 20,
-                                            color: c.warning,
-                                          ),
-                                          padding: EdgeInsets.zero,
-                                          constraints: const BoxConstraints(
-                                            minWidth: 32,
-                                            minHeight: 32,
+                                          ],
+                                        ),
+                                      )
+                                    else
+                                      ...List.generate(
+                                        clientAddresses.length,
+                                        (idx) {
+                                          final item = clientAddresses[idx];
+                                          final bool hasCopy =
+                                              item.address.trim().isNotEmpty;
+                                          final bool hasActions =
+                                              hasCopy || _canEditAddresses;
+                                          return Padding(
+                                            padding: EdgeInsets.only(
+                                              bottom: idx ==
+                                                      clientAddresses.length - 1
+                                                  ? 0
+                                                  : 8,
+                                            ),
+                                            child: ClientAddressRow(
+                                              item: item,
+                                              leading: const Icon(
+                                                Icons.location_on,
+                                                size: 18,
+                                                color: Colors.redAccent,
+                                              ),
+                                              trailing: hasActions
+                                                  ? PopupMenuButton<String>(
+                                                      padding: EdgeInsets.zero,
+                                                      icon: Icon(
+                                                        Icons.more_vert_rounded,
+                                                        size: 19,
+                                                        color: c.textSecondary,
+                                                      ),
+                                                      onSelected: (action) {
+                                                        if (action == 'copy') {
+                                                          Clipboard.setData(
+                                                            ClipboardData(
+                                                              text:
+                                                                  item.address,
+                                                            ),
+                                                          );
+                                                          ScaffoldMessenger.of(
+                                                            context,
+                                                          ).showSnackBar(
+                                                            const SnackBar(
+                                                              content: Text(
+                                                                'Адрес скопирован!',
+                                                              ),
+                                                            ),
+                                                          );
+                                                        } else if (action ==
+                                                            'edit') {
+                                                          _editClientAddress(
+                                                            clientAddresses,
+                                                            idx,
+                                                          );
+                                                        } else if (action ==
+                                                            'delete') {
+                                                          _deleteClientAddress(
+                                                            clientAddresses,
+                                                            idx,
+                                                          );
+                                                        }
+                                                      },
+                                                      itemBuilder: (_) => [
+                                                        if (hasCopy)
+                                                          const PopupMenuItem(
+                                                            value: 'copy',
+                                                            child: Row(
+                                                              children: [
+                                                                Icon(
+                                                                  Icons
+                                                                      .copy_rounded,
+                                                                  size: 18,
+                                                                ),
+                                                                SizedBox(
+                                                                    width: 8),
+                                                                Text(
+                                                                    'Скопировать'),
+                                                              ],
+                                                            ),
+                                                          ),
+                                                        if (_canEditAddresses)
+                                                          const PopupMenuItem(
+                                                            value: 'edit',
+                                                            child: Row(
+                                                              children: [
+                                                                Icon(
+                                                                  Icons
+                                                                      .edit_outlined,
+                                                                  size: 18,
+                                                                ),
+                                                                SizedBox(
+                                                                    width: 8),
+                                                                Text(
+                                                                    'Редактировать'),
+                                                              ],
+                                                            ),
+                                                          ),
+                                                        if (_canEditAddresses)
+                                                          PopupMenuItem(
+                                                            value: 'delete',
+                                                            child: Row(
+                                                              children: [
+                                                                Icon(
+                                                                  Icons
+                                                                      .delete_outline_rounded,
+                                                                  size: 18,
+                                                                  color:
+                                                                      c.danger,
+                                                                ),
+                                                                const SizedBox(
+                                                                    width: 8),
+                                                                Text(
+                                                                  'Удалить',
+                                                                  style:
+                                                                      TextStyle(
+                                                                    color: c
+                                                                        .danger,
+                                                                  ),
+                                                                ),
+                                                              ],
+                                                            ),
+                                                          ),
+                                                      ],
+                                                    )
+                                                  : null,
+                                            ),
+                                          );
+                                        },
+                                      ),
+                                    if (_canEditAddresses) ...[
+                                      const SizedBox(height: 8),
+                                      Align(
+                                        alignment: Alignment.centerLeft,
+                                        child: OutlinedButton.icon(
+                                          style: OutlinedButton.styleFrom(
+                                            foregroundColor: c.accentText,
+                                            side: BorderSide(
+                                              color: c.accent.withOpacity(0.55),
+                                            ),
+                                            visualDensity:
+                                                VisualDensity.compact,
                                           ),
                                           onPressed: () =>
-                                              _showEditClientAddressDialog(
-                                            clientAddress,
-                                            clientAddressMapUrl,
+                                              _addClientAddress(clientAddresses),
+                                          icon: const Icon(
+                                            Icons.add_location_alt_outlined,
+                                            size: 17,
                                           ),
-                                        ),
-                                      ],
-                                    ),
-                                    if (clientAddressMapUrl.isNotEmpty) ...[
-                                      const SizedBox(height: 8),
-                                      OutlinedButton.icon(
-                                        style: OutlinedButton.styleFrom(
-                                          foregroundColor: c.accentText,
-                                          side: BorderSide(
-                                            color: c.accent.withOpacity(0.55),
-                                          ),
-                                          visualDensity: VisualDensity.compact,
-                                        ),
-                                        onPressed: () => launchExternalMapUrl(
-                                          context,
-                                          clientAddressMapUrl,
-                                        ),
-                                        icon: const Icon(
-                                          Icons.directions_outlined,
-                                          size: 18,
-                                        ),
-                                        label: const Text(
-                                          'Открыть на карте / Маршрут',
-                                          style: TextStyle(
-                                            fontWeight: FontWeight.w600,
-                                            fontSize: 13,
+                                          label: const Text(
+                                            '+ Добавить адрес',
+                                            style: TextStyle(
+                                              fontSize: 12.5,
+                                              fontWeight: FontWeight.w600,
+                                            ),
                                           ),
                                         ),
                                       ),

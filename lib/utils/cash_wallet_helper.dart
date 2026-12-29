@@ -2560,6 +2560,28 @@ String salaryEnvelopeIdForPhone(String phone) {
   return 'salary_$norm';
 }
 
+/// Извлекает нормализованный телефон сотрудника из зарплатного конверта.
+String extractSalaryEnvelopeEmployeePhone(SafeEnvelope envelope) {
+  final fromField = normalizeCashMasterPhone(envelope.employeePhone ?? '');
+  if (fromField.isNotEmpty) return fromField;
+  if (envelope.id.startsWith('salary_')) {
+    return normalizeCashMasterPhone(envelope.id.substring('salary_'.length));
+  }
+  return '';
+}
+
+/// Извлекает отображаемое имя сотрудника из названия зарплатного конверта.
+String extractSalaryEnvelopeEmployeeName(SafeEnvelope envelope) {
+  final raw = envelope.title.trim();
+  const prefix = 'Зарплата • ';
+  if (raw.startsWith(prefix)) {
+    final stripped = raw.substring(prefix.length).trim();
+    if (stripped.isNotEmpty) return stripped;
+  }
+  final phone = extractSalaryEnvelopeEmployeePhone(envelope);
+  return raw.isNotEmpty ? raw : (phone.isNotEmpty ? phone : 'Сотрудник');
+}
+
 /// Ручной или зарплатный накопительный конверт в Сейфе (`settings/safe_config.envelopes[id]`).
 class SafeEnvelope {
   final String id;
@@ -3451,7 +3473,16 @@ Future<void> deleteSafeEnvelope({
   await db.runTransaction((tx) async {
     final snap = await tx.get(configRef);
     final config = SafeConfigState.fromDoc(snap.data());
-    if (!config.envelopesById.containsKey(envelopeId)) return;
+    final existing = config.envelopesById[envelopeId];
+    if (existing == null) return;
+
+    DocumentSnapshot<Map<String, dynamic>>? salaryEmpSnap;
+    if (existing.isSalaryEnvelope) {
+      final empPhone = extractSalaryEnvelopeEmployeePhone(existing);
+      if (empPhone.isNotEmpty) {
+        salaryEmpSnap = await tx.get(db.collection('employees').doc(empPhone));
+      }
+    }
 
     final updatedEnvs = Map<String, SafeEnvelope>.from(config.envelopesById)
       ..remove(envelopeId);
@@ -3460,6 +3491,12 @@ Future<void> deleteSafeEnvelope({
       billTemplatesById: config.billTemplatesById,
     );
     tx.set(configRef, nextConfig.toFirestoreMap(updatedBy: staffPhone.trim()));
+    if (salaryEmpSnap != null && salaryEmpSnap.exists) {
+      tx.update(salaryEmpSnap.reference, {
+        'salary_envelope_balance': 0.0,
+        'updated_at': FieldValue.serverTimestamp(),
+      });
+    }
   });
 }
 
@@ -3492,6 +3529,14 @@ Future<void> reserveToSafeEnvelope({
       throw const CashWalletException('Конверт не найден.');
     }
 
+    DocumentSnapshot<Map<String, dynamic>>? salaryEmpSnap;
+    if (envelope.isSalaryEnvelope) {
+      final empPhone = extractSalaryEnvelopeEmployeePhone(envelope);
+      if (empPhone.isNotEmpty) {
+        salaryEmpSnap = await tx.get(db.collection('employees').doc(empPhone));
+      }
+    }
+
     final double available =
         roundCashAmount(wallets.safeCash - config.totalEnvelopesReserved);
     if (available <= 0.009) {
@@ -3506,9 +3551,11 @@ Future<void> reserveToSafeEnvelope({
       );
     }
 
+    final double nextReserved =
+        roundCashAmount(envelope.reservedAmount + safeAmount);
     final updatedEnvs = Map<String, SafeEnvelope>.from(config.envelopesById);
     updatedEnvs[envelopeId] = envelope.copyWith(
-      reservedAmount: roundCashAmount(envelope.reservedAmount + safeAmount),
+      reservedAmount: nextReserved,
       updatedAt: Timestamp.now(),
     );
 
@@ -3517,6 +3564,12 @@ Future<void> reserveToSafeEnvelope({
       billTemplatesById: config.billTemplatesById,
     );
     tx.set(configRef, nextConfig.toFirestoreMap(updatedBy: staffPhone.trim()));
+    if (salaryEmpSnap != null && salaryEmpSnap.exists) {
+      tx.update(salaryEmpSnap.reference, {
+        'salary_envelope_balance': nextReserved,
+        'updated_at': FieldValue.serverTimestamp(),
+      });
+    }
   });
 }
 
@@ -3558,6 +3611,14 @@ Future<void> transferDailyCashToSafeEnvelope({
       throw const CashWalletException('Конверт не найден.');
     }
 
+    DocumentSnapshot<Map<String, dynamic>>? salaryEmpSnap;
+    if (envelope.isSalaryEnvelope) {
+      final empPhone = extractSalaryEnvelopeEmployeePhone(envelope);
+      if (empPhone.isNotEmpty) {
+        salaryEmpSnap = await tx.get(db.collection('employees').doc(empPhone));
+      }
+    }
+
     final double dailyBefore = wallets.dailyCash;
     final double dailyAvail = dailyBefore > 0 ? dailyBefore : 0.0;
     if (safeAmount > dailyAvail + 0.009) {
@@ -3579,9 +3640,11 @@ Future<void> transferDailyCashToSafeEnvelope({
       safeCash: safeAfter,
     );
 
+    final double nextReserved =
+        roundCashAmount(envelope.reservedAmount + safeAmount);
     final updatedEnvs = Map<String, SafeEnvelope>.from(config.envelopesById);
     updatedEnvs[envelopeId] = envelope.copyWith(
-      reservedAmount: roundCashAmount(envelope.reservedAmount + safeAmount),
+      reservedAmount: nextReserved,
       updatedAt: Timestamp.now(),
     );
     final nextConfig = SafeConfigState(
@@ -3591,6 +3654,12 @@ Future<void> transferDailyCashToSafeEnvelope({
 
     tx.set(walletsRef, nextWallets.toFirestoreMap(updatedBy: actorPhone));
     tx.set(configRef, nextConfig.toFirestoreMap(updatedBy: actorPhone));
+    if (salaryEmpSnap != null && salaryEmpSnap.exists) {
+      tx.update(salaryEmpSnap.reference, {
+        'salary_envelope_balance': nextReserved,
+        'updated_at': FieldValue.serverTimestamp(),
+      });
+    }
     tx.set(opRef, {
       'type': CashOperationType.safeEnvelopeTransfer,
       'wallet': CashWalletType.dailyCash,
@@ -3824,6 +3893,7 @@ Future<void> transferMasterAccrualToSafeEnvelope({
     if (empSnap.exists) {
       tx.update(empRef, {
         'default_daily_salary': safeDailySalary,
+        'salary_envelope_balance': targetEnv.reservedAmount,
         'updated_at': FieldValue.serverTimestamp(),
       });
     }
@@ -3850,6 +3920,15 @@ Future<void> releaseFromSafeEnvelope({
     if (envelope == null) {
       throw const CashWalletException('Конверт не найден.');
     }
+
+    DocumentSnapshot<Map<String, dynamic>>? salaryEmpSnap;
+    if (envelope.isSalaryEnvelope) {
+      final empPhone = extractSalaryEnvelopeEmployeePhone(envelope);
+      if (empPhone.isNotEmpty) {
+        salaryEmpSnap = await tx.get(db.collection('employees').doc(empPhone));
+      }
+    }
+
     if (safeAmount > envelope.reservedAmount + 0.009) {
       throw CashWalletException(
         'В конверте доступно только ${formatCashAmount(envelope.reservedAmount)} TMT',
@@ -3869,6 +3948,12 @@ Future<void> releaseFromSafeEnvelope({
       billTemplatesById: config.billTemplatesById,
     );
     tx.set(configRef, nextConfig.toFirestoreMap(updatedBy: staffPhone.trim()));
+    if (salaryEmpSnap != null && salaryEmpSnap.exists) {
+      tx.update(salaryEmpSnap.reference, {
+        'salary_envelope_balance': nextReserved,
+        'updated_at': FieldValue.serverTimestamp(),
+      });
+    }
   });
 }
 
@@ -3905,6 +3990,16 @@ Future<void> spendFromSafeEnvelope({
     if (envelope == null) {
       throw const CashWalletException('Конверт не найден.');
     }
+
+    final String salaryEmpPhone = envelope.isSalaryEnvelope
+        ? extractSalaryEnvelopeEmployeePhone(envelope)
+        : '';
+    DocumentSnapshot<Map<String, dynamic>>? salaryEmpSnap;
+    if (salaryEmpPhone.isNotEmpty) {
+      salaryEmpSnap =
+          await tx.get(db.collection('employees').doc(salaryEmpPhone));
+    }
+
     if (safeAmount > envelope.reservedAmount + 0.009) {
       throw CashWalletException(
         'В конверте отложено только ${formatCashAmount(envelope.reservedAmount)} TMT',
@@ -3939,6 +4034,12 @@ Future<void> spendFromSafeEnvelope({
 
     tx.set(walletsRef, nextWallets.toFirestoreMap(updatedBy: actorPhone));
     tx.set(configRef, nextConfig.toFirestoreMap(updatedBy: actorPhone));
+    if (salaryEmpSnap != null && salaryEmpSnap.exists) {
+      tx.update(salaryEmpSnap.reference, {
+        'salary_envelope_balance': nextReserved,
+        'updated_at': FieldValue.serverTimestamp(),
+      });
+    }
     tx.set(opRef, {
       'type': CashOperationType.safeEnvelopeSpend,
       'wallet': CashWalletType.safeCash,
@@ -3951,6 +4052,9 @@ Future<void> spendFromSafeEnvelope({
       'balance_after': safeAfter,
       'envelope_id': envelope.id,
       'envelope_title': envelope.title,
+      if (envelope.isSalaryEnvelope) 'is_salary_payout': true,
+      if (salaryEmpPhone.isNotEmpty) 'master_phone': salaryEmpPhone,
+      if (note.isNotEmpty) 'user_comment': note,
       'comment':
           'Конверт «${envelope.title}»${note.isNotEmpty ? ': $note' : ''}',
       'created_by_phone': actorPhone,
@@ -4138,6 +4242,14 @@ Future<void> convertEnvelopeToBillTemplate({
       throw const CashWalletException('Конверт не найден.');
     }
 
+    DocumentSnapshot<Map<String, dynamic>>? salaryEmpSnap;
+    if (env.isSalaryEnvelope) {
+      final empPhone = extractSalaryEnvelopeEmployeePhone(env);
+      if (empPhone.isNotEmpty) {
+        salaryEmpSnap = await tx.get(db.collection('employees').doc(empPhone));
+      }
+    }
+
     final updatedEnvs = Map<String, SafeEnvelope>.from(config.envelopesById)
       ..remove(envelopeId);
     final updatedTmpls =
@@ -4156,6 +4268,12 @@ Future<void> convertEnvelopeToBillTemplate({
       billTemplatesById: updatedTmpls,
     );
     tx.set(configRef, nextConfig.toFirestoreMap(updatedBy: staffPhone.trim()));
+    if (salaryEmpSnap != null && salaryEmpSnap.exists) {
+      tx.update(salaryEmpSnap.reference, {
+        'salary_envelope_balance': 0.0,
+        'updated_at': FieldValue.serverTimestamp(),
+      });
+    }
   });
 
   await syncSafeMonthlyBills(db: db);
