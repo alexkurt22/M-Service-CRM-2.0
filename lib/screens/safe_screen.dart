@@ -1168,6 +1168,30 @@ class _SafeScreenState extends State<SafeScreen> {
                                           crossAxisAlignment:
                                               WrapCrossAlignment.center,
                                           children: [
+                                            if (item.recipientLabel != null &&
+                                                item.recipientLabel!
+                                                    .isNotEmpty)
+                                              Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                  horizontal: 7,
+                                                  vertical: 2,
+                                                ),
+                                                decoration: BoxDecoration(
+                                                  color: c.warning
+                                                      .withOpacity(0.16),
+                                                  borderRadius:
+                                                      BorderRadius.circular(6),
+                                                ),
+                                                child: Text(
+                                                  item.recipientLabel!,
+                                                  style: TextStyle(
+                                                    fontSize: 11,
+                                                    fontWeight: FontWeight.w700,
+                                                    color: c.warning,
+                                                  ),
+                                                ),
+                                              ),
                                             if (item.hasLinkedOrder)
                                               InkWell(
                                                 borderRadius:
@@ -1340,410 +1364,7 @@ class _SafeScreenState extends State<SafeScreen> {
     );
   }
 
-  // ==================== ДИАЛОГИ КОНВЕРТА ====================
-  Future<void> _showEnvelopeReserveDialog({
-    required SafeEnvelope envelope,
-    required CashWalletsState wallets,
-    required double availableSafe,
-  }) async {
-    final amountCtrl = TextEditingController();
-    final commentCtrl = TextEditingController();
-    final double safeAvailPositive = availableSafe > 0 ? availableSafe : 0.0;
-    final double dailyAvail =
-        wallets.dailyCash > 0 ? wallets.dailyCash : 0.0;
-    bool fromDailyCash =
-        safeAvailPositive <= 0.009 && dailyAvail > 0.009;
-    bool isSaving = false;
-    String? errorText;
-
-    await showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (ctx) => SafeArea(
-        child: StatefulBuilder(
-          builder: (dCtx, setDlgState) {
-            final c = dCtx.appColors;
-            final double activeLimit =
-                fromDailyCash ? dailyAvail : safeAvailPositive;
-            final double entered = parseOrderAmount(amountCtrl.text);
-            final bool isOver = entered > activeLimit + 0.009;
-            final bool isZero = activeLimit <= 0.009;
-
-            return AlertDialog(
-              title: Text(
-                'Отложить в «${envelope.title}»',
-                style: AppTheme.displayStyle(
-                  fontSize: 17,
-                  fontWeight: FontWeight.w700,
-                  color: c.textPrimary,
-                ),
-              ),
-              content: SizedBox(
-                width: 440,
-                child: SingleChildScrollView(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Text(
-                        'Источник средств',
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w700,
-                          color: c.textSecondary,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      _buildRadioOptionCard(
-                        selected: !fromDailyCash,
-                        title: 'Из доступных в Сейфе',
-                        subtitle: safeAvailPositive > 0.009
-                            ? 'Доступно в Сейфе: ${formatCashAmount(safeAvailPositive)} TMT (бронь внутри Сейфа)'
-                            : 'Недоступно (Доступно: ${formatCashAmount(availableSafe)} TMT)',
-                        icon: Icons.account_balance_outlined,
-                        accent: c.accentText,
-                        onTap: (isSaving || safeAvailPositive <= 0.009)
-                            ? null
-                            : () => setDlgState(() {
-                                  fromDailyCash = false;
-                                  errorText = null;
-                                }),
-                      ),
-                      const SizedBox(height: 8),
-                      _buildRadioOptionCard(
-                        selected: fromDailyCash,
-                        title: 'Из Общей кассы',
-                        subtitle:
-                            'В Общей кассе: ${formatCashAmount(dailyAvail)} TMT — одной операцией переведёт в Сейф и в этот конверт',
-                        icon: Icons.point_of_sale_rounded,
-                        accent: c.success,
-                        onTap: (isSaving || dailyAvail <= 0.009)
-                            ? null
-                            : () => setDlgState(() {
-                                  fromDailyCash = true;
-                                  errorText = null;
-                                }),
-                      ),
-                      const SizedBox(height: 12),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 8,
-                        ),
-                        decoration: BoxDecoration(
-                          color: (isOver || isZero)
-                              ? c.danger.withOpacity(0.10)
-                              : c.surfaceSubtle,
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(
-                            color: (isOver || isZero)
-                                ? c.danger.withOpacity(0.5)
-                                : c.border,
-                          ),
-                        ),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                fromDailyCash
-                                    ? 'В Общей кассе: ${formatCashAmount(dailyAvail)} TMT'
-                                    : 'Доступно в Сейфе: ${formatCashAmount(safeAvailPositive)} TMT',
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: (isOver || isZero)
-                                      ? c.danger
-                                      : c.textPrimary,
-                                ),
-                              ),
-                            ),
-                            if (activeLimit > 0.009)
-                              TextButton(
-                                style: TextButton.styleFrom(
-                                  visualDensity: VisualDensity.compact,
-                                ),
-                                onPressed: isSaving
-                                    ? null
-                                    : () => setDlgState(() {
-                                          amountCtrl.text =
-                                              formatCashAmount(activeLimit);
-                                          errorText = null;
-                                        }),
-                                child: const Text('Всё'),
-                              ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      TextField(
-                        controller: amountCtrl,
-                        enabled: !isSaving,
-                        keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true,
-                        ),
-                        style: TextStyle(color: c.textPrimary),
-                        onChanged: (_) => setDlgState(() => errorText = null),
-                        decoration: InputDecoration(
-                          labelText: fromDailyCash
-                              ? 'Сумма перевода в конверт (TMT) *'
-                              : 'Сумма брони (TMT) *',
-                          helperText: fromDailyCash
-                              ? 'Вычтет из Общей кассы, пополнит «В наличии» Сейфа и сразу положит в конверт.'
-                              : 'Бронирует сумму из доступных в Сейфе, физические купюры не списываются.',
-                          helperMaxLines: 2,
-                          errorText: isOver
-                              ? 'Недостаточно средств (доступно ${formatCashAmount(activeLimit)} TMT)'
-                              : null,
-                          prefixIcon: const Icon(Icons.account_balance_outlined),
-                        ),
-                      ),
-                      if (fromDailyCash) ...[
-                        const SizedBox(height: 12),
-                        TextField(
-                          controller: commentCtrl,
-                          enabled: !isSaving,
-                          style: TextStyle(color: c.textPrimary),
-                          decoration: const InputDecoration(
-                            labelText: 'Комментарий (необязательно)',
-                            prefixIcon: Icon(Icons.edit_note_rounded),
-                          ),
-                        ),
-                      ],
-                      if (errorText != null) ...[
-                        const SizedBox(height: 10),
-                        Text(
-                          errorText!,
-                          style: TextStyle(
-                            color: c.danger,
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: isSaving ? null : () => Navigator.pop(ctx),
-                  child: Text('Отмена',
-                      style: TextStyle(color: c.textSecondary)),
-                ),
-                ElevatedButton(
-                  onPressed: (isSaving || isOver || isZero)
-                      ? null
-                      : () async {
-                          final amt = parseOrderAmount(amountCtrl.text);
-                          if (amt <= 0) {
-                            setDlgState(
-                                () => errorText = 'Введите сумму больше 0 TMT');
-                            return;
-                          }
-                          setDlgState(() {
-                            errorText = null;
-                            isSaving = true;
-                          });
-                          try {
-                            if (fromDailyCash) {
-                              await transferDailyCashToSafeEnvelope(
-                                db: FirebaseFirestore.instance,
-                                envelopeId: envelope.id,
-                                amount: amt,
-                                comment: commentCtrl.text.trim(),
-                                staffPhone: _myPhone,
-                                staffName: _myName,
-                              );
-                            } else {
-                              await reserveToSafeEnvelope(
-                                db: FirebaseFirestore.instance,
-                                envelopeId: envelope.id,
-                                amount: amt,
-                                staffPhone: _myPhone,
-                              );
-                            }
-                            if (ctx.mounted) Navigator.pop(ctx);
-                            if (mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    fromDailyCash
-                                        ? 'Переведено из Общей кассы ${formatCashAmount(amt)} TMT в «${envelope.title}»'
-                                        : 'Отложено ${formatCashAmount(amt)} TMT в «${envelope.title}»',
-                                  ),
-                                  backgroundColor: Colors.green,
-                                ),
-                              );
-                            }
-                          } catch (e) {
-                            setDlgState(() {
-                              isSaving = false;
-                              errorText = _friendlyError(e);
-                            });
-                          }
-                        },
-                  child: isSaving
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Colors.white,
-                          ),
-                        )
-                      : Text(fromDailyCash ? 'ПЕРЕВЕСТИ' : 'ОТЛОЖИТЬ'),
-                ),
-              ],
-            );
-          },
-        ),
-      ),
-    );
-
-    amountCtrl.dispose();
-    commentCtrl.dispose();
-  }
-
-  Future<void> _showEnvelopeReleaseDialog(SafeEnvelope envelope) async {
-    if (envelope.reservedAmount <= 0.009) return;
-    final amountCtrl = TextEditingController(
-      text: formatCashAmount(envelope.reservedAmount),
-    );
-    bool isSaving = false;
-    String? errorText;
-
-    await showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (ctx) => SafeArea(
-        child: StatefulBuilder(
-          builder: (dCtx, setDlgState) {
-            final c = dCtx.appColors;
-            final double entered = parseOrderAmount(amountCtrl.text);
-            final bool isOver = entered > envelope.reservedAmount + 0.009;
-
-            return AlertDialog(
-              title: Text(
-                'Убрать бронь: «${envelope.title}»',
-                style: AppTheme.displayStyle(
-                  fontSize: 17,
-                  fontWeight: FontWeight.w700,
-                  color: c.textPrimary,
-                ),
-              ),
-              content: SizedBox(
-                width: 420,
-                child: SingleChildScrollView(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Text(
-                        'Отложено в конверте: ${formatCashAmount(envelope.reservedAmount)} TMT',
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: c.textSecondary,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      TextField(
-                        controller: amountCtrl,
-                        enabled: !isSaving,
-                        keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true,
-                        ),
-                        style: TextStyle(color: c.textPrimary),
-                        onChanged: (_) => setDlgState(() => errorText = null),
-                        decoration: InputDecoration(
-                          labelText: 'Сколько вернуть в общий пул (TMT) *',
-                          errorText: isOver
-                              ? 'Не больше ${formatCashAmount(envelope.reservedAmount)} TMT'
-                              : null,
-                          prefixIcon: const Icon(Icons.undo_rounded),
-                        ),
-                      ),
-                      if (errorText != null) ...[
-                        const SizedBox(height: 10),
-                        Text(
-                          errorText!,
-                          style: TextStyle(
-                            color: c.danger,
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: isSaving ? null : () => Navigator.pop(ctx),
-                  child: Text('Отмена',
-                      style: TextStyle(color: c.textSecondary)),
-                ),
-                ElevatedButton(
-                  onPressed: (isSaving || isOver)
-                      ? null
-                      : () async {
-                          final amt = parseOrderAmount(amountCtrl.text);
-                          if (amt <= 0) {
-                            setDlgState(
-                                () => errorText = 'Введите сумму больше 0 TMT');
-                            return;
-                          }
-                          setDlgState(() {
-                            errorText = null;
-                            isSaving = true;
-                          });
-                          try {
-                            await releaseFromSafeEnvelope(
-                              db: FirebaseFirestore.instance,
-                              envelopeId: envelope.id,
-                              amount: amt,
-                              staffPhone: _myPhone,
-                            );
-                            if (ctx.mounted) Navigator.pop(ctx);
-                            if (mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    'Бронь ${formatCashAmount(amt)} TMT возвращена в общий пул сейфа',
-                                  ),
-                                  backgroundColor: Colors.green,
-                                ),
-                              );
-                            }
-                          } catch (e) {
-                            setDlgState(() {
-                              isSaving = false;
-                              errorText = _friendlyError(e);
-                            });
-                          }
-                        },
-                  child: isSaving
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Colors.white,
-                          ),
-                        )
-                      : const Text('УБРАТЬ БРОНЬ'),
-                ),
-              ],
-            );
-          },
-        ),
-      ),
-    );
-
-    amountCtrl.dispose();
-  }
-
+  // ==================== ДИАЛОГ ВЫДАЧИ ИЗ КОНВЕРТА ====================
   Future<void> _showEnvelopeSpendDialog({
     required SafeEnvelope envelope,
     required CashWalletsState wallets,
@@ -1799,7 +1420,7 @@ class _SafeScreenState extends State<SafeScreen> {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      'Выдать / Списать: «${envelope.title}»',
+                      'Выдать: «${envelope.title}»',
                       style: AppTheme.displayStyle(
                         fontSize: 16.5,
                         fontWeight: FontWeight.w700,
@@ -1855,7 +1476,8 @@ class _SafeScreenState extends State<SafeScreen> {
                         style: TextStyle(color: c.textPrimary),
                         onChanged: (_) => setDlgState(() => errorText = null),
                         decoration: InputDecoration(
-                          labelText: 'Сумма выдачи / списания (TMT) *',
+                          labelText: 'Сумма выдачи (TMT) *',
+                          helperText: 'Можно выдать полностью или частично',
                           errorText: err,
                           prefixIcon:
                               Icon(Icons.payments_outlined, color: c.danger),
@@ -1925,7 +1547,7 @@ class _SafeScreenState extends State<SafeScreen> {
                               ScaffoldMessenger.of(context).showSnackBar(
                                 SnackBar(
                                   content: Text(
-                                    'Списано ${formatCashAmount(amt)} TMT из конверта «${envelope.title}»',
+                                    'Выдано ${formatCashAmount(amt)} TMT из конверта «${envelope.title}»',
                                   ),
                                   backgroundColor: Colors.orange,
                                 ),
@@ -1947,7 +1569,7 @@ class _SafeScreenState extends State<SafeScreen> {
                             color: Colors.white,
                           ),
                         )
-                      : const Text('ВЫДАТЬ / СПИСАТЬ'),
+                      : const Text('ВЫДАТЬ'),
                 ),
               ],
             );
@@ -3210,8 +2832,6 @@ class _SafeScreenState extends State<SafeScreen> {
     required CashWalletsState wallets,
   }) {
     final c = context.appColors;
-    final bool canDepositFromAnySource =
-        availableSafe > 0.009 || wallets.dailyCash > 0.009;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -3352,55 +2972,24 @@ class _SafeScreenState extends State<SafeScreen> {
                       ),
                     ],
                     const SizedBox(height: 10),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        OutlinedButton.icon(
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: c.accentText,
-                            side: BorderSide(color: c.accent.withOpacity(0.6)),
-                            visualDensity: VisualDensity.compact,
-                          ),
-                          onPressed: canDepositFromAnySource
-                              ? () => _showEnvelopeReserveDialog(
-                                    envelope: env,
-                                    wallets: wallets,
-                                    availableSafe: availableSafe,
-                                  )
-                              : null,
-                          icon: const Icon(Icons.add_rounded, size: 17),
-                          label: const Text('Отложить'),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: c.danger,
+                          foregroundColor: Colors.white,
+                          visualDensity: VisualDensity.compact,
                         ),
-                        OutlinedButton.icon(
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: c.textSecondary,
-                            side: BorderSide(color: c.border),
-                            visualDensity: VisualDensity.compact,
-                          ),
-                          onPressed: env.reservedAmount > 0.009
-                              ? () => _showEnvelopeReleaseDialog(env)
-                              : null,
-                          icon: const Icon(Icons.undo_rounded, size: 16),
-                          label: const Text('Убрать бронь'),
-                        ),
-                        ElevatedButton.icon(
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: c.danger,
-                            foregroundColor: Colors.white,
-                            visualDensity: VisualDensity.compact,
-                          ),
-                          onPressed: (env.reservedAmount > 0.009 &&
-                                  wallets.safeCash > 0.009)
-                              ? () => _showEnvelopeSpendDialog(
-                                    envelope: env,
-                                    wallets: wallets,
-                                  )
-                              : null,
-                          icon: const Icon(Icons.outbox_rounded, size: 16),
-                          label: const Text('Выдать / Списать'),
-                        ),
-                      ],
+                        onPressed: (env.reservedAmount > 0.009 &&
+                                wallets.safeCash > 0.009)
+                            ? () => _showEnvelopeSpendDialog(
+                                  envelope: env,
+                                  wallets: wallets,
+                                )
+                            : null,
+                        icon: const Icon(Icons.outbox_rounded, size: 16),
+                        label: const Text('Выдать'),
+                      ),
                     ),
                   ],
                 ),

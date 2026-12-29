@@ -5813,7 +5813,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                                             8),
                                                   ),
                                                   child: Text(
-                                                    '🎁 По акции: $freeCount из $_refillsAdded шт. — БЕСПЛАТНО! (можно закрыть за 0 TMT)',
+                                                    '🎁 По акции: $freeCount из $_refillsAdded шт. — БЕСПЛАТНО!',
                                                     style: const TextStyle(
                                                       color: Colors.white,
                                                       fontWeight:

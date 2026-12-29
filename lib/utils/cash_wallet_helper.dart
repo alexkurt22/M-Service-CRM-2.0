@@ -166,6 +166,56 @@ CollectionReference<Map<String, dynamic>> cashOperationsColRef(
 ) =>
     db.collection('cash_operations');
 
+CollectionReference<Map<String, dynamic>> cashClosingReportsColRef(
+  FirebaseFirestore db,
+) =>
+    db.collection('cash_closing_reports');
+
+/// Ключ даты формата `YYYY-MM-DD` (для группировки Z-отчётов в памяти Dart).
+String formatCashDateKey(DateTime dt) =>
+    '${dt.year}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')}';
+
+/// Корректное русское склонение слова «день» (`1 день`, `2 дня`, `5 дней`).
+String formatRussianDaysWord(int n) {
+  final int absN = n.abs();
+  final int mod100 = absN % 100;
+  final int mod10 = absN % 10;
+  if (mod100 >= 11 && mod100 <= 14) return 'дней';
+  if (mod10 == 1) return 'день';
+  if (mod10 >= 2 && mod10 <= 4) return 'дня';
+  return 'дней';
+}
+
+/// Уникальный маркер текущей смены Общей кассы (меняется сразу после закрытия кассы).
+String computeGeneralCashShiftMarker(CashWalletsState wallets) {
+  final ts = wallets.dailySettledAt;
+  if (ts == null) return 'shift_initial';
+  return 'shift_${ts.millisecondsSinceEpoch}';
+}
+
+/// Эффективное время начала текущей смены Общей кассы (`daily_settled_at` или последняя `encashment`).
+Timestamp? resolveGeneralCashShiftStart({
+  required CashWalletsState wallets,
+  required List<Map<String, dynamic>> sortedOps,
+}) {
+  Timestamp? effectiveSettledAt = wallets.dailySettledAt;
+  if (effectiveSettledAt == null) {
+    for (final op in sortedOps) {
+      if ((op['wallet'] ?? '').toString() != CashWalletType.dailyCash) continue;
+      if ((op['type'] ?? '').toString() == CashOperationType.encashment) {
+        final ts = op['created_at'] as Timestamp?;
+        if (ts != null &&
+            (effectiveSettledAt == null ||
+                ts.millisecondsSinceEpoch >
+                    effectiveSettledAt.millisecondsSinceEpoch)) {
+          effectiveSettledAt = ts;
+        }
+      }
+    }
+  }
+  return effectiveSettledAt;
+}
+
 /// Заявка мастера на сдачу своей Выездной кассы (хранится в `settings/cash_wallets.handover_requests`).
 class FieldCashHandoverRequest {
   final String masterPhone;
@@ -596,22 +646,10 @@ List<Map<String, dynamic>> computeGeneralCashShiftOps({
   required CashWalletsState wallets,
   required List<Map<String, dynamic>> sortedOps,
 }) {
-  Timestamp? effectiveSettledAt = wallets.dailySettledAt;
-
-  if (effectiveSettledAt == null) {
-    for (final op in sortedOps) {
-      if ((op['wallet'] ?? '').toString() != CashWalletType.dailyCash) continue;
-      if ((op['type'] ?? '').toString() == CashOperationType.encashment) {
-        final ts = op['created_at'] as Timestamp?;
-        if (ts != null &&
-            (effectiveSettledAt == null ||
-                ts.millisecondsSinceEpoch >
-                    effectiveSettledAt.millisecondsSinceEpoch)) {
-          effectiveSettledAt = ts;
-        }
-      }
-    }
-  }
+  final Timestamp? effectiveSettledAt = resolveGeneralCashShiftStart(
+    wallets: wallets,
+    sortedOps: sortedOps,
+  );
 
   final int settledMs = effectiveSettledAt?.millisecondsSinceEpoch ?? 0;
   final List<Map<String, dynamic>> shiftOps = [];
@@ -627,6 +665,528 @@ List<Map<String, dynamic>> computeGeneralCashShiftOps({
   }
 
   return shiftOps;
+}
+
+/// Подробная разбивка текущей смены Общей кассы (для `GeneralCashScreen` и Z-отчёта).
+class GeneralCashShiftBreakdown {
+  final Timestamp? shiftStartAt;
+  final double officeOrdersTotal;
+  final List<Map<String, dynamic>> officeOrdersItems;
+  final double manualIncomeTotal;
+  final List<Map<String, dynamic>> manualIncomeItems;
+  final double acceptedFromMastersTotal;
+  final List<Map<String, dynamic>> acceptedFromMastersItems;
+  final double debtPaymentsTotal;
+  final List<Map<String, dynamic>> debtPaymentsItems;
+  final double takenFromSafeTotal;
+  final List<Map<String, dynamic>> takenFromSafeItems;
+  final double generalExpensesTotal;
+  final List<Map<String, dynamic>> generalExpensesItems;
+  final double issuedToMastersTotal;
+  final List<Map<String, dynamic>> issuedToMastersItems;
+  final double sentToSafeTotal;
+  final List<Map<String, dynamic>> sentToSafeItems;
+  final double currentBalance;
+  final List<Map<String, dynamic>> shiftOps;
+
+  const GeneralCashShiftBreakdown({
+    this.shiftStartAt,
+    required this.officeOrdersTotal,
+    required this.officeOrdersItems,
+    required this.manualIncomeTotal,
+    required this.manualIncomeItems,
+    required this.acceptedFromMastersTotal,
+    required this.acceptedFromMastersItems,
+    required this.debtPaymentsTotal,
+    required this.debtPaymentsItems,
+    required this.takenFromSafeTotal,
+    required this.takenFromSafeItems,
+    required this.generalExpensesTotal,
+    required this.generalExpensesItems,
+    required this.issuedToMastersTotal,
+    required this.issuedToMastersItems,
+    required this.sentToSafeTotal,
+    required this.sentToSafeItems,
+    required this.currentBalance,
+    required this.shiftOps,
+  });
+
+  bool get hasAnyRow =>
+      officeOrdersTotal > 0.009 ||
+      manualIncomeTotal > 0.009 ||
+      acceptedFromMastersTotal > 0.009 ||
+      debtPaymentsTotal > 0.009 ||
+      takenFromSafeTotal > 0.009 ||
+      generalExpensesTotal > 0.009 ||
+      issuedToMastersTotal > 0.009 ||
+      sentToSafeTotal > 0.009;
+}
+
+Map<String, dynamic> _sanitizeOpTimestampMap(Map<String, dynamic> raw) {
+  final out = <String, dynamic>{};
+  raw.forEach((k, v) {
+    if (v == null) return;
+    if (v is String || v is num || v is bool || v is Timestamp) {
+      out[k] = v;
+    }
+  });
+  return out;
+}
+
+String _extractMasterNameFromTransferComment(String comment) {
+  final match = RegExp(r'Касса мастера \(([^)]+)\)').firstMatch(comment);
+  if (match != null) {
+    return (match.group(1) ?? '').trim();
+  }
+  return '';
+}
+
+String _extractTransferNote(Map<String, dynamic> op) {
+  final explicit = (op['user_comment'] ?? '').toString().trim();
+  if (explicit.isNotEmpty) return explicit;
+  final comment = (op['comment'] ?? '').toString().trim();
+  final idx = comment.indexOf('•');
+  if (idx >= 0 && idx + 1 < comment.length) {
+    return comment.substring(idx + 1).trim();
+  }
+  return '';
+}
+
+/// Строит подробную разбивку всех операций текущей смены Общей кассы.
+GeneralCashShiftBreakdown computeGeneralCashShiftBreakdown({
+  required CashWalletsState wallets,
+  required List<Map<String, dynamic>> sortedOps,
+}) {
+  final Timestamp? shiftStartAt = resolveGeneralCashShiftStart(
+    wallets: wallets,
+    sortedOps: sortedOps,
+  );
+  final shiftOps = computeGeneralCashShiftOps(
+    wallets: wallets,
+    sortedOps: sortedOps,
+  );
+
+  double officeOrdersTotal = 0.0;
+  final List<Map<String, dynamic>> officeOrdersItems = [];
+  double manualIncomeTotal = 0.0;
+  final List<Map<String, dynamic>> manualIncomeItems = [];
+  double acceptedFromMastersTotal = 0.0;
+  final List<Map<String, dynamic>> acceptedFromMastersItems = [];
+  double debtPaymentsTotal = 0.0;
+  final List<Map<String, dynamic>> debtPaymentsItems = [];
+  double takenFromSafeTotal = 0.0;
+  final List<Map<String, dynamic>> takenFromSafeItems = [];
+  double generalExpensesTotal = 0.0;
+  final List<Map<String, dynamic>> generalExpensesItems = [];
+  double issuedToMastersTotal = 0.0;
+  final List<Map<String, dynamic>> issuedToMastersItems = [];
+  double sentToSafeTotal = 0.0;
+  final List<Map<String, dynamic>> sentToSafeItems = [];
+
+  for (final op in shiftOps) {
+    final String type = (op['type'] ?? '').toString();
+    final double delta = roundCashAmount(parseOrderAmount(op['delta']));
+    final double amt = roundCashAmount(parseOrderAmount(op['amount']));
+    final String dir = (op['direction'] ?? '').toString();
+    final String comment = (op['comment'] ?? '').toString().trim();
+    final String byName = (op['created_by_name'] ?? 'Сотрудник').toString().trim();
+    final Timestamp? createdAt = op['created_at'] is Timestamp
+        ? op['created_at'] as Timestamp
+        : null;
+
+    final bool isIn = delta > 0.009 || (delta == 0 && dir == 'in');
+    final bool isOut = delta < -0.009 || (delta == 0 && dir == 'out');
+    final double val = delta.abs() > 0.009 ? delta.abs() : amt;
+    if (val <= 0.009) continue;
+
+    if (isIn) {
+      if (type == CashOperationType.orderPayment) {
+        officeOrdersTotal += val;
+        officeOrdersItems.add(_sanitizeOpTimestampMap({
+          'amount': val,
+          'order_id': (op['order_id'] ?? '').toString().trim(),
+          'order_number_label': (op['order_number_label'] ?? '').toString().trim(),
+          'comment': comment,
+          'created_by_name': byName,
+          'created_at': createdAt,
+        }));
+      } else if (type == CashOperationType.settleField) {
+        acceptedFromMastersTotal += val;
+        acceptedFromMastersItems.add(_sanitizeOpTimestampMap({
+          'amount': val,
+          'master_phone': (op['master_phone'] ?? '').toString().trim(),
+          'master_name': (op['master_name'] ?? 'Мастер').toString().trim(),
+          'comment': comment,
+          'created_by_name': byName,
+          'created_at': createdAt,
+        }));
+      } else if (type == CashOperationType.debtPayment) {
+        debtPaymentsTotal += val;
+        final String debtOwnerName =
+            (op['debt_owner_name'] ?? op['master_name'] ?? '').toString().trim();
+        final String debtOwnerPhone =
+            (op['debt_owner_phone'] ?? op['master_phone'] ?? '').toString().trim();
+        debtPaymentsItems.add(_sanitizeOpTimestampMap({
+          'amount': val,
+          'order_id': (op['order_id'] ?? '').toString().trim(),
+          'order_number_label': (op['order_number_label'] ?? '').toString().trim(),
+          'accepted_by_name': byName,
+          'debt_owner_name': debtOwnerName,
+          'debt_owner_phone': debtOwnerPhone,
+          'comment': comment,
+          'created_at': createdAt,
+        }));
+      } else if (type == CashOperationType.transfer) {
+        final String srcWallet = (op['source_wallet'] ?? '').toString().trim();
+        final String commentLow = comment.toLowerCase();
+        if (srcWallet == CashWalletType.safeCash ||
+            (srcWallet.isEmpty && commentLow.contains('сейф'))) {
+          takenFromSafeTotal += val;
+          takenFromSafeItems.add(_sanitizeOpTimestampMap({
+            'amount': val,
+            'comment': _extractTransferNote(op).isNotEmpty
+                ? _extractTransferNote(op)
+                : comment,
+            'created_by_name': byName,
+            'created_at': createdAt,
+          }));
+        } else {
+          acceptedFromMastersTotal += val;
+          final String mName = (op['source_master_name'] ??
+                  op['master_name'] ??
+                  _extractMasterNameFromTransferComment(comment))
+              .toString()
+              .trim();
+          acceptedFromMastersItems.add(_sanitizeOpTimestampMap({
+            'amount': val,
+            'master_phone':
+                (op['source_master_phone'] ?? op['master_phone'] ?? '')
+                    .toString()
+                    .trim(),
+            'master_name': mName.isNotEmpty ? mName : 'Мастер',
+            'comment': comment,
+            'created_by_name': byName,
+            'created_at': createdAt,
+          }));
+        }
+      } else {
+        manualIncomeTotal += val;
+        manualIncomeItems.add(_sanitizeOpTimestampMap({
+          'amount': val,
+          'comment': comment,
+          'created_by_name': byName,
+          'created_at': createdAt,
+        }));
+      }
+    } else if (isOut) {
+      if (type == CashOperationType.expense) {
+        generalExpensesTotal += val;
+        generalExpensesItems.add(_sanitizeOpTimestampMap({
+          'amount': val,
+          'comment': comment,
+          'created_by_name': byName,
+          'created_at': createdAt,
+        }));
+      } else if (type == CashOperationType.safeRefundReturn) {
+        sentToSafeTotal += val;
+        sentToSafeItems.add(_sanitizeOpTimestampMap({
+          'amount': val,
+          'subtype': 'refund_return',
+          'label': 'Возврат в Сейф',
+          'comment': comment,
+          'created_by_name': byName,
+          'created_at': createdAt,
+        }));
+      } else if (type == CashOperationType.safeEnvelopeTransfer) {
+        sentToSafeTotal += val;
+        final bool isSalary = op['is_salary_accrual'] == true;
+        final String envTitle = (op['envelope_title'] ?? '').toString().trim();
+        final String mName = (op['master_name'] ?? '').toString().trim();
+        sentToSafeItems.add(_sanitizeOpTimestampMap({
+          'amount': val,
+          'subtype': isSalary ? 'salary_envelope' : 'envelope_transfer',
+          'label': isSalary
+              ? 'Зарплата / проценты${mName.isNotEmpty ? ' • $mName' : ''}'
+              : 'Перевод в конверт${envTitle.isNotEmpty ? ' «$envTitle»' : ''}',
+          'envelope_title': envTitle,
+          'master_name': mName,
+          'comment': comment,
+          'created_by_name': byName,
+          'created_at': createdAt,
+        }));
+      } else if (type == CashOperationType.transfer) {
+        final String targetWallet =
+            (op['target_wallet'] ?? '').toString().trim();
+        final String commentLow = comment.toLowerCase();
+        if (targetWallet == CashWalletType.fieldCash ||
+            (targetWallet.isEmpty && commentLow.contains('касса мастера'))) {
+          issuedToMastersTotal += val;
+          final String mName = (op['target_master_name'] ??
+                  _extractMasterNameFromTransferComment(comment))
+              .toString()
+              .trim();
+          final String mPhone =
+              (op['target_master_phone'] ?? '').toString().trim();
+          final String note = _extractTransferNote(op);
+          issuedToMastersItems.add(_sanitizeOpTimestampMap({
+            'amount': val,
+            'master_phone': mPhone,
+            'master_name': mName.isNotEmpty ? mName : 'Мастер',
+            'comment': note.isNotEmpty ? note : comment,
+            'created_by_name': byName,
+            'created_at': createdAt,
+          }));
+        } else if (targetWallet == CashWalletType.safeCash ||
+            (targetWallet.isEmpty && commentLow.contains('сейф'))) {
+          sentToSafeTotal += val;
+          final String note = _extractTransferNote(op);
+          sentToSafeItems.add(_sanitizeOpTimestampMap({
+            'amount': val,
+            'subtype': 'transfer',
+            'label': 'Перевод в Сейф',
+            'comment': note.isNotEmpty ? note : comment,
+            'created_by_name': byName,
+            'created_at': createdAt,
+          }));
+        } else {
+          generalExpensesTotal += val;
+          generalExpensesItems.add(_sanitizeOpTimestampMap({
+            'amount': val,
+            'comment': comment,
+            'created_by_name': byName,
+            'created_at': createdAt,
+          }));
+        }
+      } else {
+        generalExpensesTotal += val;
+        generalExpensesItems.add(_sanitizeOpTimestampMap({
+          'amount': val,
+          'comment': comment,
+          'created_by_name': byName,
+          'created_at': createdAt,
+        }));
+      }
+    }
+  }
+
+  return GeneralCashShiftBreakdown(
+    shiftStartAt: shiftStartAt,
+    officeOrdersTotal: roundCashAmount(officeOrdersTotal),
+    officeOrdersItems: officeOrdersItems,
+    manualIncomeTotal: roundCashAmount(manualIncomeTotal),
+    manualIncomeItems: manualIncomeItems,
+    acceptedFromMastersTotal: roundCashAmount(acceptedFromMastersTotal),
+    acceptedFromMastersItems: acceptedFromMastersItems,
+    debtPaymentsTotal: roundCashAmount(debtPaymentsTotal),
+    debtPaymentsItems: debtPaymentsItems,
+    takenFromSafeTotal: roundCashAmount(takenFromSafeTotal),
+    takenFromSafeItems: takenFromSafeItems,
+    generalExpensesTotal: roundCashAmount(generalExpensesTotal),
+    generalExpensesItems: generalExpensesItems,
+    issuedToMastersTotal: roundCashAmount(issuedToMastersTotal),
+    issuedToMastersItems: issuedToMastersItems,
+    sentToSafeTotal: roundCashAmount(sentToSafeTotal),
+    sentToSafeItems: sentToSafeItems,
+    currentBalance: wallets.dailyCash,
+    shiftOps: shiftOps,
+  );
+}
+
+/// Движения по Сейфу за ту же смену (для автосохранения единого Z-отчёта).
+class SafeShiftBreakdown {
+  final double incomesTotal;
+  final List<Map<String, dynamic>> incomesItems;
+  final double nonRefundableExpensesTotal;
+  final List<Map<String, dynamic>> nonRefundableExpensesItems;
+  final double refundableExpensesTotal;
+  final List<Map<String, dynamic>> refundableExpensesItems;
+  final double envelopeSpendsTotal;
+  final List<Map<String, dynamic>> envelopeSpendsItems;
+  final double billPaymentsTotal;
+  final List<Map<String, dynamic>> billPaymentsItems;
+
+  const SafeShiftBreakdown({
+    required this.incomesTotal,
+    required this.incomesItems,
+    required this.nonRefundableExpensesTotal,
+    required this.nonRefundableExpensesItems,
+    required this.refundableExpensesTotal,
+    required this.refundableExpensesItems,
+    required this.envelopeSpendsTotal,
+    required this.envelopeSpendsItems,
+    required this.billPaymentsTotal,
+    required this.billPaymentsItems,
+  });
+}
+
+/// Собирает все движения по Сейфу за текущую смену (`created_at > shiftStartAt`),
+/// плюс пополнение Сейфа при закрытии Общей кассы (`closingToSafeAmount`).
+SafeShiftBreakdown computeSafeShiftBreakdown({
+  required List<Map<String, dynamic>> sortedOps,
+  required Timestamp? shiftStartAt,
+  double closingToSafeAmount = 0.0,
+  String closingByName = '',
+  String closingComment = '',
+}) {
+  final int startMs = shiftStartAt?.millisecondsSinceEpoch ?? 0;
+
+  double incomesTotal = 0.0;
+  final List<Map<String, dynamic>> incomesItems = [];
+  double nonRefundableTotal = 0.0;
+  final List<Map<String, dynamic>> nonRefundableItems = [];
+  double refundableTotal = 0.0;
+  final List<Map<String, dynamic>> refundableItems = [];
+  double envelopeSpendsTotal = 0.0;
+  final List<Map<String, dynamic>> envelopeSpendsItems = [];
+  double billPaymentsTotal = 0.0;
+  final List<Map<String, dynamic>> billPaymentsItems = [];
+
+  for (final op in sortedOps) {
+    final String wallet = (op['wallet'] ?? '').toString();
+    final String toWallet = (op['to_wallet'] ?? '').toString();
+    final String type = (op['type'] ?? '').toString();
+
+    final bool isDirectSafe = wallet == CashWalletType.safeCash;
+    final bool isDailyToSafeEnvelope =
+        wallet == CashWalletType.dailyCash &&
+        toWallet == CashWalletType.safeCash &&
+        type == CashOperationType.safeEnvelopeTransfer;
+    if (!isDirectSafe && !isDailyToSafeEnvelope) continue;
+
+    final Timestamp? createdAt = op['created_at'] is Timestamp
+        ? op['created_at'] as Timestamp
+        : null;
+    if (startMs > 0 &&
+        createdAt != null &&
+        createdAt.millisecondsSinceEpoch <= startMs) {
+      continue;
+    }
+
+    final double delta = roundCashAmount(parseOrderAmount(op['delta']));
+    final double amt = roundCashAmount(parseOrderAmount(op['amount']));
+    final String comment = (op['comment'] ?? '').toString().trim();
+    final String byName =
+        (op['created_by_name'] ?? 'Сотрудник').toString().trim();
+    final String orderId = (op['order_id'] ?? '').toString().trim();
+    final String orderNum =
+        (op['order_number_label'] ?? '').toString().trim();
+
+    if (isDailyToSafeEnvelope) {
+      if (amt > 0.009) {
+        incomesTotal += amt;
+        incomesItems.add(_sanitizeOpTimestampMap({
+          'amount': amt,
+          'type': type,
+          'envelope_title': (op['envelope_title'] ?? '').toString().trim(),
+          'comment': comment,
+          'created_by_name': byName,
+          'created_at': createdAt,
+        }));
+      }
+      continue;
+    }
+
+    // Прямые операции по safe_cash
+    if (type == CashOperationType.safeEnvelopeTransfer &&
+        op['reserve_only'] == true) {
+      // Внутренняя бронь в конверт (без изменения физического остатка)
+      if (amt > 0.009) {
+        incomesItems.add(_sanitizeOpTimestampMap({
+          'amount': amt,
+          'type': 'reserve_only',
+          'envelope_title': (op['envelope_title'] ?? '').toString().trim(),
+          'comment': comment,
+          'created_by_name': byName,
+          'created_at': createdAt,
+        }));
+      }
+      continue;
+    }
+
+    if (delta > 0.009) {
+      incomesTotal += delta;
+      incomesItems.add(_sanitizeOpTimestampMap({
+        'amount': delta,
+        'type': type,
+        if (orderId.isNotEmpty) 'order_id': orderId,
+        if (orderNum.isNotEmpty) 'order_number_label': orderNum,
+        'comment': comment,
+        'created_by_name': byName,
+        'created_at': createdAt,
+      }));
+    } else if (delta < -0.009) {
+      final double outAmt = delta.abs();
+      if (type == CashOperationType.safeEnvelopeSpend) {
+        envelopeSpendsTotal += outAmt;
+        envelopeSpendsItems.add(_sanitizeOpTimestampMap({
+          'amount': outAmt,
+          'envelope_title': (op['envelope_title'] ?? '').toString().trim(),
+          'comment': comment,
+          'created_by_name': byName,
+          'created_at': createdAt,
+        }));
+      } else if (type == CashOperationType.safeBillPayment) {
+        billPaymentsTotal += outAmt;
+        billPaymentsItems.add(_sanitizeOpTimestampMap({
+          'amount': outAmt,
+          'comment': comment,
+          'created_by_name': byName,
+          'created_at': createdAt,
+        }));
+      } else if (type == CashOperationType.safeRefundableExpense ||
+          op['is_refundable'] == true) {
+        refundableTotal += outAmt;
+        refundableItems.add(_sanitizeOpTimestampMap({
+          'amount': outAmt,
+          'type': type,
+          if (orderId.isNotEmpty) 'order_id': orderId,
+          if (orderNum.isNotEmpty) 'order_number_label': orderNum,
+          'comment': comment,
+          'created_by_name': byName,
+          'created_at': createdAt,
+        }));
+      } else {
+        nonRefundableTotal += outAmt;
+        nonRefundableItems.add(_sanitizeOpTimestampMap({
+          'amount': outAmt,
+          'type': type,
+          'comment': comment,
+          'created_by_name': byName,
+          'created_at': createdAt,
+        }));
+      }
+    }
+  }
+
+  if (closingToSafeAmount > 0.009) {
+    final String noteSuffix =
+        closingComment.trim().isNotEmpty ? ' — ${closingComment.trim()}' : '';
+    incomesTotal += closingToSafeAmount;
+    incomesItems.insert(
+      0,
+      _sanitizeOpTimestampMap({
+        'amount': roundCashAmount(closingToSafeAmount),
+        'type': CashOperationType.encashment,
+        'comment': 'Пополнение при закрытии Общей кассы$noteSuffix',
+        'created_by_name':
+            closingByName.trim().isNotEmpty ? closingByName.trim() : 'Владелец',
+        'created_at': Timestamp.now(),
+      }),
+    );
+  }
+
+  return SafeShiftBreakdown(
+    incomesTotal: roundCashAmount(incomesTotal),
+    incomesItems: incomesItems,
+    nonRefundableExpensesTotal: roundCashAmount(nonRefundableTotal),
+    nonRefundableExpensesItems: nonRefundableItems,
+    refundableExpensesTotal: roundCashAmount(refundableTotal),
+    refundableExpensesItems: refundableItems,
+    envelopeSpendsTotal: roundCashAmount(envelopeSpendsTotal),
+    envelopeSpendsItems: envelopeSpendsItems,
+    billPaymentsTotal: roundCashAmount(billPaymentsTotal),
+    billPaymentsItems: billPaymentsItems,
+  );
 }
 
 /// Результат автозачисления оплаты заказа или долга внутри транзакции.
@@ -1065,6 +1625,8 @@ Future<void> setSafeStartingBalance({
 }
 
 /// Перевод наличных между кошельками (`Дневная касса`, `Сейф`, `Выездная касса`).
+/// Если `fromWallet == safe_cash` и `requiresReturnToSafe == true`, в той же транзакции
+/// создаётся открытая запись в `safe_refundable_expenses` (для Сейфа и блока «Возврат в Сейф»).
 Future<void> transferBetweenWallets({
   required FirebaseFirestore db,
   required String fromWallet,
@@ -1077,6 +1639,7 @@ Future<void> transferBetweenWallets({
   required String comment,
   required String staffPhone,
   required String staffName,
+  bool requiresReturnToSafe = false,
 }) async {
   final double safeAmount = roundCashAmount(amount);
   if (safeAmount <= 0.009) {
@@ -1096,6 +1659,10 @@ Future<void> transferBetweenWallets({
   final opsCol = cashOperationsColRef(db);
   final outOpRef = opsCol.doc();
   final inOpRef = opsCol.doc();
+  final bool createRefundable =
+      fromWallet == CashWalletType.safeCash && requiresReturnToSafe;
+  final DocumentReference<Map<String, dynamic>>? refundRef =
+      createRefundable ? safeRefundableExpensesColRef(db).doc() : null;
   final String groupId = outOpRef.id;
 
   await db.runTransaction((tx) async {
@@ -1195,12 +1762,16 @@ Future<void> transferBetweenWallets({
         CashWalletType.label(fromWallet, masterName: cleanFromName);
     final String toLabel =
         CashWalletType.label(toWallet, masterName: cleanToName);
+    final String cleanUserComment = comment.trim();
     final String noteSuffix =
-        comment.trim().isNotEmpty ? ' • ${comment.trim()}' : '';
+        cleanUserComment.isNotEmpty ? ' • $cleanUserComment' : '';
+    final String actorPhone = staffPhone.trim();
+    final String actorName =
+        staffName.trim().isNotEmpty ? staffName.trim() : 'Сотрудник';
 
     tx.set(
       walletsRef,
-      state.toFirestoreMap(updatedBy: staffPhone.trim()),
+      state.toFirestoreMap(updatedBy: actorPhone),
     );
 
     tx.set(outOpRef, {
@@ -1210,6 +1781,11 @@ Future<void> transferBetweenWallets({
       'target_wallet': toWallet,
       if (cleanFromPhone != null) 'master_phone': cleanFromPhone,
       if (cleanFromName != null) 'master_name': cleanFromName,
+      if (cleanToPhone != null) 'target_master_phone': cleanToPhone,
+      if (cleanToName != null) 'target_master_name': cleanToName,
+      if (cleanUserComment.isNotEmpty) 'user_comment': cleanUserComment,
+      if (createRefundable) 'is_refundable': true,
+      if (refundRef != null) 'refundable_expense_id': refundRef.id,
       'payment_method': CashPaymentMethod.cash,
       'direction': 'out',
       'amount': safeAmount,
@@ -1218,8 +1794,8 @@ Future<void> transferBetweenWallets({
       'balance_after': fromAfter,
       'comment': 'Перевод → $toLabel$noteSuffix',
       'related_group_id': groupId,
-      'created_by_phone': staffPhone.trim(),
-      'created_by_name': staffName.trim().isNotEmpty ? staffName.trim() : 'Сотрудник',
+      'created_by_phone': actorPhone,
+      'created_by_name': actorName,
       'created_at': FieldValue.serverTimestamp(),
     });
 
@@ -1228,8 +1804,13 @@ Future<void> transferBetweenWallets({
       'wallet': toWallet,
       'wallet_label': toLabel,
       'source_wallet': fromWallet,
+      if (cleanFromPhone != null) 'source_master_phone': cleanFromPhone,
+      if (cleanFromName != null) 'source_master_name': cleanFromName,
       if (cleanToPhone != null) 'master_phone': cleanToPhone,
       if (cleanToName != null) 'master_name': cleanToName,
+      if (cleanUserComment.isNotEmpty) 'user_comment': cleanUserComment,
+      if (createRefundable) 'is_refundable': true,
+      if (refundRef != null) 'refundable_expense_id': refundRef.id,
       'payment_method': CashPaymentMethod.cash,
       'direction': 'in',
       'amount': safeAmount,
@@ -1238,10 +1819,36 @@ Future<void> transferBetweenWallets({
       'balance_after': toAfter,
       'comment': 'Перевод ← $fromLabel$noteSuffix',
       'related_group_id': groupId,
-      'created_by_phone': staffPhone.trim(),
-      'created_by_name': staffName.trim().isNotEmpty ? staffName.trim() : 'Сотрудник',
+      'created_by_phone': actorPhone,
+      'created_by_name': actorName,
       'created_at': FieldValue.serverTimestamp(),
     });
+
+    if (createRefundable && refundRef != null) {
+      final String recipientLabel = toWallet == CashWalletType.fieldCash
+          ? 'Выдано мастеру ${cleanToName ?? cleanToPhone ?? ''}'.trim()
+          : 'Перевод в Общую кассу';
+      final String refundComment = cleanUserComment.isNotEmpty
+          ? '$recipientLabel • $cleanUserComment'
+          : recipientLabel;
+      tx.set(refundRef, {
+        'amount': safeAmount,
+        'returned_amount': 0.0,
+        'comment': refundComment,
+        'recipient_label': recipientLabel,
+        'status': SafeRefundableStatus.open,
+        'source_operation_id': outOpRef.id,
+        'transfer_group_id': groupId,
+        'to_wallet': toWallet,
+        if (cleanToPhone != null) 'master_phone': cleanToPhone,
+        if (cleanToName != null) 'master_name': cleanToName,
+        'returns_history': <Map<String, dynamic>>[],
+        'created_by_phone': actorPhone,
+        'created_by_name': actorName,
+        'created_at': FieldValue.serverTimestamp(),
+        'updated_at': FieldValue.serverTimestamp(),
+      });
+    }
   });
 }
 
@@ -1427,10 +2034,14 @@ Future<void> settleMasterFieldCash({
   });
 }
 
-/// Инкассация Дневной кассы:
-/// распределяет чистый остаток Дневной кассы на «в Сейф» и «изъятие (инкассация)»,
-/// обнуляя Дневную кассу с полной записью в журнал `cash_operations`.
-Future<void> performDailyEncashment({
+/// Закрытие Общей кассы (инкассация смены):
+/// - распределяет остаток Общей кассы на «в Сейф» и «Личные расходы», обнуляя `daily_cash`
+///   и обновляя `daily_settled_at = FieldValue.serverTimestamp()`;
+/// - допускает закрытие при остатке `0 TMT` (`toSafe == 0 && withdrawn == 0`), чтобы можно было
+///   осознанно закрыть смену в выходной или с нулевыми начислениями;
+/// - в той же транзакции записывает полный самодостаточный Z-отчёт в `cash_closing_reports`
+///   (все разделы Общей кассы и Сейфа за эту смену + итоговые показатели Сейфа).
+Future<String> performDailyEncashment({
   required FirebaseFirestore db,
   required double toSafe,
   required double withdrawn,
@@ -1444,32 +2055,64 @@ Future<void> performDailyEncashment({
     throw const CashWalletException('Суммы не могут быть отрицательными.');
   }
 
+  // Однопольные запросы (0 новых составных индексов) для полного снимка смены в Z-отчёте
+  final recentOpsSnap = await cashOperationsColRef(db)
+      .orderBy('created_at', descending: true)
+      .limit(400)
+      .get();
+  final List<Map<String, dynamic>> sortedOps = recentOpsSnap.docs
+      .map((d) => d.data())
+      .toList();
+
+  final refundablesSnap = await safeRefundableExpensesColRef(db).get();
+  double pendingReturnsTotal = 0.0;
+  for (final d in refundablesSnap.docs) {
+    final exp = SafeRefundableExpense.fromDoc(d.id, d.data());
+    if (exp.isOpen) {
+      pendingReturnsTotal += exp.remainingAmount;
+    }
+  }
+  pendingReturnsTotal = roundCashAmount(pendingReturnsTotal);
+
   final walletsRef = cashWalletsDocRef(db);
+  final configRef = safeConfigDocRef(db);
   final opsCol = cashOperationsColRef(db);
   final dailyOpRef = opsCol.doc();
+  final reportRef = cashClosingReportsColRef(db).doc();
   final String groupId = dailyOpRef.id;
+  final String dateKey = formatCashDateKey(DateTime.now());
 
   await db.runTransaction((tx) async {
     final snap = await tx.get(walletsRef);
+    final configSnap = await tx.get(configRef);
     final state = CashWalletsState.fromDoc(snap.data());
+    final safeConfig = SafeConfigState.fromDoc(configSnap.data());
 
     final double dailyBefore = state.dailyCash;
-    if (dailyBefore <= 0.009) {
+    if (dailyBefore < -0.009) {
       throw const CashWalletException(
-        'Недостаточно средств: доступно 0 TMT',
+        'Остаток Общей кассы отрицательный — сначала выровняйте баланс.',
       );
     }
 
     final double requestedTotal = roundCashAmount(safeToSafe + safeWithdrawn);
-    if (requestedTotal > dailyBefore + 0.009) {
-      throw CashWalletException(
-        'Недостаточно средств: доступно ${formatCashAmount(dailyBefore)} TMT',
-      );
-    }
-    if ((requestedTotal - dailyBefore).abs() > 0.01) {
-      throw CashWalletException(
-        'Сумма в Сейф и изъятия (${formatCashAmount(requestedTotal)} TMT) должна совпадать с остатком Общей кассы (${formatCashAmount(dailyBefore)} TMT).',
-      );
+    if (dailyBefore <= 0.009) {
+      if (requestedTotal > 0.009) {
+        throw const CashWalletException(
+          'Недостаточно средств: доступно 0 TMT',
+        );
+      }
+    } else {
+      if (requestedTotal > dailyBefore + 0.009) {
+        throw CashWalletException(
+          'Недостаточно средств: доступно ${formatCashAmount(dailyBefore)} TMT',
+        );
+      }
+      if ((requestedTotal - dailyBefore).abs() > 0.01) {
+        throw CashWalletException(
+          'Сумма в Сейф и изъятия (${formatCashAmount(requestedTotal)} TMT) должна совпадать с остатком Общей кассы (${formatCashAmount(dailyBefore)} TMT).',
+        );
+      }
     }
 
     final double safeBefore = state.safeCash;
@@ -1494,6 +2137,9 @@ Future<void> performDailyEncashment({
     if (safeWithdrawn > 0) {
       parts.add('Личные расходы: ${formatCashAmount(safeWithdrawn)} TMT');
     }
+    if (parts.isEmpty) {
+      parts.add('0 TMT');
+    }
     final String userNote = comment.trim();
     final String fullComment =
         'Закрытие кассы (${parts.join(' • ')})${userNote.isNotEmpty ? ' — $userNote' : ''}';
@@ -1501,6 +2147,22 @@ Future<void> performDailyEncashment({
     final String actorPhone = staffPhone.trim();
     final String actorName =
         staffName.trim().isNotEmpty ? staffName.trim() : 'Сотрудник';
+
+    // Снимок смены Общей кассы и Сейфа для Z-отчёта
+    final generalShift = computeGeneralCashShiftBreakdown(
+      wallets: state,
+      sortedOps: sortedOps,
+    );
+    final safeShift = computeSafeShiftBreakdown(
+      sortedOps: sortedOps,
+      shiftStartAt: generalShift.shiftStartAt,
+      closingToSafeAmount: safeToSafe,
+      closingByName: actorName,
+      closingComment: userNote,
+    );
+    final double envelopesAfter = safeConfig.totalEnvelopesReserved;
+    final double safeAvailableAfter =
+        roundCashAmount(safeAfter - envelopesAfter);
 
     tx.set(
       walletsRef,
@@ -1510,7 +2172,7 @@ Future<void> performDailyEncashment({
       ),
     );
 
-    // 1. Обнуление Дневной кассы
+    // 1. Закрытие / обнуление Дневной кассы
     tx.set(dailyOpRef, {
       'type': CashOperationType.encashment,
       'wallet': CashWalletType.dailyCash,
@@ -1518,12 +2180,13 @@ Future<void> performDailyEncashment({
       'payment_method': CashPaymentMethod.cash,
       'direction': 'out',
       'amount': dailyBefore,
-      'delta': -dailyBefore,
+      'delta': dailyBefore > 0.009 ? -dailyBefore : 0.0,
       'balance_before': dailyBefore,
       'balance_after': 0.0,
       'comment': fullComment,
       'breakdown': breakdown,
       'related_group_id': groupId,
+      'closing_report_id': reportRef.id,
       'created_by_phone': actorPhone,
       'created_by_name': actorName,
       'created_at': FieldValue.serverTimestamp(),
@@ -1545,12 +2208,66 @@ Future<void> performDailyEncashment({
             'Пополнение Сейфа при закрытии кассы${userNote.isNotEmpty ? ' — $userNote' : ''}',
         'breakdown': breakdown,
         'related_group_id': groupId,
+        'closing_report_id': reportRef.id,
         'created_by_phone': actorPhone,
         'created_by_name': actorName,
         'created_at': FieldValue.serverTimestamp(),
       });
     }
+
+    // 3. Полный самодостаточный Z-отчёт в `cash_closing_reports`
+    tx.set(reportRef, {
+      'closed_at': FieldValue.serverTimestamp(),
+      'date_key': dateKey,
+      if (generalShift.shiftStartAt != null)
+        'shift_start_at': generalShift.shiftStartAt,
+      'closed_by_name': actorName,
+      'closed_by_phone': actorPhone,
+      if (userNote.isNotEmpty) 'comment': userNote,
+      'related_group_id': groupId,
+      // Блок Общей кассы
+      'office_orders_total': generalShift.officeOrdersTotal,
+      'office_orders_items': generalShift.officeOrdersItems,
+      'manual_income_total': generalShift.manualIncomeTotal,
+      'manual_income_items': generalShift.manualIncomeItems,
+      'accepted_from_masters_total': generalShift.acceptedFromMastersTotal,
+      'accepted_from_masters_items': generalShift.acceptedFromMastersItems,
+      'debt_payments_total': generalShift.debtPaymentsTotal,
+      'debt_payments_items': generalShift.debtPaymentsItems,
+      'taken_from_safe_total': generalShift.takenFromSafeTotal,
+      'taken_from_safe_items': generalShift.takenFromSafeItems,
+      'expenses_total': generalShift.generalExpensesTotal,
+      'expenses_items': generalShift.generalExpensesItems,
+      'issued_to_masters_total': generalShift.issuedToMastersTotal,
+      'issued_to_masters_items': generalShift.issuedToMastersItems,
+      'sent_to_safe_total': generalShift.sentToSafeTotal,
+      'sent_to_safe_items': generalShift.sentToSafeItems,
+      'total_before_close': dailyBefore,
+      'to_safe_on_close': safeToSafe,
+      'to_personal_on_close': safeWithdrawn,
+      'left_in_cash_after_close': 0.0,
+      // Блок Сейфа за ту же смену
+      'safe_incomes_total': safeShift.incomesTotal,
+      'safe_incomes_items': safeShift.incomesItems,
+      'safe_non_refundable_expenses_total':
+          safeShift.nonRefundableExpensesTotal,
+      'safe_non_refundable_expenses_items':
+          safeShift.nonRefundableExpensesItems,
+      'safe_refundable_expenses_total': safeShift.refundableExpensesTotal,
+      'safe_refundable_expenses_items': safeShift.refundableExpensesItems,
+      'safe_envelope_spends_total': safeShift.envelopeSpendsTotal,
+      'safe_envelope_spends_items': safeShift.envelopeSpendsItems,
+      'safe_bill_payments_total': safeShift.billPaymentsTotal,
+      'safe_bill_payments_items': safeShift.billPaymentsItems,
+      // Итог в Сейфе на момент закрытия
+      'safe_balance_after': safeAfter,
+      'safe_envelopes_after': envelopesAfter,
+      'safe_available_after': safeAvailableAfter,
+      'safe_pending_returns_after': pendingReturnsTotal,
+    });
   });
+
+  return reportRef.id;
 }
 
 
@@ -1758,7 +2475,10 @@ class SafeRefundableExpense {
   final String? sourceOperationId;
   final String? linkedOrderId;
   final String? linkedOrderNumber;
+  final String? recipientLabel;
+  final String? postponedShiftMarker;
   final bool closedAsCashless;
+  final bool closedAsIrrevocable;
   final String createdByPhone;
   final String createdByName;
   final Timestamp? createdAt;
@@ -1773,7 +2493,10 @@ class SafeRefundableExpense {
     this.sourceOperationId,
     this.linkedOrderId,
     this.linkedOrderNumber,
+    this.recipientLabel,
+    this.postponedShiftMarker,
     this.closedAsCashless = false,
+    this.closedAsIrrevocable = false,
     required this.createdByPhone,
     required this.createdByName,
     this.createdAt,
@@ -1791,12 +2514,20 @@ class SafeRefundableExpense {
   bool get hasLinkedOrder =>
       linkedOrderId != null && linkedOrderId!.trim().isNotEmpty;
 
+  bool isPostponedForShift(String shiftMarker) =>
+      postponedShiftMarker != null &&
+      postponedShiftMarker!.isNotEmpty &&
+      postponedShiftMarker == shiftMarker;
+
   factory SafeRefundableExpense.fromDoc(String id, Map<String, dynamic> data) {
     final amt = roundCashAmount(parseOrderAmount(data['amount']));
     final ret = roundCashAmount(parseOrderAmount(data['returned_amount']));
     final rawStatus = (data['status'] ?? SafeRefundableStatus.open).toString();
     final rawLinkedId = (data['linked_order_id'] ?? '').toString().trim();
     final rawLinkedNum = (data['linked_order_number'] ?? '').toString().trim();
+    final rawRecipient = (data['recipient_label'] ?? '').toString().trim();
+    final rawPostponed =
+        (data['postponed_shift_marker'] ?? '').toString().trim();
     return SafeRefundableExpense(
       id: id,
       amount: amt > 0 ? amt : 0.0,
@@ -1806,7 +2537,11 @@ class SafeRefundableExpense {
       sourceOperationId: data['source_operation_id']?.toString(),
       linkedOrderId: rawLinkedId.isNotEmpty ? rawLinkedId : null,
       linkedOrderNumber: rawLinkedNum.isNotEmpty ? rawLinkedNum : null,
+      recipientLabel: rawRecipient.isNotEmpty ? rawRecipient : null,
+      postponedShiftMarker: rawPostponed.isNotEmpty ? rawPostponed : null,
       closedAsCashless: data['closed_as_cashless'] == true,
+      closedAsIrrevocable: data['closed_as_irrevocable'] == true ||
+          data['closed_as_cashless'] == true,
       createdByPhone: (data['created_by_phone'] ?? '').toString().trim(),
       createdByName: (data['created_by_name'] ?? 'Сотрудник').toString().trim(),
       createdAt: data['created_at'] is Timestamp
@@ -2301,6 +3036,117 @@ Future<void> recordSafeRefundableExpense({
       'created_by_name': actorName,
       'created_at': FieldValue.serverTimestamp(),
       'updated_at': FieldValue.serverTimestamp(),
+    });
+  });
+}
+
+/// Откладывает открытый возврат в Сейф для ТЕКУЩЕЙ смены (`postponed_shift_marker`):
+/// снимает блокировку закрытия для этой смены, но запись остаётся открытой в Сейфе
+/// и снова появится в следующей смене после закрытия Общей кассы.
+Future<void> postponeSafeRefundableExpense({
+  required FirebaseFirestore db,
+  required String expenseId,
+  required String shiftMarker,
+  required String staffPhone,
+}) async {
+  final refundRef = safeRefundableExpensesColRef(db).doc(expenseId);
+  await db.runTransaction((tx) async {
+    final snap = await tx.get(refundRef);
+    if (!snap.exists || snap.data() == null) {
+      throw const CashWalletException('Запись возврата не найдена.');
+    }
+    final exp = SafeRefundableExpense.fromDoc(expenseId, snap.data()!);
+    if (!exp.isOpen) {
+      throw const CashWalletException('Эта запись возврата уже закрыта.');
+    }
+    tx.update(refundRef, {
+      'postponed_shift_marker': shiftMarker,
+      'postponed_by': staffPhone.trim(),
+      'postponed_at': FieldValue.serverTimestamp(),
+      'updated_at': FieldValue.serverTimestamp(),
+    });
+  });
+}
+
+/// Закрывает открытый возвратный расход как безвозвратный / безнал
+/// (без перевода наличных в Сейф и без изменения Общей кассы).
+Future<void> closeSafeRefundableAsIrrevocable({
+  required FirebaseFirestore db,
+  required String expenseId,
+  required String comment,
+  required String staffPhone,
+  required String staffName,
+}) async {
+  final walletsRef = cashWalletsDocRef(db);
+  final refundRef = safeRefundableExpensesColRef(db).doc(expenseId);
+  final opRef = cashOperationsColRef(db).doc();
+  final String actorPhone = staffPhone.trim();
+  final String actorName =
+      staffName.trim().isNotEmpty ? staffName.trim() : 'Сотрудник';
+  final String userNote = comment.trim();
+
+  await db.runTransaction((tx) async {
+    final walletsSnap = await tx.get(walletsRef);
+    final refundSnap = await tx.get(refundRef);
+
+    if (!refundSnap.exists || refundSnap.data() == null) {
+      throw const CashWalletException('Возвратный расход не найден.');
+    }
+
+    final expense = SafeRefundableExpense.fromDoc(expenseId, refundSnap.data()!);
+    if (!expense.isOpen) {
+      throw const CashWalletException('Этот возвратный расход уже закрыт.');
+    }
+
+    final double remaining = expense.remainingAmount;
+    final state = CashWalletsState.fromDoc(walletsSnap.data());
+    final rawHistory = refundSnap.data()!['returns_history'];
+    final List<dynamic> history =
+        rawHistory is List ? List<dynamic>.from(rawHistory) : <dynamic>[];
+    history.add({
+      'amount': remaining,
+      'source': 'irrevocable_close',
+      if (userNote.isNotEmpty) 'comment': userNote,
+      'by_phone': actorPhone,
+      'by_name': actorName,
+      'returned_at': Timestamp.now(),
+    });
+
+    final String baseDesc = expense.comment.isNotEmpty
+        ? expense.comment
+        : 'возвратный расход';
+    final String noteSuffix = userNote.isNotEmpty ? ' • $userNote' : '';
+
+    tx.update(refundRef, {
+      'returned_amount': expense.amount,
+      'status': SafeRefundableStatus.returned,
+      'closed_as_cashless': true,
+      'closed_as_irrevocable': true,
+      'returned_at': FieldValue.serverTimestamp(),
+      'returns_history': history,
+      'updated_at': FieldValue.serverTimestamp(),
+    });
+
+    tx.set(opRef, {
+      'type': CashOperationType.safeRefundReturn,
+      'wallet': CashWalletType.safeCash,
+      'wallet_label': CashWalletType.label(CashWalletType.safeCash),
+      'payment_method': CashPaymentMethod.transfer,
+      'direction': 'in',
+      'amount': remaining,
+      'delta': 0.0,
+      'balance_before': state.safeCash,
+      'balance_after': state.safeCash,
+      'return_source': 'irrevocable_close',
+      'refundable_expense_id': expenseId,
+      if (expense.linkedOrderId != null) 'order_id': expense.linkedOrderId,
+      if (expense.linkedOrderNumber != null)
+        'order_number_label': expense.linkedOrderNumber,
+      'comment':
+          'Закрыт как безвозвратный без перевода наличных ($baseDesc)$noteSuffix',
+      'created_by_phone': actorPhone,
+      'created_by_name': actorName,
+      'created_at': FieldValue.serverTimestamp(),
     });
   });
 }
@@ -2967,6 +3813,7 @@ Future<void> transferMasterAccrualToSafeEnvelope({
     for (final oRef in validOrderRefs) {
       tx.update(oRef, {
         'commission_transferred': true,
+        'commission_pending_transfer_amount': 0.0,
         'commission_transferred_at': FieldValue.serverTimestamp(),
         'commission_transfer_op_id': opRef.id,
         'commission_daily_salary': safeDailySalary,

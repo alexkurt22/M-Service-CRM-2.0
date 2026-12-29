@@ -971,8 +971,10 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
       required VoidCallback onTap,
     }) {
       return Row(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Expanded(
+          SizedBox(
+            width: 118,
             child: Text(
               label,
               style: TextStyle(
@@ -982,7 +984,7 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
               ),
             ),
           ),
-          const SizedBox(width: 10),
+          const SizedBox(width: 8),
           OutlinedButton.icon(
             style: OutlinedButton.styleFrom(
               backgroundColor: c.surfaceSubtle,
@@ -1029,18 +1031,23 @@ class _StatisticsScreenState extends State<StatisticsScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // Строка 1: Начало периода [ДД.ММ.ГГГГ 📅]
-          buildDateRow(
-            label: 'Начало периода',
-            value: _dateRange.start,
-            onTap: _pickStartDate,
-          ),
-          const SizedBox(height: 6),
-          // Строка 2: Конец периода [ДД.ММ.ГГГГ 📅]
-          buildDateRow(
-            label: 'Конец периода',
-            value: _dateRange.end,
-            onTap: _pickEndDate,
+          // Компактные поля дат: календарики прижаты прямо к подписям (на ПК не растягиваются)
+          Wrap(
+            spacing: 20,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              buildDateRow(
+                label: 'Начало периода',
+                value: _dateRange.start,
+                onTap: _pickStartDate,
+              ),
+              buildDateRow(
+                label: 'Конец периода',
+                value: _dateRange.end,
+                onTap: _pickEndDate,
+              ),
+            ],
           ),
           const SizedBox(height: 8),
           // Строка 3: Переключатель режима расчёта + кнопка «Фильтр»

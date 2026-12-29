@@ -530,6 +530,19 @@ Future<bool> showPayDebtDialog({
                               'paid_at': Timestamp.now(),
                             });
 
+                            final bool prevDebtReviewPending =
+                                current['debt_review_pending'] == true;
+                            final double prevPendingPayAmt =
+                                prevDebtReviewPending
+                                    ? roundCashAmount(
+                                        parseOrderAmount(
+                                          current['last_debt_payment_amount'],
+                                        ),
+                                      )
+                                    : 0.0;
+                            final double accumulatedDebtReviewAmt =
+                                roundCashAmount(prevPendingPayAmt + payValue);
+
                             tx.update(orderRef, {
                               'paid_cash': newPaid,
                               'paid_amount': formatOrderAmount(newPaid),
@@ -537,11 +550,20 @@ Future<bool> showPayDebtDialog({
                               'debt_amount': formatOrderAmount(newDebt),
                               'debt_amount_num': newDebt,
                               'has_debt': stillHasDebt,
+                              if (resolvedDebtOwnerPhone.isNotEmpty)
+                                'debt_owner_phone': resolvedDebtOwnerPhone,
+                              if (resolvedDebtOwnerName.isNotEmpty)
+                                'debt_owner_name': resolvedDebtOwnerName,
                               'debt_paid_by': staffPhone,
                               'debt_paid_by_name': staffName,
                               'debt_payment_method': selectedPaymentMethod,
                               'debt_paid_at': FieldValue.serverTimestamp(),
                               'debt_payments_history': existingHistory,
+                              'debt_review_pending': true,
+                              'last_debt_payment_amount':
+                                  accumulatedDebtReviewAmt,
+                              'last_debt_payment_at':
+                                  FieldValue.serverTimestamp(),
                             });
                           });
 
