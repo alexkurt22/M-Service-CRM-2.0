@@ -14,6 +14,7 @@ import 'map_picker_screen.dart';
 import 'private_chat_screen.dart';
 import 'store_management_screen.dart';
 import '../services/pdf_document_service.dart';
+import '../utils/analytics_helper.dart';
 import '../utils/cash_wallet_helper.dart';
 import '../utils/chat_helper.dart';
 import '../utils/debt_helper.dart';
@@ -104,11 +105,23 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
   final TextEditingController _jobDetailsCtrl = TextEditingController();
   final TextEditingController _paidCtrl = TextEditingController();
   final TextEditingController _debtCtrl = TextEditingController();
+  final TextEditingController _costPriceCtrl = TextEditingController();
   final TextEditingController _crmBonusesCtrl = TextEditingController();
   final TextEditingController _delayNextTaskCtrl = TextEditingController();
   final TextEditingController _delayReasonCtrl = TextEditingController();
   final TextEditingController _cancelReasonCtrl = TextEditingController();
   final TextEditingController _cancelSumCtrl = TextEditingController();
+
+  // Аналитика 2.0: словарь автодополнения и себестоимость (себестоимость строго только для view_finance)
+  AnalyticsDictionary _analyticsDict = AnalyticsDictionary.defaults();
+  List<WorkPhraseSuggestion> _workSuggestions = const [];
+  final Map<String, String> _selectedAutocompletePhraseToCat = {};
+  bool _costPriceManuallyEdited = false;
+  AutoOrderCostResult? _autoCostResult;
+  bool _didLoadAutoCost = false;
+
+  bool get _hasFinanceAccess =>
+      canViewFullCashRegister(_myRole, _myPermissions);
 
   bool get _canManageOrders =>
       canManageOrdersAndDebts(_myRole, _myPermissions);
@@ -196,6 +209,10 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     _loadUserData();
     _loadClientAddressFallback();
     _loadLoyaltySettings();
+    _loadAnalyticsDictionary();
+    if ((_orderData['status'] ?? '').toString() == 'in_progress') {
+      _loadAutoCostPreview();
+    }
     _reminderNowTimer = Timer.periodic(const Duration(seconds: 30), (_) {
       if (mounted) setState(() => _nowTick = DateTime.now());
     });
@@ -1625,6 +1642,464 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     } catch (_) {}
   }
 
+  Future<void> _loadAnalyticsDictionary() async {
+    try {
+      final doc =
+          await analyticsDictionaryDocRef(FirebaseFirestore.instance).get();
+      final dict = AnalyticsDictionary.fromDoc(doc.data());
+      if (mounted) {
+        setState(() => _analyticsDict = dict);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _loadAutoCostPreview() async {
+    if (_didLoadAutoCost) return;
+    _didLoadAutoCost = true;
+    try {
+      final res = await computeAutoOrderCost(
+        db: FirebaseFirestore.instance,
+        orderId: widget.orderId,
+        orderData: _orderData,
+      );
+      if (!mounted) return;
+      setState(() {
+        _autoCostResult = res;
+        if (!_costPriceManuallyEdited &&
+            _costPriceCtrl.text.trim().isEmpty &&
+            res.totalCost > 0.009) {
+          _costPriceCtrl.text = formatCashAmount(res.totalCost);
+        }
+      });
+    } catch (_) {}
+  }
+
+  void _onJobDetailsChanged(String value) {
+    final nextSuggestions = suggestWorkPhrases(
+      text: value,
+      dictionary: _analyticsDict,
+      maxResults: 6,
+    );
+    setState(() {
+      _workSuggestions = nextSuggestions;
+    });
+  }
+
+  void _applyWorkSuggestion(WorkPhraseSuggestion suggestion) {
+    final nextText =
+        applyWorkPhraseSuggestion(_jobDetailsCtrl.text, suggestion.phrase);
+    setState(() {
+      _selectedAutocompletePhraseToCat[suggestion.phrase.toLowerCase()] =
+          suggestion.categoryName;
+      _jobDetailsCtrl.text = nextText;
+      _jobDetailsCtrl.selection = TextSelection.fromPosition(
+        TextPosition(offset: nextText.length),
+      );
+      _workSuggestions = const [];
+    });
+  }
+
+  Future<void> _showEditCostAndCategoriesDialog() async {
+    if (!_hasFinanceAccess) return;
+    final db = FirebaseFirestore.instance;
+    final List<String> allAvailableCats = List<String>.from(
+      _analyticsDict.allCategoryNames,
+    );
+
+    if (_isStoreOrder) {
+      try {
+        final shopCatsSnap = await db.collection('shop_categories').get();
+        for (final doc in shopCatsSnap.docs) {
+          final name = (doc.data()['name'] ?? '').toString().trim();
+          if (name.isNotEmpty && !allAvailableCats.contains(name)) {
+            allAvailableCats.add(name);
+          }
+        }
+      } catch (_) {}
+      if (!allAvailableCats.contains(kDirectionStore)) {
+        allAvailableCats.add(kDirectionStore);
+      }
+    }
+
+    final currentCats = resolveOrderAnalyticsCategories(
+      data: _orderData,
+      dictionary: _analyticsDict,
+    ).where((e) => e != kUncategorizedLabel).toSet();
+    for (final cName in currentCats) {
+      if (!allAvailableCats.contains(cName)) allAvailableCats.add(cName);
+    }
+
+    final double currentCost = getOrderCostPrice(_orderData);
+    final bool hadExplicitCost =
+        _orderData['cost_price'] != null ||
+            _orderData['cost_price_confirmed'] == true;
+    final costCtrl = TextEditingController(
+      text: (currentCost > 0.009 || hadExplicitCost)
+          ? formatCashAmount(currentCost)
+          : '',
+    );
+    final Set<String> selectedCats = Set<String>.from(currentCats);
+    bool isSaving = false;
+    String? errorText;
+
+    if (!mounted) {
+      costCtrl.dispose();
+      return;
+    }
+
+    await showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => SafeArea(
+        child: StatefulBuilder(
+          builder: (dCtx, setDlgState) {
+            final c = dCtx.appColors;
+            return AlertDialog(
+              title: Row(
+                children: [
+                  Icon(Icons.analytics_outlined, color: c.accentText),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Себестоимость и категории',
+                      style: AppTheme.displayStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w700,
+                        color: c.textPrimary,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              content: SizedBox(
+                width: 460,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      TextField(
+                        controller: costCtrl,
+                        enabled: !isSaving,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        style: TextStyle(color: c.textPrimary),
+                        onChanged: (_) {
+                          if (errorText != null) {
+                            setDlgState(() => errorText = null);
+                          }
+                        },
+                        decoration: InputDecoration(
+                          labelText: 'Себестоимость (TMT)',
+                          hintText: '0',
+                          helperText:
+                              'Можно указать 0 — снимет флаг «без себестоимости»',
+                          prefixIcon: Icon(
+                            Icons.price_change_outlined,
+                            color: c.warning,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      Text(
+                        'Категории услуг / товаров',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                          color: c.textSecondary,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: allAvailableCats.map((cat) {
+                          final active = selectedCats.contains(cat);
+                          return FilterChip(
+                            selected: active,
+                            selectedColor: c.accent.withOpacity(0.18),
+                            checkmarkColor: c.accentText,
+                            backgroundColor: c.surfaceSubtle,
+                            side: BorderSide(
+                              color: active ? c.accent : c.border,
+                            ),
+                            label: Text(
+                              cat,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: active
+                                    ? FontWeight.w700
+                                    : FontWeight.w500,
+                                color: active ? c.accentText : c.textPrimary,
+                              ),
+                            ),
+                            onSelected: isSaving
+                                ? null
+                                : (val) => setDlgState(() {
+                                      if (val) {
+                                        selectedCats.add(cat);
+                                      } else {
+                                        selectedCats.remove(cat);
+                                      }
+                                    }),
+                          );
+                        }).toList(),
+                      ),
+                      if (errorText != null) ...[
+                        const SizedBox(height: 10),
+                        Text(
+                          errorText!,
+                          style: TextStyle(
+                            color: c.danger,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: isSaving ? null : () => Navigator.pop(ctx),
+                  child: Text('Отмена', style: TextStyle(color: c.textSecondary)),
+                ),
+                ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: c.accent,
+                    foregroundColor: Colors.white,
+                  ),
+                  onPressed: isSaving
+                      ? null
+                      : () async {
+                          final rawCost = costCtrl.text.trim();
+                          final double parsedCost = rawCost.isEmpty
+                              ? 0.0
+                              : roundCashAmount(
+                                  math.max(0.0, parseOrderAmount(rawCost)),
+                                );
+                          setDlgState(() {
+                            isSaving = true;
+                            errorText = null;
+                          });
+                          try {
+                            final catsList = selectedCats.toList();
+                            await db
+                                .collection('orders')
+                                .doc(widget.orderId)
+                                .update({
+                              'cost_price': parsedCost,
+                              'cost_price_missing': false,
+                              'cost_price_confirmed': true,
+                              'analytics_categories': catsList,
+                              'cost_updated_by': _myName,
+                              'cost_updated_at': FieldValue.serverTimestamp(),
+                            });
+                            if (mounted) {
+                              setState(() {
+                                _orderData['cost_price'] = parsedCost;
+                                _orderData['cost_price_missing'] = false;
+                                _orderData['cost_price_confirmed'] = true;
+                                _orderData['analytics_categories'] = catsList;
+                              });
+                            }
+                            if (ctx.mounted) Navigator.pop(ctx);
+                            if (mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text(
+                                    'Себестоимость и категории сохранены',
+                                  ),
+                                  backgroundColor: Colors.green,
+                                ),
+                              );
+                            }
+                          } catch (e) {
+                            setDlgState(() {
+                              isSaving = false;
+                              errorText = 'Не удалось сохранить: $e';
+                            });
+                          }
+                        },
+                  icon: isSaving
+                      ? const SizedBox(
+                          width: 15,
+                          height: 15,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Icon(Icons.save_outlined, size: 17),
+                  label: const Text('Сохранить'),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+
+    costCtrl.dispose();
+  }
+
+  Widget _buildCompletedFinanceAnalyticsCard(bool isDark) {
+    if (!_hasFinanceAccess) return const SizedBox.shrink();
+    final c = context.appColors;
+    final double revenue = getOrderRevenue(_orderData);
+    final double cost = getOrderCostPrice(_orderData);
+    final double profit = getOrderNetProfit(_orderData);
+    final bool costMissing = isOrderCostMissing(_orderData);
+    final List<String> cats = resolveOrderAnalyticsCategories(
+      data: _orderData,
+      dictionary: _analyticsDict,
+    );
+
+    return Container(
+      margin: const EdgeInsets.only(top: 12),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: c.surface,
+        borderRadius: BorderRadius.circular(AppTheme.radiusCard),
+        border: Border.all(
+          color: costMissing ? c.warning.withOpacity(0.75) : c.border,
+          width: costMissing ? 1.4 : 1.0,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.lock_outline_rounded, size: 17, color: c.warning),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  'Аналитика и себестоимость',
+                  style: AppTheme.displayStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: c.textPrimary,
+                  ),
+                ),
+              ),
+              TextButton.icon(
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  foregroundColor: c.accentText,
+                ),
+                onPressed: _showEditCostAndCategoriesDialog,
+                icon: const Icon(Icons.edit_outlined, size: 16),
+                label: const Text(
+                  'Изменить',
+                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: c.surfaceSubtle,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Себестоимость',
+                        style: TextStyle(fontSize: 11.5, color: c.textSecondary),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        costMissing
+                            ? 'Не указана'
+                            : '${formatCashAmount(cost)} TMT',
+                        style: AppTheme.displayStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                          color: costMissing ? c.warning : c.textPrimary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: (profit >= 0 ? c.success : c.danger)
+                        .withOpacity(isDark ? 0.16 : 0.09),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Чистая прибыль',
+                        style: TextStyle(fontSize: 11.5, color: c.textSecondary),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '${formatCashAmount(profit)} TMT',
+                        style: AppTheme.displayStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                          color: profit >= 0 ? c.success : c.danger,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (revenue > 0.009) ...[
+            const SizedBox(height: 6),
+            Text(
+              'Факт. выручка: ${formatCashAmount(revenue)} TMT',
+              style: TextStyle(fontSize: 11.5, color: c.textSecondary),
+            ),
+          ],
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: cats.map((cat) {
+              final bool uncat = cat == kUncategorizedLabel;
+              return Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: uncat
+                      ? c.warning.withOpacity(0.14)
+                      : c.accent.withOpacity(0.12),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  cat,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: uncat ? c.warning : c.accentText,
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _loadClientAddressFallback() async {
     final phone = (_orderData['phone'] ?? '').toString().trim();
     if (phone.isEmpty) return;
@@ -1688,6 +2163,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     _jobDetailsCtrl.dispose();
     _paidCtrl.dispose();
     _debtCtrl.dispose();
+    _costPriceCtrl.dispose();
     _crmBonusesCtrl.dispose();
     _delayNextTaskCtrl.dispose();
     _delayReasonCtrl.dispose();
@@ -2480,6 +2956,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     Map<int, int>? storeItemWarranties,
     String paymentMethod = CashPaymentMethod.cash,
     bool creditToAssignedMaster = false,
+    String? costPriceStr,
     String? delayNextTask,
     String? delayReason,
     String? cancelReason,
@@ -2509,6 +2986,15 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
           phone.isNotEmpty ? db.collection('clients').doc(phone) : null;
       final int existingOrdersCount =
           (!isCanceled && isDelayed) ? await countExistingOrders(db) : 0;
+
+      // Автоматический снимок себестоимости (Магазин + возвратные расходы Сейфа) и категорий товаров
+      final AutoOrderCostResult? autoCost = (!isCanceled && isTimely)
+          ? await computeAutoOrderCost(
+              db: db,
+              orderId: widget.orderId,
+              orderData: _orderData,
+            )
+          : null;
 
       bool refundedOnCancel = false;
       int refundedAmount = 0;
@@ -2657,10 +3143,51 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
               roundCashAmount(paidCash + bonusesUsed + manualDebt);
           final bool hasDebt = manualDebt > 0.009;
 
-          updates['job_details'] =
-              (jobDetails != null && jobDetails.trim().isNotEmpty)
-                  ? jobDetails.trim()
-                  : (_isStoreOrder ? 'Заказ из магазина выдан' : '');
+          final String cleanedJobDetails =
+              cleanJobDetailsBeforeSave(jobDetails ?? '');
+          updates['job_details'] = cleanedJobDetails.isNotEmpty
+              ? cleanedJobDetails
+              : (_isStoreOrder ? 'Заказ из магазина выдан' : '');
+
+          // Автоматическое определение аналитических категорий
+          final List<String> explicitCats = [];
+          final String jobLow = cleanedJobDetails.toLowerCase();
+          _selectedAutocompletePhraseToCat.forEach((phraseLow, catName) {
+            if (jobLow.contains(phraseLow) && !explicitCats.contains(catName)) {
+              explicitCats.add(catName);
+            }
+          });
+          if (autoCost != null) {
+            for (final sc in autoCost.storeCategories) {
+              if (!explicitCats.contains(sc)) explicitCats.add(sc);
+            }
+          }
+          final List<String> resolvedAnalyticsCategories =
+              detectOrderAnalyticsCategories(
+            data: freshOrder,
+            dictionary: _analyticsDict,
+            explicitCategories: explicitCats,
+            jobDetailsOverride: cleanedJobDetails,
+            refillsAddedOverride: refillsAdded,
+          );
+          updates['analytics_categories'] = resolvedAnalyticsCategories;
+
+          // Себестоимость: ручной ввод (только для view_finance) либо автоснимок из Магазина/Сейфа
+          if (_hasFinanceAccess &&
+              costPriceStr != null &&
+              costPriceStr.trim().isNotEmpty) {
+            final double manualCost = roundCashAmount(
+              math.max(0.0, parseOrderAmount(costPriceStr)),
+            );
+            updates['cost_price'] = manualCost;
+            updates['cost_price_missing'] = false;
+            updates['cost_price_confirmed'] = true;
+          } else if (autoCost != null) {
+            updates['cost_price'] = autoCost.totalCost;
+            updates['cost_price_missing'] = autoCost.costPriceMissing;
+            updates['cost_price_confirmed'] =
+                !autoCost.costPriceMissing && autoCost.totalCost > 0.009;
+          }
           updates['total_price'] = totalPrice;
           updates['bonuses_used'] = bonusesUsed;
           updates['cash_due'] = cashDue;
@@ -3359,34 +3886,38 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                 ),
                             ],
                           ),
-                          const SizedBox(height: 6),
-                          // Блок только для сотрудников CRM: Поставщик + Закупочная цена
-                          Container(
-                            width: double.infinity,
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 8, vertical: 5),
-                            decoration: BoxDecoration(
-                              color: context.appColors.warning.withOpacity(0.10),
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: Row(
-                              children: [
-                                Icon(Icons.lock_outline,
-                                    size: 13, color: context.appColors.warning),
-                                const SizedBox(width: 6),
-                                Expanded(
-                                  child: Text(
-                                    'Поставщик: ${supplier.isNotEmpty ? supplier : 'не указан'}  •  Закуп: ${purchasePrice > 0 ? '${formatStorePrice(purchasePrice)} TMT' : 'не указан'}',
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w600,
-                                      color: context.appColors.warning,
+                          // Блок только для сотрудников CRM: Поставщик (и Закупочная цена — строго только для view_finance!)
+                          if (supplier.isNotEmpty || _hasFinanceAccess) ...[
+                            const SizedBox(height: 6),
+                            Container(
+                              width: double.infinity,
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 8, vertical: 5),
+                              decoration: BoxDecoration(
+                                color: context.appColors.warning.withOpacity(0.10),
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Row(
+                                children: [
+                                  Icon(Icons.lock_outline,
+                                      size: 13, color: context.appColors.warning),
+                                  const SizedBox(width: 6),
+                                  Expanded(
+                                    child: Text(
+                                      _hasFinanceAccess
+                                          ? 'Поставщик: ${supplier.isNotEmpty ? supplier : 'не указан'}  •  Закуп: ${purchasePrice > 0 ? '${formatStorePrice(purchasePrice)} TMT' : 'не указан'}'
+                                          : 'Поставщик: $supplier',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                        color: context.appColors.warning,
+                                      ),
                                     ),
                                   ),
-                                ),
-                              ],
+                                ],
+                              ),
                             ),
-                          ),
+                          ],
                         ],
                       ),
                     ),
@@ -4902,6 +5433,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                       ),
                     ),
                     _buildDebtBlock(isDark),
+                    if (!isJustDelayed && _hasFinanceAccess)
+                      _buildCompletedFinanceAnalyticsCard(isDark),
                     if (!isJustDelayed) _buildWarrantyStatusCard(),
                     if (!isJustDelayed) _buildPdfDocumentActionButton(),
                     _buildAuditTrail(_orderData, isDark),
@@ -5044,6 +5577,9 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                     final checked = val ?? false;
                                     setState(() {
                                       _isTimely = checked;
+                                      if (checked && !_didLoadAutoCost) {
+                                        _loadAutoCostPreview();
+                                      }
                                       if (checked && !_didPrefillStoreClosing) {
                                         if (_isStoreOrder ||
                                             _hasPrepaidBonuses) {
@@ -5297,18 +5833,139 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                     ),
                                     TextField(
                                       controller: _jobDetailsCtrl,
+                                      onChanged: _onJobDetailsChanged,
                                       style: TextStyle(
                                         color: context.appColors.textPrimary,
                                       ),
                                       decoration: InputDecoration(
                                         labelText:
                                             'Выполненные работы (детали)',
+                                        helperText:
+                                            'Начните вводить работу — появятся быстрые подсказки (можно писать свободно)',
+                                        helperMaxLines: 2,
                                         labelStyle: TextStyle(
                                           color: context.appColors.textSecondary,
                                         ),
                                       ),
                                       maxLines: 3,
                                     ),
+                                    if (_workSuggestions.isNotEmpty)
+                                      Container(
+                                        margin: const EdgeInsets.only(top: 6),
+                                        decoration: BoxDecoration(
+                                          color: context.appColors.surface,
+                                          borderRadius:
+                                              BorderRadius.circular(10),
+                                          border: Border.all(
+                                            color: context.appColors.accent
+                                                .withOpacity(0.5),
+                                          ),
+                                          boxShadow: [
+                                            BoxShadow(
+                                              color: Colors.black.withOpacity(
+                                                isDark ? 0.25 : 0.06,
+                                              ),
+                                              blurRadius: 6,
+                                              offset: const Offset(0, 2),
+                                            ),
+                                          ],
+                                        ),
+                                        child: Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: List<Widget>.generate(
+                                            _workSuggestions.length,
+                                            (idx) {
+                                              final s = _workSuggestions[idx];
+                                              return Column(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  InkWell(
+                                                    borderRadius:
+                                                        BorderRadius.vertical(
+                                                      top: idx == 0
+                                                          ? const Radius
+                                                              .circular(10)
+                                                          : Radius.zero,
+                                                      bottom: idx ==
+                                                              _workSuggestions
+                                                                      .length -
+                                                                  1
+                                                          ? const Radius
+                                                              .circular(10)
+                                                          : Radius.zero,
+                                                    ),
+                                                    onTap: () =>
+                                                        _applyWorkSuggestion(s),
+                                                    child: Padding(
+                                                      padding: const EdgeInsets
+                                                          .symmetric(
+                                                        horizontal: 12,
+                                                        vertical: 9,
+                                                      ),
+                                                      child: Row(
+                                                        children: [
+                                                          Icon(
+                                                            Icons
+                                                                .auto_awesome_outlined,
+                                                            size: 15,
+                                                            color: context
+                                                                .appColors
+                                                                .accentText,
+                                                          ),
+                                                          const SizedBox(
+                                                              width: 8),
+                                                          Expanded(
+                                                            child: Text(
+                                                              s.phrase,
+                                                              maxLines: 1,
+                                                              overflow:
+                                                                  TextOverflow
+                                                                      .ellipsis,
+                                                              style: TextStyle(
+                                                                fontSize: 13,
+                                                                fontWeight:
+                                                                    FontWeight
+                                                                        .w600,
+                                                                color: context
+                                                                    .appColors
+                                                                    .textPrimary,
+                                                              ),
+                                                            ),
+                                                          ),
+                                                          const SizedBox(
+                                                              width: 8),
+                                                          Text(
+                                                            s.categoryName,
+                                                            maxLines: 1,
+                                                            overflow:
+                                                                TextOverflow
+                                                                    .ellipsis,
+                                                            style: TextStyle(
+                                                              fontSize: 11,
+                                                              color: context
+                                                                  .appColors
+                                                                  .textSecondary,
+                                                            ),
+                                                          ),
+                                                        ],
+                                                      ),
+                                                    ),
+                                                  ),
+                                                  if (idx <
+                                                      _workSuggestions.length -
+                                                          1)
+                                                    Divider(
+                                                      height: 1,
+                                                      color: context
+                                                          .appColors.border
+                                                          .withOpacity(0.7),
+                                                    ),
+                                                ],
+                                              );
+                                            },
+                                          ),
+                                        ),
+                                      ),
                                     const SizedBox(height: 8),
                                   ],
                                   if (_hasPrepaidBonuses)
@@ -5423,6 +6080,74 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                       ),
                                     ),
                                   ),
+
+                                  // СЕБЕСТОИМОСТЬ (СТРОГО ТОЛЬКО ДЛЯ ВЛАДЕЛЬЦА / view_finance)
+                                  if (_hasFinanceAccess) ...[
+                                    const SizedBox(height: 10),
+                                    Builder(
+                                      builder: (_) {
+                                        final auto = _autoCostResult;
+                                        String helper =
+                                            'Необязательно • видно только Владельцу / финансам';
+                                        if (auto != null) {
+                                          final parts = <String>[];
+                                          if (auto.storeCost > 0.009) {
+                                            parts.add(
+                                              'Магазин: ${formatCashAmount(auto.storeCost)} TMT',
+                                            );
+                                          }
+                                          if (auto.safeRefundablesCost > 0.009) {
+                                            parts.add(
+                                              'Сейф: ${formatCashAmount(auto.safeRefundablesCost)} TMT',
+                                            );
+                                          }
+                                          if (auto.costPriceMissing) {
+                                            parts.add(
+                                              'у части товаров нет закупочной цены',
+                                            );
+                                          }
+                                          if (parts.isNotEmpty) {
+                                            helper = 'Авто: ${parts.join(' • ')}';
+                                          }
+                                        }
+                                        return TextField(
+                                          controller: _costPriceCtrl,
+                                          onChanged: (_) =>
+                                              _costPriceManuallyEdited = true,
+                                          style: TextStyle(
+                                            color: context.appColors.textPrimary,
+                                          ),
+                                          keyboardType: const TextInputType
+                                              .numberWithOptions(
+                                            decimal: true,
+                                          ),
+                                          decoration: InputDecoration(
+                                            labelText:
+                                                'Себестоимость (TMT, необязательно)',
+                                            labelStyle: TextStyle(
+                                              color: context
+                                                  .appColors.textSecondary,
+                                            ),
+                                            prefixIcon: Icon(
+                                              Icons.price_change_outlined,
+                                              color: context.appColors.warning,
+                                            ),
+                                            helperText: helper,
+                                            helperMaxLines: 2,
+                                            helperStyle: TextStyle(
+                                              color: (auto?.costPriceMissing ==
+                                                      true)
+                                                  ? context.appColors.warning
+                                                  : (isDark
+                                                      ? Colors.white38
+                                                      : context.appColors
+                                                          .textSecondary),
+                                            ),
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                  ],
 
                                   // СПИСАНИЕ БОНУСОВ КЛИЕНТА ПРИ ЗАКРЫТИИ ОБЫЧНОГО ЗАКАЗА
                                   if (!_hasPrepaidBonuses &&
@@ -6203,6 +6928,9 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                     paymentMethod: _closingPaymentMethod,
                                     creditToAssignedMaster:
                                         _closingCreditToMaster,
+                                    costPriceStr: _hasFinanceAccess
+                                        ? _costPriceCtrl.text.trim()
+                                        : null,
                                     delayNextTask:
                                         _delayNextTaskCtrl.text.trim(),
                                     delayReason: _delayReasonCtrl.text.trim(),

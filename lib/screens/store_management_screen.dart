@@ -10,6 +10,7 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../services/media_service.dart';
+import '../utils/cash_wallet_helper.dart';
 import '../utils/debt_helper.dart';
 import '../utils/store_helper.dart';
 import '../utils/warranty_helper.dart';
@@ -40,6 +41,7 @@ class _StoreManagementScreenState extends State<StoreManagementScreen> {
   String _fallbackSearchQuery = '';
 
   bool _canManageStore = false;
+  bool _canViewFinance = false;
   bool _isLoadingRole = true;
   late final Stream<QuerySnapshot> _categoriesStream;
   late final Stream<QuerySnapshot> _productsStream;
@@ -88,6 +90,7 @@ class _StoreManagementScreenState extends State<StoreManagementScreen> {
       if (mounted) {
         setState(() {
           _canManageStore = canManageOrdersAndDebts(role, perms);
+          _canViewFinance = canViewFullCashRegister(role, perms);
           _isLoadingRole = false;
         });
       }
@@ -179,6 +182,7 @@ class _StoreManagementScreenState extends State<StoreManagementScreen> {
         categories: categories,
         knownSuppliers: knownSuppliers,
         ensureCameraPermission: _ensureCameraPermission,
+        canViewFinance: _canViewFinance,
       ),
     );
   }
@@ -1082,7 +1086,9 @@ class _StoreManagementScreenState extends State<StoreManagementScreen> {
                                                   ),
                                                   if (barcode.isNotEmpty ||
                                                       supplier.isNotEmpty ||
-                                                      purchasePrice > 0) ...[
+                                                      (_canViewFinance &&
+                                                          purchasePrice >
+                                                              0)) ...[
                                                     const SizedBox(height: 6),
                                                     Text(
                                                       [
@@ -1090,7 +1096,8 @@ class _StoreManagementScreenState extends State<StoreManagementScreen> {
                                                           'Арт: $barcode',
                                                         if (supplier.isNotEmpty)
                                                           'Пост: $supplier',
-                                                        if (purchasePrice > 0)
+                                                        if (_canViewFinance &&
+                                                            purchasePrice > 0)
                                                           'Закуп: ${formatStorePrice(purchasePrice)} TMT',
                                                       ].join(' • '),
                                                       maxLines: 2,
@@ -1187,12 +1194,14 @@ class _ProductEditorSheet extends StatefulWidget {
   final List<QueryDocumentSnapshot> categories;
   final List<String> knownSuppliers;
   final Future<bool> Function() ensureCameraPermission;
+  final bool canViewFinance;
 
   const _ProductEditorSheet({
     required this.existingDoc,
     required this.categories,
     required this.knownSuppliers,
     required this.ensureCameraPermission,
+    this.canViewFinance = false,
   });
 
   @override
@@ -1570,7 +1579,8 @@ class _ProductEditorSheetState extends State<_ProductEditorSheet> {
         'description': _descCtrl.text.trim(),
         'barcode': _barcodeCtrl.text.trim(),
         'supplier': _supplierCtrl.text.trim(),
-        'purchase_price': purchasePrice > 0 ? purchasePrice : null,
+        if (widget.canViewFinance)
+          'purchase_price': purchasePrice > 0 ? purchasePrice : null,
         'drive_file_ids': finalDriveIds,
         'drive_file_id': finalDriveIds.isNotEmpty ? finalDriveIds.first : null,
         'stock': optionalStock,
@@ -2282,23 +2292,25 @@ class _ProductEditorSheetState extends State<_ProductEditorSheet> {
                             }).toList(),
                           ),
                         ],
-                        const SizedBox(height: 12),
-                        TextField(
-                          controller: _purchasePriceCtrl,
-                          keyboardType: const TextInputType.numberWithOptions(
-                              decimal: true),
-                          onChanged: (_) => setState(() {}),
-                          style: TextStyle(
-                              color: context.appColors.textPrimary),
-                          decoration: InputDecoration(
-                            labelText: 'Закупочная цена (TMT)',
-                            prefixIcon: Icon(Icons.account_balance_wallet,
-                                color: context.appColors.warning),
-                            helperText: marginVal != null
-                                ? 'Ориентировочная маржа: ${marginVal >= 0 ? '+' : ''}${formatStorePrice(marginVal)} TMT'
-                                : null,
+                        if (widget.canViewFinance) ...[
+                          const SizedBox(height: 12),
+                          TextField(
+                            controller: _purchasePriceCtrl,
+                            keyboardType: const TextInputType.numberWithOptions(
+                                decimal: true),
+                            onChanged: (_) => setState(() {}),
+                            style: TextStyle(
+                                color: context.appColors.textPrimary),
+                            decoration: InputDecoration(
+                              labelText: 'Закупочная цена (TMT)',
+                              prefixIcon: Icon(Icons.account_balance_wallet,
+                                  color: context.appColors.warning),
+                              helperText: marginVal != null
+                                  ? 'Ориентировочная маржа: ${marginVal >= 0 ? '+' : ''}${formatStorePrice(marginVal)} TMT'
+                                  : null,
+                            ),
                           ),
-                        ),
+                        ],
                         const SizedBox(height: 12),
                         TextField(
                           controller: _stockCtrl,

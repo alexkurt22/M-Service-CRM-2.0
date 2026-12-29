@@ -3082,11 +3082,16 @@ class _SafeScreenState extends State<SafeScreen> {
                                 : Icons.credit_card_outlined,
                             size: 16,
                           ),
-                          label: Text(
-                            hasPlan ? 'План безнал ✓' : 'План: безнал',
-                            style: const TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w700,
+                          label: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              hasPlan ? 'План безнал ✓' : 'План: безнал',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                              ),
                             ),
                           ),
                         ),
@@ -3104,9 +3109,14 @@ class _SafeScreenState extends State<SafeScreen> {
                             bill: bill,
                             wallets: wallets,
                           ),
-                          child: const Text(
-                            'Оплатить',
-                            style: TextStyle(fontWeight: FontWeight.w700),
+                          child: const FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              'Оплатить',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontWeight: FontWeight.w700),
+                            ),
                           ),
                         ),
                       ],
@@ -3855,12 +3865,17 @@ class _SafeScreenState extends State<SafeScreen> {
                                                   Icons.remove_rounded,
                                                   size: 19,
                                                 ),
-                                                label: const Text(
-                                                  'Расход из сейфа',
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
-                                                  style: TextStyle(
-                                                    fontWeight: FontWeight.w700,
+                                                label: const FittedBox(
+                                                  fit: BoxFit.scaleDown,
+                                                  child: Text(
+                                                    'Расход из сейфа',
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: TextStyle(
+                                                      fontWeight:
+                                                          FontWeight.w700,
+                                                    ),
                                                   ),
                                                 ),
                                               ),
@@ -3892,14 +3907,19 @@ class _SafeScreenState extends State<SafeScreen> {
                                                           .keyboard_arrow_down_rounded,
                                                   size: 20,
                                                 ),
-                                                label: Text(
-                                                  _isDetailsExpanded
-                                                      ? 'Свернуть ▴'
-                                                      : 'Подробнее ▾',
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
-                                                  style: const TextStyle(
-                                                    fontWeight: FontWeight.w700,
+                                                label: FittedBox(
+                                                  fit: BoxFit.scaleDown,
+                                                  child: Text(
+                                                    _isDetailsExpanded
+                                                        ? 'Свернуть ▴'
+                                                        : 'Подробнее ▾',
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: const TextStyle(
+                                                      fontWeight:
+                                                          FontWeight.w700,
+                                                    ),
                                                   ),
                                                 ),
                                               ),

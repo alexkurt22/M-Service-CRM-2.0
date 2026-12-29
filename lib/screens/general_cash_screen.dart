@@ -1466,9 +1466,14 @@ class _GeneralCashScreenState extends State<GeneralCashScreen> {
                       ),
                       onPressed: () =>
                           _confirmCloseAsCashless(expense, orderLabel),
-                      child: const Text(
-                        'Закрыть как безнал',
-                        style: TextStyle(fontWeight: FontWeight.w700),
+                      child: const FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          'Закрыть как безнал',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontWeight: FontWeight.w700),
+                        ),
                       ),
                     ),
                     ElevatedButton(
@@ -1481,9 +1486,14 @@ class _GeneralCashScreenState extends State<GeneralCashScreen> {
                         expense: expense,
                         currentDailyCash: wallets.dailyCash,
                       ),
-                      child: const Text(
-                        'Возместить из Общей кассы',
-                        style: TextStyle(fontWeight: FontWeight.w700),
+                      child: const FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          'Возместить из Общей кассы',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontWeight: FontWeight.w700),
+                        ),
                       ),
                     ),
                   ],
@@ -1729,11 +1739,16 @@ class _GeneralCashScreenState extends State<GeneralCashScreen> {
                                     Icons.assignment_turned_in_outlined,
                                     size: 20,
                                   ),
-                                  label: const Text(
-                                    'Закрыть кассу',
-                                    style: TextStyle(
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.w700,
+                                  label: const FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Text(
+                                      'Закрыть кассу',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w700,
+                                      ),
                                     ),
                                   ),
                                 ),
@@ -1758,12 +1773,17 @@ class _GeneralCashScreenState extends State<GeneralCashScreen> {
                                         : Icons.history_rounded,
                                     size: 19,
                                   ),
-                                  label: Text(
-                                    _isHistoryVisible
-                                        ? 'Скрыть историю'
-                                        : 'Показать историю',
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.w700,
+                                  label: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Text(
+                                      _isHistoryVisible
+                                          ? 'Скрыть историю'
+                                          : 'Показать историю',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                      ),
                                     ),
                                   ),
                                 ),

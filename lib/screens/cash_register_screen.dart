@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../theme/app_theme.dart';
+import '../utils/analytics_helper.dart';
 import '../utils/cash_wallet_helper.dart';
 import '../utils/debt_helper.dart';
 import '../widgets/responsive_layout.dart';
@@ -1635,7 +1636,152 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
     );
   }
 
-  // ==================== ДИАЛОГ: ПРИНЯТЬ КАССУ У МАСТЕРА (УПРОЩЁННЫЙ) ====================
+  // ==================== БЫСТРЫЙ ВВОД СЕБЕСТОИМОСТИ В ОКНЕ «ПРИНЯТЬ КАССУ» ====================
+  Future<double?> _showQuickOrderCostDialog({
+    required String orderId,
+    required String orderLabel,
+    required double currentCost,
+    required bool hasExistingCost,
+  }) async {
+    if (!_canViewFullCash) return null;
+    final ctrl = TextEditingController(
+      text: (currentCost > 0.009 || hasExistingCost)
+          ? formatCashAmount(currentCost)
+          : '',
+    );
+    bool isSaving = false;
+    String? errorText;
+    double? savedVal;
+
+    await showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => SafeArea(
+        child: StatefulBuilder(
+          builder: (dCtx, setDlgState) {
+            final c = dCtx.appColors;
+            return AlertDialog(
+              title: Row(
+                children: [
+                  Icon(Icons.price_change_outlined, color: c.warning),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Себестоимость $orderLabel',
+                      style: AppTheme.displayStyle(
+                        fontSize: 16.5,
+                        fontWeight: FontWeight.w700,
+                        color: c.textPrimary,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              content: SizedBox(
+                width: 380,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    TextField(
+                      controller: ctrl,
+                      autofocus: true,
+                      enabled: !isSaving,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      style: TextStyle(color: c.textPrimary),
+                      onChanged: (_) {
+                        if (errorText != null) {
+                          setDlgState(() => errorText = null);
+                        }
+                      },
+                      decoration: InputDecoration(
+                        labelText: 'Себестоимость запчастей / товара (TMT)',
+                        hintText: '0',
+                        helperText:
+                            'Укажите стоимость запчастей «с рук» или 0, если расходов не было',
+                        helperMaxLines: 2,
+                        errorText: errorText,
+                        prefixIcon: Icon(
+                          Icons.account_balance_wallet_outlined,
+                          color: c.warning,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: isSaving ? null : () => Navigator.pop(ctx),
+                  child: Text('Отмена', style: TextStyle(color: c.textSecondary)),
+                ),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: c.accent,
+                    foregroundColor: Colors.white,
+                  ),
+                  onPressed: isSaving
+                      ? null
+                      : () async {
+                          final raw = ctrl.text.trim();
+                          final parsed = raw.isEmpty
+                              ? 0.0
+                              : roundCashAmount(parseOrderAmount(raw));
+                          if (parsed < 0) {
+                            setDlgState(
+                              () => errorText = 'Сумма не может быть < 0',
+                            );
+                            return;
+                          }
+                          setDlgState(() {
+                            isSaving = true;
+                            errorText = null;
+                          });
+                          try {
+                            await FirebaseFirestore.instance
+                                .collection('orders')
+                                .doc(orderId)
+                                .update({
+                              'cost_price': parsed,
+                              'cost_price_missing': false,
+                              'cost_price_confirmed': true,
+                              'cost_updated_by': _myName,
+                              'cost_updated_at': FieldValue.serverTimestamp(),
+                            });
+                            savedVal = parsed;
+                            if (ctx.mounted) Navigator.pop(ctx);
+                          } catch (e) {
+                            setDlgState(() {
+                              isSaving = false;
+                              errorText = _friendlyError(e);
+                            });
+                          }
+                        },
+                  child: isSaving
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Text('Сохранить'),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+
+    ctrl.dispose();
+    return savedVal;
+  }
+
+  // ==================== ДИАЛОГ: ПРИНЯТЬ КАССУ У МАСТЕРА (УПРОЩЁННЫЙ + СЕБЕСТОИМОСТЬ) ====================
   Future<void> _showSettleMasterDialog({
     required _MasterOption master,
     required CashWalletsState wallets,
@@ -1645,8 +1791,10 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
 
     setState(() => _isLoadingMasterSettleOps = true);
     List<Map<String, dynamic>> masterSortedOps = const [];
+    final Map<String, Map<String, dynamic>> orderCostById = {};
     try {
-      final snap = await cashOperationsColRef(FirebaseFirestore.instance)
+      final db = FirebaseFirestore.instance;
+      final snap = await cashOperationsColRef(db)
           .where('master_phone', isEqualTo: master.phone)
           .get();
       masterSortedOps = snap.docs.map((d) => d.data()).toList()
@@ -1658,6 +1806,27 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
           if (bTs == null) return 1;
           return bTs.compareTo(aTs);
         });
+
+      final tempSummary = computeMasterShiftSummary(
+        masterPhone: master.phone,
+        wallets: wallets,
+        sortedOps: masterSortedOps,
+      );
+      final Set<String> shiftOrderIds = {};
+      for (final op in tempSummary.shiftOps) {
+        final oid = (op['order_id'] ?? '').toString().trim();
+        if (oid.isNotEmpty) shiftOrderIds.add(oid);
+      }
+      if (shiftOrderIds.isNotEmpty) {
+        await Future.wait(shiftOrderIds.map((oid) async {
+          try {
+            final oDoc = await db.collection('orders').doc(oid).get();
+            if (oDoc.exists && oDoc.data() != null) {
+              orderCostById[oid] = Map<String, dynamic>.from(oDoc.data()!);
+            }
+          } catch (_) {}
+        }));
+      }
     } catch (_) {
       masterSortedOps = const [];
     } finally {
@@ -1702,7 +1871,7 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
                 ],
               ),
               content: SizedBox(
-                width: 440,
+                width: 460,
                 child: SingleChildScrollView(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
@@ -1816,6 +1985,198 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
                           ],
                         ),
                       ),
+                      if (summary.shiftOps.isNotEmpty) ...[
+                        const SizedBox(height: 12),
+                        Text(
+                          'ОПЕРАЦИИ СМЕНЫ (${summary.shiftOps.length}) • СЕБЕСТОИМОСТЬ В 1 ТАП',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.6,
+                            color: c.textSecondary,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Container(
+                          constraints: const BoxConstraints(maxHeight: 220),
+                          decoration: BoxDecoration(
+                            color: c.surface,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: c.border),
+                          ),
+                          child: ListView.separated(
+                            shrinkWrap: true,
+                            itemCount: summary.shiftOps.length,
+                            separatorBuilder: (_, __) =>
+                                Divider(height: 1, color: c.border),
+                            itemBuilder: (_, idx) {
+                              final op = summary.shiftOps[idx];
+                              final String oid =
+                                  (op['order_id'] ?? '').toString().trim();
+                              final String orderNum =
+                                  (op['order_number_label'] ?? '')
+                                      .toString()
+                                      .trim();
+                              final String opComment =
+                                  (op['comment'] ?? '').toString().trim();
+                              final double delta = roundCashAmount(
+                                parseOrderAmount(op['delta']),
+                              );
+                              final double amt = roundCashAmount(
+                                parseOrderAmount(op['amount']),
+                              );
+                              final bool isIn = delta > 0.009 ||
+                                  (delta == 0 &&
+                                      (op['direction'] ?? '') == 'in');
+
+                              final orderMap =
+                                  oid.isNotEmpty ? orderCostById[oid] : null;
+                              final double currentCost = orderMap != null
+                                  ? getOrderCostPrice(orderMap)
+                                  : 0.0;
+                              final bool hasCostSet = orderMap != null &&
+                                  (orderMap['cost_price'] != null ||
+                                      orderMap['cost_price_confirmed'] == true);
+                              final bool costMissing = orderMap != null &&
+                                  isOrderCostMissing(orderMap);
+                              final String shortLabel = orderNum.isNotEmpty
+                                  ? orderNum
+                                  : (oid.length > 6
+                                      ? '#${oid.substring(0, 6).toUpperCase()}'
+                                      : '#$oid');
+
+                              return Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 8,
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Expanded(
+                                          child: Text(
+                                            opComment.isNotEmpty
+                                                ? opComment
+                                                : CashOperationType.label(
+                                                    (op['type'] ?? '')
+                                                        .toString(),
+                                                  ),
+                                            maxLines: 2,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 12.5,
+                                              fontWeight: FontWeight.w600,
+                                              color: c.textPrimary,
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Text(
+                                          '${isIn ? '+' : '-'}${formatCashAmount(amt)} TMT',
+                                          style: TextStyle(
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w800,
+                                            color: isIn ? c.success : c.danger,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    if (oid.isNotEmpty) ...[
+                                      const SizedBox(height: 5),
+                                      Align(
+                                        alignment: Alignment.centerLeft,
+                                        child: InkWell(
+                                          borderRadius:
+                                              BorderRadius.circular(8),
+                                          onTap: isSaving
+                                              ? null
+                                              : () async {
+                                                  final updated =
+                                                      await _showQuickOrderCostDialog(
+                                                    orderId: oid,
+                                                    orderLabel: shortLabel,
+                                                    currentCost: currentCost,
+                                                    hasExistingCost: hasCostSet,
+                                                  );
+                                                  if (updated != null) {
+                                                    setDlgState(() {
+                                                      final m = orderCostById
+                                                          .putIfAbsent(
+                                                        oid,
+                                                        () =>
+                                                            <String, dynamic>{},
+                                                      );
+                                                      m['cost_price'] = updated;
+                                                      m['cost_price_missing'] =
+                                                          false;
+                                                      m['cost_price_confirmed'] =
+                                                          true;
+                                                    });
+                                                  }
+                                                },
+                                          child: Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 8,
+                                              vertical: 4,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: costMissing
+                                                  ? c.warning.withOpacity(0.16)
+                                                  : (currentCost > 0.009
+                                                      ? c.accent
+                                                          .withOpacity(0.12)
+                                                      : c.surfaceSubtle),
+                                              borderRadius:
+                                                  BorderRadius.circular(8),
+                                              border: Border.all(
+                                                color: costMissing
+                                                    ? c.warning
+                                                    : (currentCost > 0.009
+                                                        ? c.accent
+                                                            .withOpacity(0.55)
+                                                        : c.border),
+                                              ),
+                                            ),
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Icon(
+                                                  Icons.price_change_outlined,
+                                                  size: 14,
+                                                  color: costMissing
+                                                      ? c.warning
+                                                      : c.accentText,
+                                                ),
+                                                const SizedBox(width: 5),
+                                                Text(
+                                                  currentCost > 0.009
+                                                      ? 'Себест.: ${formatCashAmount(currentCost)} TMT ✎'
+                                                      : (hasCostSet
+                                                          ? 'Себест.: 0 TMT ✎'
+                                                          : '+ Себестоимость'),
+                                                  style: TextStyle(
+                                                    fontSize: 11.5,
+                                                    fontWeight: FontWeight.w700,
+                                                    color: costMissing
+                                                        ? c.warning
+                                                        : c.accentText,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              );
+                            },
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: 14),
                       TextField(
                         controller: commentCtrl,
@@ -3328,13 +3689,17 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
             ),
             const SizedBox(width: 6),
             Flexible(
-              child: Text(
-                label,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                  color: active ? Colors.white : c.textPrimary,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: active ? Colors.white : c.textPrimary,
+                  ),
                 ),
               ),
             ),
