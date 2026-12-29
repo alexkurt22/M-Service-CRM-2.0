@@ -1440,7 +1440,7 @@ class _MyFinancesScreenState extends State<MyFinancesScreen> {
         backgroundColor: c.background,
         appBar: AppBar(title: const Text('Мои финансы')),
         body: ResponsiveBody(
-          preset: ResponsivePreset.detail,
+          preset: ResponsivePreset.details,
           child: Center(
             child: Padding(
               padding: const EdgeInsets.all(24),
@@ -1473,7 +1473,7 @@ class _MyFinancesScreenState extends State<MyFinancesScreen> {
         ),
       ),
       body: ResponsiveBody(
-        preset: ResponsivePreset.detail,
+        preset: ResponsivePreset.details,
         child: SafeArea(
           top: false,
           child: isInitialLoading
