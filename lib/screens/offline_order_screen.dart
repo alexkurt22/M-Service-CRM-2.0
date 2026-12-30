@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/services.dart';
 import '../utils/client_address_helper.dart';
+import '../utils/map_url_helper.dart';
 import '../utils/order_number_helper.dart';
 import '../utils/phone_helper.dart';
 import 'map_picker_screen.dart';
@@ -231,14 +232,21 @@ class _OfflineOrderScreenState extends State<OfflineOrderScreen> {
           },
           SetOptions(merge: true),
         );
+        final bool isNoAddress =
+            clientAddress.isEmpty && clientAddressMapUrl.isEmpty;
+        final parsedCoords = (!isNoAddress && clientAddressMapUrl.isNotEmpty)
+            ? parseMapCoordinates(clientAddressMapUrl)
+            : null;
         tx.set(orderRef, {
           'order_number': nextOrderNumber,
           'doc_number': docNumber,
           'client_name': clientName,
           'phone': finalPhone,
-          if (clientAddress.isNotEmpty) 'address': clientAddress,
-          if (clientAddressMapUrl.isNotEmpty)
-            'address_map_url': clientAddressMapUrl,
+          'address': isNoAddress ? '' : clientAddress,
+          'address_map_url': isNoAddress ? '' : clientAddressMapUrl,
+          'lat': isNoAddress ? null : parsedCoords?.lat,
+          'lng': isNoAddress ? null : parsedCoords?.lng,
+          'no_address': isNoAddress,
           'category': effectiveCategory,
           'device_type': effectiveDeviceType,
           'problem': problemDesc,

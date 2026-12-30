@@ -11,7 +11,6 @@ import '../theme/brand_config.dart';
 import '../utils/auth_helper.dart';
 import '../utils/cash_wallet_helper.dart';
 import '../widgets/responsive_layout.dart';
-import 'admin_notes_screen.dart';
 import 'bonus_distribution_screen.dart';
 import 'categories_management_screen.dart';
 import 'employees_management_screen.dart';
@@ -899,16 +898,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }) {
     final c = context.appColors;
     return [
-      _buildNavRow(
-        icon: Icons.menu_book_outlined,
-        iconColor: c.accentText,
-        title: 'База знаний',
-        subtitle: 'Внутренние заметки, инструкции и шпаргалки сервиса',
-        onTap: () => Navigator.push(
-          context,
-          MaterialPageRoute(builder: (_) => const AdminNotesScreen()),
-        ),
-      ),
       if (hasFinanceAccess)
         _buildNavRow(
           icon: Icons.analytics_outlined,
@@ -1266,12 +1255,131 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 )
               : Icon(Icons.logout_rounded, color: c.danger, size: 20),
           label: Text(
-            _isLoggingOut ? 'Выход...' : 'Безопасный выход из аккаунта',
+            _isLoggingOut ? 'Выход...' : 'Выход из аккаунта',
             style: TextStyle(fontWeight: FontWeight.w600, color: c.danger),
           ),
         ),
       ),
     ];
+  }
+
+  Widget _buildEmployeeProfileInfoBody() {
+    final c = context.appColors;
+    final String displayName =
+        _userName.isNotEmpty ? _userName : 'Сотрудник';
+    final String displayRole =
+        _userRole.trim().isNotEmpty ? _userRole.trim() : 'Исполнитель / Мастер';
+    final String displayPhone =
+        _myPhone.isNotEmpty ? _myPhone : 'Не указан';
+
+    Widget infoRow({
+      required IconData icon,
+      required String label,
+      required String value,
+    }) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        child: Row(
+          children: [
+            Icon(icon, size: 20, color: c.accentText),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: c.textSecondary,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    value,
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      color: c.textPrimary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+      children: [
+        Card(
+          elevation: 0,
+          margin: const EdgeInsets.only(bottom: 16),
+          color: c.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(AppTheme.radiusCard),
+            side: BorderSide(color: c.border, width: 1),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            child: Column(
+              children: [
+                infoRow(
+                  icon: Icons.person_outline_rounded,
+                  label: 'Имя',
+                  value: displayName,
+                ),
+                Divider(height: 1, color: c.border),
+                infoRow(
+                  icon: Icons.badge_outlined,
+                  label: 'Роль',
+                  value: displayRole,
+                ),
+                Divider(height: 1, color: c.border),
+                infoRow(
+                  icon: Icons.phone_outlined,
+                  label: 'Привязанный номер телефона',
+                  value: displayPhone,
+                ),
+                Divider(height: 1, color: c.border),
+                infoRow(
+                  icon: Icons.info_outline_rounded,
+                  label: 'Версия приложения',
+                  value: '${BrandConfig.name} CRM v$_crmAppVersion',
+                ),
+              ],
+            ),
+          ),
+        ),
+        SizedBox(
+          width: double.infinity,
+          child: OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(
+              foregroundColor: c.danger,
+              side: BorderSide(color: c.danger.withOpacity(0.55)),
+              padding: const EdgeInsets.symmetric(vertical: 14),
+            ),
+            onPressed: _isLoggingOut ? null : _safeSignOut,
+            icon: _isLoggingOut
+                ? SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: c.danger,
+                    ),
+                  )
+                : Icon(Icons.logout_rounded, color: c.danger, size: 20),
+            label: Text(
+              _isLoggingOut ? 'Выход...' : 'Выход из аккаунта',
+              style: TextStyle(fontWeight: FontWeight.w700, color: c.danger),
+            ),
+          ),
+        ),
+      ],
+    );
   }
 
   @override
@@ -1285,7 +1393,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return Scaffold(
       backgroundColor: c.background,
       appBar: AppBar(
-        title: const Text('Настройки'),
+        title: Text(isAdmin ? 'Настройки' : 'Информация о профиле'),
       ),
       body: _isLoading
           ? Center(child: CircularProgressIndicator(color: c.accent))
@@ -1293,111 +1401,100 @@ class _SettingsScreenState extends State<SettingsScreen> {
               preset: ResponsivePreset.form,
               child: SafeArea(
                 top: false,
-                child: ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
-                  children: [
-                    // 1. КОМПАНИЯ И РЕКВИЗИТЫ PDF (только для ролей с правами)
-                    if (isAdmin)
-                      _buildCategoryCard(
-                        icon: Icons.business_outlined,
-                        iconColor: c.accentText,
-                        title: 'Компания и реквизиты PDF',
-                        subtitle:
-                            'Название, телефоны, адрес, режим работы, доп. реквизиты',
-                        children: _buildCompanyPdfContent(),
-                      ),
-
-                    // 2. ЛОЯЛЬНОСТЬ И БОНУСЫ (только для ролей с правами)
-                    if (isAdmin)
-                      _buildCategoryCard(
-                        icon: Icons.stars_rounded,
-                        iconColor: c.warning,
-                        title: 'Лояльность и бонусы',
-                        subtitle:
-                            'Приветственные баллы, лимит $_maxDiscountPercent%, Punch-карта и рассылки',
-                        children: _buildLoyaltyContent(),
-                      ),
-
-                    // 3. ЗАКАЗЫ И СПРАВОЧНИКИ (База знаний видна всем; остальное — строго по RBAC)
-                    _buildCategoryCard(
-                      icon: (isAdmin || hasFinanceAccess)
-                          ? Icons.tune_rounded
-                          : Icons.menu_book_outlined,
-                      iconColor: c.accentText,
-                      title: (isAdmin || hasFinanceAccess)
-                          ? 'Заказы и справочники'
-                          : 'База знаний',
-                      subtitle: isAdmin
-                          ? 'База знаний, категории услуг и заявок, сотрудники и отзывы'
-                          : (hasFinanceAccess
-                              ? 'База знаний и категории услуг аналитики'
-                              : 'Внутренние заметки и инструкции для работы'),
-                      initiallyExpanded: !isAdmin,
-                      children: _buildOrdersAndReferencesContent(
-                        isAdmin: isAdmin,
-                        hasFinanceAccess: hasFinanceAccess,
-                      ),
-                    ),
-
-                    // 4. УВЕДОМЛЕНИЯ И WINDOWS DESKTOP
-                    if (showNotificationsCategory)
-                      _buildCategoryCard(
-                        icon: Icons.notifications_active_outlined,
-                        iconColor: c.accentText,
-                        title: isWindows
-                            ? 'Уведомления и Windows Desktop'
-                            : 'Уведомления',
-                        subtitle: isWindows
-                            ? (isAdmin
-                                ? 'Push-уведомления, автозапуск, трей и .wav-звуки'
-                                : 'Автозапуск, трей, встроенный звук и проверка')
-                            : 'Согласование ремонта, бонусы и чат поддержки',
-                        initiallyExpanded: !isAdmin && isWindows,
-                        children: _buildNotificationsAndWindowsContent(
-                          isAdmin: isAdmin,
-                          isWindows: isWindows,
-                        ),
-                      ),
-
-                    // 5. АККАУНТ И ПРИЛОЖЕНИЕ (виден всем ролям)
-                    _buildCategoryCard(
-                      icon: Icons.account_circle_outlined,
-                      iconColor: c.textSecondary,
-                      title: 'Аккаунт и приложение',
-                      subtitle:
-                          'Тема оформления, роль, версия и безопасный выход',
-                      initiallyExpanded: !isAdmin,
-                      children: _buildAccountAndAppContent(),
-                    ),
-
-                    if (isAdmin) ...[
-                      const SizedBox(height: 8),
-                      SizedBox(
-                        width: double.infinity,
-                        height: 50,
-                        child: ElevatedButton.icon(
-                          onPressed: _isSaving ? null : _saveAllSettings,
-                          icon: _isSaving
-                              ? const SizedBox(
-                                  width: 20,
-                                  height: 20,
-                                  child: CircularProgressIndicator(
-                                    color: Colors.white,
-                                    strokeWidth: 2,
-                                  ),
-                                )
-                              : const Icon(Icons.save_outlined,
-                                  color: Colors.white),
-                          label: Text(
-                            _isSaving
-                                ? 'Сохранение...'
-                                : 'Сохранить все настройки',
+                child: !isAdmin
+                    ? _buildEmployeeProfileInfoBody()
+                    : ListView(
+                        padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+                        children: [
+                          // 1. КОМПАНИЯ И РЕКВИЗИТЫ PDF (только для ролей с правами)
+                          _buildCategoryCard(
+                            icon: Icons.business_outlined,
+                            iconColor: c.accentText,
+                            title: 'Компания и реквизиты PDF',
+                            subtitle:
+                                'Название, телефоны, адрес, режим работы, доп. реквизиты',
+                            children: _buildCompanyPdfContent(),
                           ),
-                        ),
+
+                          // 2. ЛОЯЛЬНОСТЬ И БОНУСЫ (только для ролей с правами)
+                          _buildCategoryCard(
+                            icon: Icons.stars_rounded,
+                            iconColor: c.warning,
+                            title: 'Лояльность и бонусы',
+                            subtitle:
+                                'Приветственные баллы, лимит $_maxDiscountPercent%, Punch-карта и рассылки',
+                            children: _buildLoyaltyContent(),
+                          ),
+
+                          // 3. ЗАКАЗЫ И СПРАВОЧНИКИ (строго по RBAC; «Помощь» вынесена в боковое меню)
+                          _buildCategoryCard(
+                            icon: Icons.tune_rounded,
+                            iconColor: c.accentText,
+                            title: 'Заказы и справочники',
+                            subtitle:
+                                'Категории услуг и заявок, сотрудники и отзывы',
+                            initiallyExpanded: false,
+                            children: _buildOrdersAndReferencesContent(
+                              isAdmin: isAdmin,
+                              hasFinanceAccess: hasFinanceAccess,
+                            ),
+                          ),
+
+                          // 4. УВЕДОМЛЕНИЯ И WINDOWS DESKTOP
+                          if (showNotificationsCategory)
+                            _buildCategoryCard(
+                              icon: Icons.notifications_active_outlined,
+                              iconColor: c.accentText,
+                              title: isWindows
+                                  ? 'Уведомления и Windows Desktop'
+                                  : 'Уведомления',
+                              subtitle: isWindows
+                                  ? 'Push-уведомления, автозапуск, трей и .wav-звуки'
+                                  : 'Согласование ремонта, бонусы и чат поддержки',
+                              initiallyExpanded: false,
+                              children: _buildNotificationsAndWindowsContent(
+                                isAdmin: isAdmin,
+                                isWindows: isWindows,
+                              ),
+                            ),
+
+                          // 5. АККАУНТ И ПРИЛОЖЕНИЕ
+                          _buildCategoryCard(
+                            icon: Icons.account_circle_outlined,
+                            iconColor: c.textSecondary,
+                            title: 'Аккаунт и приложение',
+                            subtitle:
+                                'Тема оформления, роль, версия и выход из аккаунта',
+                            initiallyExpanded: false,
+                            children: _buildAccountAndAppContent(),
+                          ),
+
+                          const SizedBox(height: 8),
+                          SizedBox(
+                            width: double.infinity,
+                            height: 50,
+                            child: ElevatedButton.icon(
+                              onPressed: _isSaving ? null : _saveAllSettings,
+                              icon: _isSaving
+                                  ? const SizedBox(
+                                      width: 20,
+                                      height: 20,
+                                      child: CircularProgressIndicator(
+                                        color: Colors.white,
+                                        strokeWidth: 2,
+                                      ),
+                                    )
+                                  : const Icon(Icons.save_outlined,
+                                      color: Colors.white),
+                              label: Text(
+                                _isSaving
+                                    ? 'Сохранение...'
+                                    : 'Сохранить все настройки',
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
-                    ],
-                  ],
-                ),
               ),
             ),
     );

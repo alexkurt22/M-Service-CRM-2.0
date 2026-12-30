@@ -32,6 +32,7 @@ class _SeparatedChatsScreenState extends State<_SeparatedChatsScreen> {
   String _myRole = 'Сотрудник';
   List<dynamic> _myPermissions = [];
   bool _isLoadingUser = true;
+  bool _ordersLoaded = false;
   StreamSubscription<QuerySnapshot>? _ordersSub;
   Map<String, Set<String>> _activeMastersByClient = {};
   late final Stream<QuerySnapshot> _chatRoomsStream;
@@ -39,13 +40,9 @@ class _SeparatedChatsScreenState extends State<_SeparatedChatsScreen> {
 
   bool get _isClientsMode => widget.mode == ChatsScreenMode.clients;
 
-  bool get _canViewClientChats =>
-      _myRole == 'Владелец' ||
-      _myPermissions.contains('manage_clients') ||
-      hasAssignedActiveOrderForEmployee(
-        employeePhone: _myNormalizedPhone,
-        activeMastersByClient: _activeMastersByClient,
-      );
+  bool get _canViewClientChats => _myNormalizedPhone.isNotEmpty;
+
+  bool get _canCreateGroupChat => _myRole == 'Владелец';
 
   bool get _canDeleteChats =>
       _myRole == 'Владелец' || _myRole == 'Администратор';
@@ -80,8 +77,13 @@ class _SeparatedChatsScreenState extends State<_SeparatedChatsScreen> {
       final nextMap = buildActiveClientMastersMap(snap.docs);
       setState(() {
         _activeMastersByClient = nextMap;
+        _ordersLoaded = true;
       });
-    }, onError: (_) {});
+    }, onError: (_) {
+      if (mounted) {
+        setState(() => _ordersLoaded = true);
+      }
+    });
   }
 
   Future<void> _loadMyData() async {
@@ -261,6 +263,15 @@ class _SeparatedChatsScreenState extends State<_SeparatedChatsScreen> {
   }
 
   void _showCreateGroupDialog() {
+    if (!_canCreateGroupChat) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text('Создавать групповые чаты может только Владелец'),
+          backgroundColor: context.appColors.danger,
+        ),
+      );
+      return;
+    }
     final nameController = TextEditingController();
     final List<String> selectedPhones = [];
     bool isSaving = false;
@@ -1053,7 +1064,7 @@ class _SeparatedChatsScreenState extends State<_SeparatedChatsScreen> {
     final String screenTitle =
         _isClientsMode ? 'Чат с клиентами' : 'Чат команды';
 
-    if (_isLoadingUser) {
+    if (_isLoadingUser || (_isClientsMode && !_ordersLoaded)) {
       return Scaffold(
         backgroundColor: c.background,
         appBar: AppBar(title: Text(screenTitle)),
@@ -1102,7 +1113,7 @@ class _SeparatedChatsScreenState extends State<_SeparatedChatsScreen> {
           appBar: AppBar(
             title: Text(screenTitle),
           ),
-          floatingActionButton: !_isClientsMode
+          floatingActionButton: (!_isClientsMode && _canCreateGroupChat)
               ? FloatingActionButton(
                   tooltip: 'Создать групповой чат',
                   onPressed: _showCreateGroupDialog,

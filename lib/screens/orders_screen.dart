@@ -37,6 +37,9 @@ class _OrdersScreenState extends State<OrdersScreen> {
     Query query = FirebaseFirestore.instance.collection('orders');
     if (statusKey == 'incoming') {
       query = query.where('status', whereIn: ['new', 'awaiting_approval']);
+    } else if (statusKey == 'in_progress') {
+      query = query.where('status',
+          whereIn: ['in_progress', 'В доставке', 'Выполняется']);
     } else if (statusKey == 'archive') {
       query = query.where('status', whereIn: ['completed', 'canceled']);
     } else {
@@ -553,15 +556,19 @@ class _OrdersScreenState extends State<OrdersScreen> {
                                     label: 'Торг',
                                     color: c.warning,
                                   ),
-                                if (currentStatus == 'in_progress' &&
+                                if ((currentStatus == 'in_progress' ||
+                                        currentStatus == 'В доставке' ||
+                                        currentStatus == 'Выполняется') &&
                                     data['is_from_store'] == true)
                                   _buildPill(
-                                    label: 'В доставке',
+                                    label: 'Выполняется',
                                     color: c.accentText,
-                                    icon: Icons.local_shipping_outlined,
+                                    icon: Icons.inventory_2_outlined,
                                   )
                                 else if (assignedName.isNotEmpty &&
-                                    currentStatus == 'in_progress')
+                                    (currentStatus == 'in_progress' ||
+                                        currentStatus == 'В доставке' ||
+                                        currentStatus == 'Выполняется'))
                                   _buildPill(
                                     label: assignedName,
                                     color: c.accentText,
@@ -571,7 +578,7 @@ class _OrdersScreenState extends State<OrdersScreen> {
                                     !isJustDelayed &&
                                     data['is_from_store'] == true)
                                   _buildPill(
-                                    label: 'Выдан',
+                                    label: 'Доставлен',
                                     color: c.success,
                                   ),
                                 if (currentStatus == 'completed' && isJustDelayed)

@@ -9,6 +9,8 @@ const Set<String> kActiveChatOrderStatuses = {
   'new',
   'awaiting_approval',
   'in_progress',
+  'В доставке',
+  'Выполняется',
 };
 
 /// Строит карту `нормализованный телефон клиента -> множество нормализованных телефонов
@@ -26,7 +28,8 @@ Map<String, Set<String>> buildActiveClientMastersMap(
 
     final rawAssigned = (data['assigned_to'] ?? '').toString().trim();
     if (rawAssigned.isEmpty) continue;
-    final rawClientPhone = (data['phone'] ?? '').toString().trim();
+    final rawClientPhone =
+        (data['phone'] ?? data['client_phone'] ?? '').toString().trim();
     if (rawClientPhone.isEmpty) continue;
 
     final clientNorm = normalizeTmPhone(rawClientPhone) ?? rawClientPhone;

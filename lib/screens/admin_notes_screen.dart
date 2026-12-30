@@ -321,7 +321,7 @@ class _AdminNotesScreenState extends State<AdminNotesScreen> {
                 ),
                 onChanged: (val) => setState(() => _searchQuery = val.trim().toLowerCase()),
               )
-            : const Text('База знаний'),
+            : const Text('Помощь'),
         actions: [
           IconButton(
             icon: Icon(_isSearching ? Icons.close : Icons.search),

@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -915,7 +914,7 @@ class _MyFinancesScreenState extends State<MyFinancesScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'К выдаче сейчас',
+                      'Заработано',
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w600,
@@ -1170,6 +1169,7 @@ class _MyFinancesScreenState extends State<MyFinancesScreen> {
     required List<_CategoryEarningRow> categoryRows,
   }) {
     final c = context.appColors;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
 
     return Card(
       elevation: 0,
@@ -1185,30 +1185,64 @@ class _MyFinancesScreenState extends State<MyFinancesScreen> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
-                Icon(Icons.pie_chart_outline_rounded, color: c.accentText),
+                Icon(Icons.bar_chart_rounded, color: c.accentText),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    'На чём я зарабатываю больше всего',
+                    'Моя статистика',
                     style: AppTheme.displayStyle(
-                      fontSize: 16,
+                      fontSize: 17,
                       fontWeight: FontWeight.w700,
                       color: c.textPrimary,
                     ),
                   ),
                 ),
+                const SizedBox(width: 8),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: c.accent.withOpacity(isDark ? 0.18 : 0.10),
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(
+                      color: c.accent.withOpacity(0.35),
+                    ),
+                  ),
+                  child: Text(
+                    _monthTitle(_selectedMonth),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: c.accentText,
+                    ),
+                  ),
+                ),
               ],
             ),
+            if (categoryRows.isNotEmpty && ordersCommissionTotal > 0.009) ...[
+              const SizedBox(height: 6),
+              Text(
+                'За заказы: ${formatCashAmount(ordersCommissionTotal)} TMT • ${_formatOrdersCountWord(reviewedOrdersCount)}',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: c.textSecondary,
+                ),
+              ),
+            ],
             const SizedBox(height: 14),
             if (categoryRows.isEmpty || ordersCommissionTotal <= 0.009)
               Padding(
-                padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 8),
+                padding: const EdgeInsets.symmetric(vertical: 22, horizontal: 8),
                 child: Column(
                   children: [
                     Icon(
-                      Icons.donut_large_rounded,
-                      size: 46,
+                      Icons.bar_chart_rounded,
+                      size: 44,
                       color: c.textSecondary.withOpacity(0.45),
                     ),
                     const SizedBox(height: 10),
@@ -1223,7 +1257,7 @@ class _MyFinancesScreenState extends State<MyFinancesScreen> {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      'Диаграмма и рейтинг категорий появятся после разбора завершённых заказов.',
+                      'Линейная диаграмма и рейтинг категорий появятся после разбора завершённых заказов.',
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         fontSize: 12.5,
@@ -1234,188 +1268,108 @@ class _MyFinancesScreenState extends State<MyFinancesScreen> {
                 ),
               )
             else
-              LayoutBuilder(
-                builder: (context, constraints) {
-                  final bool isWide = constraints.maxWidth >= 560;
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: List.generate(categoryRows.length, (i) {
+                  final row = categoryRows[i];
+                  final color = _chartPalette[i % _chartPalette.length];
+                  final double pct = ordersCommissionTotal > 0.009
+                      ? (row.amount / ordersCommissionTotal * 100.0)
+                          .clamp(0.0, 100.0)
+                      : 0.0;
+                  final int pctRounded = pct.round();
+                  final double barFactor =
+                      pct <= 0 ? 0.0 : (pct / 100.0).clamp(0.03, 1.0);
 
-                  final List<PieChartSectionData> sections = [];
-                  for (int i = 0; i < categoryRows.length; i++) {
-                    final row = categoryRows[i];
-                    final color = _chartPalette[i % _chartPalette.length];
-                    sections.add(
-                      PieChartSectionData(
-                        value: row.amount,
-                        color: color,
-                        radius: 28,
-                        showTitle: false,
-                      ),
-                    );
-                  }
-
-                  final Widget donutWidget = SizedBox(
-                    width: 184,
-                    height: 184,
-                    child: Stack(
-                      alignment: Alignment.center,
+                  return Container(
+                    margin: EdgeInsets.only(
+                      bottom: i == categoryRows.length - 1 ? 0 : 12,
+                    ),
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: c.surfaceSubtle,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: c.border),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        PieChart(
-                          PieChartData(
-                            sectionsSpace: 2.5,
-                            centerSpaceRadius: 52,
-                            sections: sections,
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 4,
+                              ),
+                              decoration: BoxDecoration(
+                                color: color,
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Text(
+                                '$pctRounded%',
+                                style: AppTheme.displayStyle(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w800,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                row.name,
+                                style: TextStyle(
+                                  fontSize: 14.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: c.textPrimary,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              '${formatCashAmount(row.amount)} TMT',
+                              style: AppTheme.displayStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w800,
+                                color: c.textPrimary,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(6),
+                          child: Container(
+                            height: 11,
+                            width: double.infinity,
+                            color: c.border.withOpacity(isDark ? 0.55 : 0.7),
+                            alignment: Alignment.centerLeft,
+                            child: FractionallySizedBox(
+                              widthFactor: barFactor,
+                              child: Container(
+                                height: 11,
+                                decoration: BoxDecoration(
+                                  color: color,
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                              ),
+                            ),
                           ),
                         ),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 14),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              FittedBox(
-                                fit: BoxFit.scaleDown,
-                                child: Text(
-                                  '${formatCashAmount(ordersCommissionTotal)} TMT',
-                                  style: AppTheme.displayStyle(
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.w800,
-                                    color: c.textPrimary,
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                _formatOrdersCountWord(reviewedOrdersCount),
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: c.textSecondary,
-                                ),
-                              ),
-                            ],
+                        const SizedBox(height: 7),
+                        Text(
+                          '${_formatOrdersCountWord(row.ordersCount)} • в среднем ${formatCashAmount(row.averagePerOrder)} TMT / заказ',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                            color: c.textSecondary,
                           ),
                         ),
                       ],
                     ),
                   );
-
-                  final Widget legendWidget = Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: List.generate(categoryRows.length, (i) {
-                      final row = categoryRows[i];
-                      final color = _chartPalette[i % _chartPalette.length];
-                      final double pct = ordersCommissionTotal > 0.009
-                          ? (row.amount / ordersCommissionTotal * 100.0)
-                          : 0.0;
-
-                      return Container(
-                        margin: EdgeInsets.only(
-                          bottom: i == categoryRows.length - 1 ? 0 : 10,
-                        ),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 10,
-                        ),
-                        decoration: BoxDecoration(
-                          color: c.surfaceSubtle,
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: c.border),
-                        ),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Container(
-                              width: 12,
-                              height: 12,
-                              margin: const EdgeInsets.only(top: 4),
-                              decoration: BoxDecoration(
-                                color: color,
-                                shape: BoxShape.circle,
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Expanded(
-                                        child: Text(
-                                          row.name,
-                                          style: TextStyle(
-                                            fontSize: 14,
-                                            fontWeight: FontWeight.w700,
-                                            color: c.textPrimary,
-                                          ),
-                                        ),
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Text(
-                                        '${formatCashAmount(row.amount)} TMT',
-                                        style: AppTheme.displayStyle(
-                                          fontSize: 14.5,
-                                          fontWeight: FontWeight.w700,
-                                          color: c.textPrimary,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 3),
-                                  Row(
-                                    children: [
-                                      Expanded(
-                                        child: Text(
-                                          '${_formatOrdersCountWord(row.ordersCount)} • в среднем ${formatCashAmount(row.averagePerOrder)} TMT / заказ',
-                                          style: TextStyle(
-                                            fontSize: 12,
-                                            color: c.textSecondary,
-                                          ),
-                                        ),
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Text(
-                                        '${pct.round()}%',
-                                        style: TextStyle(
-                                          fontSize: 11.5,
-                                          fontWeight: FontWeight.w700,
-                                          color: color,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      );
-                    }),
-                  );
-
-                  if (isWide) {
-                    return Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.only(top: 6, right: 20),
-                          child: donutWidget,
-                        ),
-                        Expanded(child: legendWidget),
-                      ],
-                    );
-                  }
-
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Center(child: donutWidget),
-                      const SizedBox(height: 16),
-                      legendWidget,
-                    ],
-                  );
-                },
+                }),
               ),
           ],
         ),
@@ -1522,6 +1476,12 @@ class _MyFinancesScreenState extends State<MyFinancesScreen> {
                         unpaidDebtOrdersCount: unpaidDebtOrdersCount,
                       ),
                       const SizedBox(height: 14),
+                      _buildMotivationCategoriesCard(
+                        ordersCommissionTotal: metrics.ordersCommissionTotal,
+                        reviewedOrdersCount: metrics.reviewedOrdersCount,
+                        categoryRows: metrics.categoryRows,
+                      ),
+                      const SizedBox(height: 14),
                       _buildMonthSwitcher(),
                       const SizedBox(height: 14),
                       _buildMonthSummaryCard(
@@ -1530,12 +1490,6 @@ class _MyFinancesScreenState extends State<MyFinancesScreen> {
                         payoutsTotal: metrics.payoutsTotal,
                         monthPayouts: metrics.monthPayouts,
                         allPayouts: metrics.allPayouts,
-                      ),
-                      const SizedBox(height: 14),
-                      _buildMotivationCategoriesCard(
-                        ordersCommissionTotal: metrics.ordersCommissionTotal,
-                        reviewedOrdersCount: metrics.reviewedOrdersCount,
-                        categoryRows: metrics.categoryRows,
                       ),
                     ],
                   ),

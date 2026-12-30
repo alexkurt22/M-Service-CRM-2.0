@@ -20,6 +20,7 @@ import '../utils/chat_helper.dart';
 import '../utils/client_address_helper.dart';
 import '../utils/debt_helper.dart';
 import '../utils/loyalty_helper.dart';
+import '../utils/map_url_helper.dart';
 import '../utils/order_number_helper.dart';
 import '../utils/phone_helper.dart';
 import '../utils/store_helper.dart';
@@ -61,9 +62,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
   String _myRole = 'Сотрудник';
   List<dynamic> _myPermissions = [];
 
-  // Подтянутый адрес, карта и данные лояльности клиента
-  String _clientProfileAddress = '';
-  String _clientProfileMapUrl = '';
+  // Подтянутые сохранённые адреса и данные лояльности клиента (НЕ подставляются автоматически в заказ!)
   List<ClientAddress> _clientSavedAddresses = [];
   int _clientRefills = 0;
   int _clientBonuses = 0;
@@ -180,16 +179,41 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     return math.max(0.0, _orderTotalPrice - _orderPrepaidBonuses);
   }
 
-  String get _effectiveAddress {
-    final orderAddr = (_orderData['address'] ?? '').toString().trim();
-    if (orderAddr.isNotEmpty) return orderAddr;
-    return _clientProfileAddress.trim();
+  bool get _isOrderNoAddress {
+    if (_orderData['no_address'] == true) return true;
+    return _effectiveAddress.isEmpty && _effectiveMapUrl.isEmpty;
   }
 
+  /// Текстовый адрес заказа (строго из документа заказа — БЕЗ автоподстановки
+  /// 1-го адреса клиента из профиля, чтобы не ломать «Точка на карте» и «Без адреса»).
+  String get _effectiveAddress {
+    if (_orderData['no_address'] == true) return '';
+    return (_orderData['address'] ?? '').toString().trim();
+  }
+
+  /// Ссылка/точка на карте заказа (строго из документа заказа: `address_map_url` или `lat`/`lng`).
   String get _effectiveMapUrl {
+    if (_orderData['no_address'] == true) return '';
     final orderUrl = (_orderData['address_map_url'] ?? '').toString().trim();
     if (orderUrl.isNotEmpty) return orderUrl;
-    return _clientProfileMapUrl.trim();
+    final rawLat = _orderData['lat'];
+    final rawLng = _orderData['lng'];
+    final double? lat = rawLat is num
+        ? rawLat.toDouble()
+        : double.tryParse((rawLat ?? '').toString().replaceAll(',', '.'));
+    final double? lng = rawLng is num
+        ? rawLng.toDouble()
+        : double.tryParse((rawLng ?? '').toString().replaceAll(',', '.'));
+    if (lat != null && lng != null) {
+      return buildGoogleMapsPointUrl(lat, lng);
+    }
+    return '';
+  }
+
+  bool _isInProgressStatus(String status) {
+    return status == 'in_progress' ||
+        status == 'В доставке' ||
+        status == 'Выполняется';
   }
 
   Timestamp? _extractReminderTimestamp(Map<String, dynamic> data) {
@@ -209,7 +233,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     _loadClientAddressFallback();
     _loadLoyaltySettings();
     _loadAnalyticsDictionary();
-    if ((_orderData['status'] ?? '').toString() == 'in_progress') {
+    if (_isInProgressStatus((_orderData['status'] ?? '').toString())) {
       _loadAutoCostPreview();
     }
     _reminderNowTimer = Timer.periodic(const Duration(seconds: 30), (_) {
@@ -2074,45 +2098,63 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     );
   }
 
-  Future<void> _loadClientAddressFallback() async {
-    final phone = (_orderData['phone'] ?? '').toString().trim();
-    if (phone.isEmpty) return;
+  Future<List<ClientAddress>> _fetchFreshClientSavedAddresses() async {
+    final rawPhone = (_orderData['phone'] ?? '').toString().trim();
+    if (rawPhone.isEmpty) return _clientSavedAddresses;
+    final normPhone = normalizeTmPhone(rawPhone) ?? rawPhone;
 
     try {
-      final directDoc = await FirebaseFirestore.instance
-          .collection('clients')
-          .doc(phone)
-          .get();
+      final db = FirebaseFirestore.instance;
       Map<String, dynamic>? clientData;
-      if (directDoc.exists) {
-        clientData = directDoc.data();
-      } else {
-        final q = await FirebaseFirestore.instance
+
+      final directNorm = await db.collection('clients').doc(normPhone).get();
+      if (directNorm.exists && directNorm.data() != null) {
+        clientData = directNorm.data();
+      } else if (rawPhone != normPhone) {
+        final directRaw = await db.collection('clients').doc(rawPhone).get();
+        if (directRaw.exists && directRaw.data() != null) {
+          clientData = directRaw.data();
+        }
+      }
+
+      if (clientData == null) {
+        final q = await db
             .collection('clients')
-            .where('phone', isEqualTo: phone)
+            .where('phone', isEqualTo: normPhone)
             .limit(1)
             .get();
         if (q.docs.isNotEmpty) {
           clientData = q.docs.first.data();
+        } else if (rawPhone != normPhone) {
+          final qRaw = await db
+              .collection('clients')
+              .where('phone', isEqualTo: rawPhone)
+              .limit(1)
+              .get();
+          if (qRaw.docs.isNotEmpty) {
+            clientData = qRaw.docs.first.data();
+          }
         }
       }
-      if (mounted && clientData != null) {
+
+      if (clientData != null) {
         final savedAddrs = parseClientAddresses(clientData);
-        final primary = savedAddrs.isNotEmpty ? savedAddrs.first : null;
-        final addr =
-            primary?.address ?? (clientData['address'] ?? '').toString().trim();
-        final mapUrl = primary?.effectiveMapUrl ??
-            (clientData['address_map_url'] ?? '').toString().trim();
-        setState(() {
-          _clientSavedAddresses = savedAddrs;
-          if (addr.isNotEmpty) _clientProfileAddress = addr;
-          if (mapUrl.isNotEmpty) _clientProfileMapUrl = mapUrl;
-          _clientRefills = getClientRefills(clientData);
-          _clientBonuses = getClientBonuses(clientData);
-          _isClientOffline = isClientWithoutApp(clientData);
-        });
+        if (mounted) {
+          setState(() {
+            _clientSavedAddresses = savedAddrs;
+            _clientRefills = getClientRefills(clientData);
+            _clientBonuses = getClientBonuses(clientData);
+            _isClientOffline = isClientWithoutApp(clientData);
+          });
+        }
+        return savedAddrs;
       }
     } catch (_) {}
+    return _clientSavedAddresses;
+  }
+
+  Future<void> _loadClientAddressFallback() async {
+    await _fetchFreshClientSavedAddresses();
   }
 
   void _changeRefillsAdded(int delta) {
@@ -2249,15 +2291,31 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     }
   }
 
-  void _showEditAddressDialog() {
+  Future<void> _showEditAddressDialog() async {
     final addrCtrl = TextEditingController(text: _effectiveAddress);
     final mapUrlCtrl = TextEditingController(text: _effectiveMapUrl);
+    List<ClientAddress> dialogAddresses =
+        List<ClientAddress>.from(_clientSavedAddresses);
+    bool isLoadingAddresses = true;
+    bool didTriggerFetch = false;
 
-    showDialog(
+    await showDialog(
       context: context,
       builder: (ctx) => SafeArea(
         child: StatefulBuilder(
           builder: (dialogCtx, setDlgState) {
+            if (!didTriggerFetch) {
+              didTriggerFetch = true;
+              _fetchFreshClientSavedAddresses().then((fresh) {
+                if (dialogCtx.mounted) {
+                  setDlgState(() {
+                    dialogAddresses = fresh;
+                    isLoadingAddresses = false;
+                  });
+                }
+              });
+            }
+
             final c = dialogCtx.appColors;
             return AlertDialog(
               title: Text(
@@ -2270,15 +2328,38 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                 ),
               ),
               content: SizedBox(
-                width: 420,
+                width: 440,
                 child: SingleChildScrollView(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      if (_clientSavedAddresses.isNotEmpty) ...[
+                      if (isLoadingAddresses && dialogAddresses.isEmpty) ...[
+                        Row(
+                          children: [
+                            SizedBox(
+                              width: 14,
+                              height: 14,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: c.accent,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              'Загрузка адресов клиента...',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: c.textSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                      ],
+                      if (dialogAddresses.isNotEmpty) ...[
                         Text(
-                          'Сохранённые адреса клиента:',
+                          'Сохранённые адреса клиента (${dialogAddresses.length}):',
                           style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w700,
@@ -2286,7 +2367,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                           ),
                         ),
                         const SizedBox(height: 6),
-                        ..._clientSavedAddresses.map((saved) {
+                        ...dialogAddresses.map((saved) {
                           final bool isPicked =
                               normalizeClientAddressText(addrCtrl.text) ==
                                       normalizeClientAddressText(
@@ -2319,7 +2400,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                       TextField(
                         controller: addrCtrl,
                         maxLines: 3,
-                        autofocus: _clientSavedAddresses.isEmpty,
+                        autofocus: dialogAddresses.isEmpty,
                         style: TextStyle(color: c.textPrimary),
                         onChanged: (_) => setDlgState(() {}),
                         decoration: const InputDecoration(
@@ -2342,38 +2423,60 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                         ),
                       ),
                       const SizedBox(height: 8),
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: OutlinedButton.icon(
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: c.accentText,
-                            side: BorderSide(
-                              color: c.accent.withOpacity(0.6),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: c.accentText,
+                              side: BorderSide(
+                                color: c.accent.withOpacity(0.6),
+                              ),
+                            ),
+                            onPressed: () async {
+                              final pickedUrl = await Navigator.push<String>(
+                                ctx,
+                                MaterialPageRoute(
+                                  builder: (_) => MapPickerScreen(
+                                    initialMapUrl: mapUrlCtrl.text.trim(),
+                                  ),
+                                ),
+                              );
+                              if (pickedUrl != null &&
+                                  pickedUrl.trim().isNotEmpty) {
+                                setDlgState(() {
+                                  mapUrlCtrl.text = pickedUrl.trim();
+                                });
+                              }
+                            },
+                            icon: const Icon(Icons.add_location_alt_outlined,
+                                size: 18),
+                            label: const Text(
+                              'Выбрать на карте',
+                              style: TextStyle(fontWeight: FontWeight.w600),
                             ),
                           ),
-                          onPressed: () async {
-                            final pickedUrl = await Navigator.push<String>(
-                              ctx,
-                              MaterialPageRoute(
-                                builder: (_) => MapPickerScreen(
-                                  initialMapUrl: mapUrlCtrl.text.trim(),
-                                ),
+                          if (addrCtrl.text.trim().isNotEmpty ||
+                              mapUrlCtrl.text.trim().isNotEmpty)
+                            TextButton.icon(
+                              onPressed: () {
+                                setDlgState(() {
+                                  addrCtrl.clear();
+                                  mapUrlCtrl.clear();
+                                });
+                              },
+                              icon: Icon(
+                                Icons.location_off_outlined,
+                                size: 17,
+                                color: c.danger,
                               ),
-                            );
-                            if (pickedUrl != null &&
-                                pickedUrl.trim().isNotEmpty) {
-                              setDlgState(() {
-                                mapUrlCtrl.text = pickedUrl.trim();
-                              });
-                            }
-                          },
-                          icon: const Icon(Icons.add_location_alt_outlined,
-                              size: 18),
-                          label: const Text(
-                            'Выбрать на карте',
-                            style: TextStyle(fontWeight: FontWeight.w600),
-                          ),
-                        ),
+                              label: Text(
+                                'Очистить (без адреса)',
+                                style: TextStyle(color: c.danger),
+                              ),
+                            ),
+                        ],
                       ),
                     ],
                   ),
@@ -2389,6 +2492,11 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                   onPressed: () async {
                     final newAddr = addrCtrl.text.trim();
                     final newMapUrl = mapUrlCtrl.text.trim();
+                    final parsedCoords = newMapUrl.isNotEmpty
+                        ? parseMapCoordinates(newMapUrl)
+                        : null;
+                    final bool isNoAddress =
+                        newAddr.isEmpty && newMapUrl.isEmpty;
                     Navigator.pop(ctx);
                     setState(() => _isLoading = true);
                     try {
@@ -2398,13 +2506,15 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                           .update({
                         'address': newAddr,
                         'address_map_url': newMapUrl,
+                        'lat': isNoAddress ? null : parsedCoords?.lat,
+                        'lng': isNoAddress ? null : parsedCoords?.lng,
+                        'no_address': isNoAddress,
                       });
 
                       // Автосохранение уточнённого/нового адреса в clients/{phone}.addresses
                       // с защитой от дублей и обновлением координат у существующего без точки.
                       final phone = (_orderData['phone'] ?? '').toString().trim();
-                      if (phone.isNotEmpty &&
-                          (newAddr.isNotEmpty || newMapUrl.isNotEmpty)) {
+                      if (!isNoAddress && phone.isNotEmpty) {
                         await upsertAddressInClientProfile(
                           db: FirebaseFirestore.instance,
                           rawPhone: phone,
@@ -2417,24 +2527,25 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                         setState(() {
                           _orderData['address'] = newAddr;
                           _orderData['address_map_url'] = newMapUrl;
-                          _clientSavedAddresses = mergeClientAddressIntoList(
-                            _clientSavedAddresses,
-                            address: newAddr,
-                            mapUrl: newMapUrl,
-                          );
-                          if (_clientProfileAddress.isEmpty &&
-                              newAddr.isNotEmpty) {
-                            _clientProfileAddress = newAddr;
-                          }
-                          if (_clientProfileMapUrl.isEmpty &&
-                              newMapUrl.isNotEmpty) {
-                            _clientProfileMapUrl = newMapUrl;
+                          _orderData['lat'] =
+                              isNoAddress ? null : parsedCoords?.lat;
+                          _orderData['lng'] =
+                              isNoAddress ? null : parsedCoords?.lng;
+                          _orderData['no_address'] = isNoAddress;
+                          if (!isNoAddress) {
+                            _clientSavedAddresses = mergeClientAddressIntoList(
+                              _clientSavedAddresses,
+                              address: newAddr,
+                              mapUrl: newMapUrl,
+                            );
                           }
                         });
                         ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
+                          SnackBar(
                             content: Text(
-                              'Адрес сохранён в заказе и добавлен в профиль клиента!',
+                              isNoAddress
+                                  ? 'Адрес в заказе очищен («Без адреса»)'
+                                  : 'Адрес сохранён в заказе и добавлен в профиль клиента!',
                             ),
                             backgroundColor: Colors.green,
                           ),
@@ -2938,6 +3049,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
           .doc(widget.orderId)
           .update({
         'status': 'in_progress',
+        'store_status_label': 'Выполняется',
         'handled_by': (_myPhone ?? '').trim(),
         'handled_by_name': _myName,
         'started_at': FieldValue.serverTimestamp(),
@@ -2946,7 +3058,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Заказ подтверждён и передан в сборку / доставку!'),
+            content: Text('Заказ подтверждён — статус «Выполняется»!'),
             backgroundColor: Colors.green,
           ),
         );
@@ -3416,15 +3528,20 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
           final Map<String, dynamic> newOrderData;
 
           if (_isStoreOrder) {
+            final copyCoords = _effectiveMapUrl.isNotEmpty
+                ? parseMapCoordinates(_effectiveMapUrl)
+                : null;
             // Для перенесённого магазинного заказа сохраняем состав, сумму, бонусы и доставку
             newOrderData = {
               'order_number': nextOrderNumber,
               'doc_number': nextDocNumber,
               'client_name': _orderData['client_name'] ?? 'Без имени',
               'phone': _orderData['phone'] ?? '',
-              if (_effectiveAddress.isNotEmpty) 'address': _effectiveAddress,
-              if (_effectiveMapUrl.isNotEmpty)
-                'address_map_url': _effectiveMapUrl,
+              'address': _isOrderNoAddress ? '' : _effectiveAddress,
+              'address_map_url': _isOrderNoAddress ? '' : _effectiveMapUrl,
+              'lat': _isOrderNoAddress ? null : copyCoords?.lat,
+              'lng': _isOrderNoAddress ? null : copyCoords?.lng,
+              'no_address': _isOrderNoAddress,
               'device_type': 'Заказ из магазина',
               'source': 'store',
               'is_from_store': true,
@@ -3452,15 +3569,20 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
               'has_debt': false,
             };
           } else {
+            final copyCoords = _effectiveMapUrl.isNotEmpty
+                ? parseMapCoordinates(_effectiveMapUrl)
+                : null;
             // Для обычных заявок создаём чистую копию без старых полей Торга, цены, бонусов и долга
             newOrderData = {
               'order_number': nextOrderNumber,
               'doc_number': nextDocNumber,
               'client_name': _orderData['client_name'] ?? 'Без имени',
               'phone': _orderData['phone'] ?? '',
-              if (_effectiveAddress.isNotEmpty) 'address': _effectiveAddress,
-              if (_effectiveMapUrl.isNotEmpty)
-                'address_map_url': _effectiveMapUrl,
+              'address': _isOrderNoAddress ? '' : _effectiveAddress,
+              'address_map_url': _isOrderNoAddress ? '' : _effectiveMapUrl,
+              'lat': _isOrderNoAddress ? null : copyCoords?.lat,
+              'lng': _isOrderNoAddress ? null : copyCoords?.lng,
+              'no_address': _isOrderNoAddress,
               'device_type': _orderData['device_type'] ?? 'Категория',
               if (_orderData['category'] != null)
                 'category': _orderData['category'],
@@ -4513,8 +4635,9 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
   Widget build(BuildContext context) {
     final String status = (_orderData['status'] ?? 'new').toString();
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bool isInProgress = _isInProgressStatus(status);
     final bool isActiveOrder =
-        status == 'new' || status == 'awaiting_approval' || status == 'in_progress';
+        status == 'new' || status == 'awaiting_approval' || isInProgress;
     final bool isJustDelayed = _orderData['is_just_delayed'] == true;
 
     String formattedDate = '—';
@@ -4565,105 +4688,131 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          // 0. Компактный бейдж сквозного номера заказа (MS-... или короткий ID)
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 10),
-                            child: InkWell(
-                              borderRadius: BorderRadius.circular(8),
-                              onTap: () {
-                                Clipboard.setData(
-                                  ClipboardData(text: orderNumLabel),
-                                );
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(
-                                    content:
-                                        Text('Номер $orderNumLabel скопирован'),
-                                    duration: const Duration(seconds: 2),
-                                  ),
-                                );
-                              },
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                  vertical: 5,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: rawDocNumber.isNotEmpty
-                                      ? c.accent.withOpacity(0.12)
-                                      : c.surfaceSubtle,
-                                  borderRadius: BorderRadius.circular(8),
-                                  border: Border.all(
-                                    color: rawDocNumber.isNotEmpty
-                                        ? c.accent.withOpacity(0.42)
-                                        : c.border,
-                                  ),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      Icons.confirmation_number_outlined,
-                                      size: 15,
-                                      color: rawDocNumber.isNotEmpty
-                                          ? c.accentText
-                                          : c.textSecondary,
+                          // 0. Компактный бейдж сквозного номера заказа (только для Владельца/админа; у сотрудника номер виден в AppBar)
+                          if (_canManageOrders)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 10),
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(8),
+                                onTap: () {
+                                  Clipboard.setData(
+                                    ClipboardData(text: orderNumLabel),
+                                  );
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                          'Номер $orderNumLabel скопирован'),
+                                      duration: const Duration(seconds: 2),
                                     ),
-                                    const SizedBox(width: 6),
-                                    Text(
-                                      orderNumLabel,
-                                      style: AppTheme.displayStyle(
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w700,
+                                  );
+                                },
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 5,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: rawDocNumber.isNotEmpty
+                                        ? c.accent.withOpacity(0.12)
+                                        : c.surfaceSubtle,
+                                    borderRadius: BorderRadius.circular(8),
+                                    border: Border.all(
+                                      color: rawDocNumber.isNotEmpty
+                                          ? c.accent.withOpacity(0.42)
+                                          : c.border,
+                                    ),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        Icons.confirmation_number_outlined,
+                                        size: 15,
                                         color: rawDocNumber.isNotEmpty
                                             ? c.accentText
                                             : c.textSecondary,
                                       ),
-                                    ),
-                                    const SizedBox(width: 6),
-                                    Icon(
-                                      Icons.copy_rounded,
-                                      size: 13,
-                                      color: c.textSecondary,
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                          // 1. Кликабельный переход в профиль клиента (имя)
-                          InkWell(
-                            onTap:
-                                widget.fromProfile ? null : _openClientProfile,
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Expanded(
-                                  child: Row(
-                                    children: [
-                                      Icon(
-                                        Icons.person,
-                                        color: context.appColors.textSecondary,
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Expanded(
-                                        child: Text(
-                                          '${_orderData['client_name'] ?? 'Без имени'}',
-                                          style: TextStyle(
-                                            fontSize: 18,
-                                            fontWeight: FontWeight.w900,
-                                            color: context.appColors.textPrimary,
-                                          ),
+                                      const SizedBox(width: 6),
+                                      Text(
+                                        orderNumLabel,
+                                        style: AppTheme.displayStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w700,
+                                          color: rawDocNumber.isNotEmpty
+                                              ? c.accentText
+                                              : c.textSecondary,
                                         ),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Icon(
+                                        Icons.copy_rounded,
+                                        size: 13,
+                                        color: c.textSecondary,
                                       ),
                                     ],
                                   ),
                                 ),
-                                if (!widget.fromProfile)
-                                  Icon(Icons.chevron_right,
-                                      color: context.appColors.textSecondary),
+                              ),
+                            ),
+                          // 1. Имя клиента (переход в профиль клиента только для Владельца/админа)
+                          if (_canManageOrders)
+                            InkWell(
+                              onTap: widget.fromProfile
+                                  ? null
+                                  : _openClientProfile,
+                              child: Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Expanded(
+                                    child: Row(
+                                      children: [
+                                        Icon(
+                                          Icons.person,
+                                          color:
+                                              context.appColors.textSecondary,
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: Text(
+                                            '${_orderData['client_name'] ?? 'Без имени'}',
+                                            style: TextStyle(
+                                              fontSize: 18,
+                                              fontWeight: FontWeight.w900,
+                                              color:
+                                                  context.appColors.textPrimary,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  if (!widget.fromProfile)
+                                    Icon(Icons.chevron_right,
+                                        color: context.appColors.textSecondary),
+                                ],
+                              ),
+                            )
+                          else
+                            Row(
+                              children: [
+                                Icon(
+                                  Icons.person,
+                                  color: context.appColors.textSecondary,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    '${_orderData['client_name'] ?? 'Без имени'}',
+                                    style: TextStyle(
+                                      fontSize: 18,
+                                      fontWeight: FontWeight.w900,
+                                      color: context.appColors.textPrimary,
+                                    ),
+                                  ),
+                                ),
                               ],
                             ),
-                          ),
                           Divider(
                             height: 22,
                             color:
@@ -4747,7 +4896,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                           ),
                           const SizedBox(height: 12),
 
-                          // 4. Умный блок АДРЕСА и GOOGLE КАРТ (письменный адрес и/или ссылка карты)
+                          // 4. Адаптивный блок АДРЕСА и GOOGLE КАРТ
+                          // На мобилке (< 600px) текст адреса занимает всю ширину сверху, кнопки действий — ниже.
                           Container(
                             padding: const EdgeInsets.symmetric(
                               horizontal: 12,
@@ -4757,94 +4907,147 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                               color: context.appColors.surfaceSubtle,
                               borderRadius: BorderRadius.circular(10),
                             ),
-                            child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.center,
-                              children: [
-                                Icon(
-                                  Icons.location_on,
-                                  size: 20,
-                                  color: (_effectiveAddress.isNotEmpty ||
-                                          _effectiveMapUrl.isNotEmpty)
-                                      ? Colors.redAccent
-                                      : context.appColors.textSecondary,
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Text(
-                                    _effectiveAddress.isNotEmpty
+                            child: LayoutBuilder(
+                              builder: (addrCtx, constraints) {
+                                final bool isWide = constraints.maxWidth >= 600;
+                                final bool hasAnyAddress =
+                                    !_isOrderNoAddress &&
+                                        (_effectiveAddress.isNotEmpty ||
+                                            _effectiveMapUrl.isNotEmpty);
+                                final String addressText = _isOrderNoAddress
+                                    ? 'Клиент не указал адрес'
+                                    : (_effectiveAddress.isNotEmpty
                                         ? _effectiveAddress
                                         : (_effectiveMapUrl.isNotEmpty
                                             ? 'Точка на карте'
-                                            : 'Адрес не указан'),
-                                    softWrap: true,
-                                    style: TextStyle(
-                                      fontSize: 14,
-                                      fontWeight: (_effectiveAddress
-                                                  .isNotEmpty ||
-                                              _effectiveMapUrl.isNotEmpty)
-                                          ? FontWeight.w600
-                                          : FontWeight.normal,
-                                      color: (_effectiveAddress.isNotEmpty ||
-                                              _effectiveMapUrl.isNotEmpty)
-                                          ? context.appColors.textPrimary
-                                          : context.appColors.textSecondary,
+                                            : 'Клиент не указал адрес'));
+
+                                final Widget addressTextRow = Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Padding(
+                                      padding: const EdgeInsets.only(top: 1),
+                                      child: Icon(
+                                        hasAnyAddress
+                                            ? Icons.location_on
+                                            : Icons.location_off_outlined,
+                                        size: 20,
+                                        color: hasAnyAddress
+                                            ? Colors.redAccent
+                                            : context.appColors.textSecondary,
+                                      ),
                                     ),
-                                  ),
-                                ),
-                                if (_effectiveMapUrl.isNotEmpty) ...[
-                                  const SizedBox(width: 8),
-                                  FindOnMapButton(mapUrl: _effectiveMapUrl),
-                                ],
-                                if (_effectiveAddress.isNotEmpty)
-                                  IconButton(
-                                    tooltip: 'Копировать адрес',
-                                    icon: Icon(Icons.copy,
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        addressText,
+                                        softWrap: true,
+                                        style: TextStyle(
+                                          fontSize: 14,
+                                          fontWeight: hasAnyAddress
+                                              ? FontWeight.w600
+                                              : FontWeight.normal,
+                                          color: hasAnyAddress
+                                              ? context.appColors.textPrimary
+                                              : context.appColors.textSecondary,
+                                          height: 1.35,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                );
+
+                                final List<Widget> actionButtons = [
+                                  if (_effectiveMapUrl.isNotEmpty)
+                                    FindOnMapButton(mapUrl: _effectiveMapUrl),
+                                  if (_effectiveAddress.isNotEmpty)
+                                    IconButton(
+                                      tooltip: 'Копировать адрес',
+                                      icon: Icon(
+                                        Icons.copy,
                                         size: 18,
-                                        color: context.appColors.accentText),
+                                        color: context.appColors.accentText,
+                                      ),
+                                      padding: EdgeInsets.zero,
+                                      constraints: const BoxConstraints(
+                                        minWidth: 34,
+                                        minHeight: 34,
+                                      ),
+                                      onPressed: () {
+                                        Clipboard.setData(
+                                          ClipboardData(
+                                              text: _effectiveAddress),
+                                        );
+                                        ScaffoldMessenger.of(context)
+                                            .showSnackBar(
+                                          const SnackBar(
+                                            content: Text('Адрес скопирован!'),
+                                            duration: Duration(seconds: 2),
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                  IconButton(
+                                    tooltip: !hasAnyAddress
+                                        ? 'Добавить адрес и карту'
+                                        : 'Изменить адрес и карту',
+                                    icon: Icon(
+                                      !hasAnyAddress
+                                          ? Icons.add_location_alt_outlined
+                                          : Icons.edit_location_alt_outlined,
+                                      size: 20,
+                                      color: context.appColors.warning,
+                                    ),
                                     padding: EdgeInsets.zero,
                                     constraints: const BoxConstraints(
-                                      minWidth: 32,
-                                      minHeight: 32,
+                                      minWidth: 34,
+                                      minHeight: 34,
                                     ),
-                                    onPressed: () {
-                                      Clipboard.setData(
-                                        ClipboardData(text: _effectiveAddress),
-                                      );
-                                      ScaffoldMessenger.of(context)
-                                          .showSnackBar(
-                                        const SnackBar(
-                                          content: Text('Адрес скопирован!'),
-                                          duration: Duration(seconds: 2),
-                                        ),
-                                      );
-                                    },
+                                    onPressed: _showEditAddressDialog,
                                   ),
-                                IconButton(
-                                  tooltip: (_effectiveAddress.isEmpty &&
-                                          _effectiveMapUrl.isEmpty)
-                                      ? 'Добавить адрес и карту'
-                                      : 'Изменить адрес и карту',
-                                  icon: Icon(
-                                    (_effectiveAddress.isEmpty &&
-                                            _effectiveMapUrl.isEmpty)
-                                        ? Icons.add_location_alt_outlined
-                                        : Icons.edit_location_alt_outlined,
-                                    size: 20,
-                                    color: context.appColors.warning,
-                                  ),
-                                  padding: EdgeInsets.zero,
-                                  constraints: const BoxConstraints(
-                                    minWidth: 32,
-                                    minHeight: 32,
-                                  ),
-                                  onPressed: _showEditAddressDialog,
-                                ),
-                              ],
+                                ];
+
+                                if (isWide) {
+                                  return Row(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.center,
+                                    children: [
+                                      Expanded(child: addressTextRow),
+                                      const SizedBox(width: 10),
+                                      Wrap(
+                                        spacing: 6,
+                                        runSpacing: 6,
+                                        crossAxisAlignment:
+                                            WrapCrossAlignment.center,
+                                        children: actionButtons,
+                                      ),
+                                    ],
+                                  );
+                                }
+
+                                return Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    addressTextRow,
+                                    const SizedBox(height: 8),
+                                    Padding(
+                                      padding: const EdgeInsets.only(left: 28),
+                                      child: Wrap(
+                                        spacing: 8,
+                                        runSpacing: 6,
+                                        crossAxisAlignment:
+                                            WrapCrossAlignment.center,
+                                        children: actionButtons,
+                                      ),
+                                    ),
+                                  ],
+                                );
+                              },
                             ),
                           ),
                           const SizedBox(height: 14),
 
-                          // 5. Суть работы и устройство (или аккуратная плашка «🛒 Заказ из магазина»)
+                          // 5. Суть работы и устройство (для сотрудника — без строки категории)
                           if (_isStoreOrder)
                             Container(
                               padding: const EdgeInsets.symmetric(
@@ -4889,30 +5092,35 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Row(
-                                    mainAxisAlignment:
-                                        MainAxisAlignment.spaceBetween,
-                                    children: [
-                                      Expanded(
-                                        child: Text(
-                                          'Категория: ${_orderData['device_type'] ?? 'Не указано'}',
-                                          style: TextStyle(
-                                            fontSize: 14,
-                                            fontWeight: FontWeight.w600,
-                                            color: context.appColors.textSecondary,
+                                  if (_canManageOrders) ...[
+                                    Row(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        Expanded(
+                                          child: Text(
+                                            'Категория: ${_orderData['device_type'] ?? 'Не указано'}',
+                                            style: TextStyle(
+                                              fontSize: 14,
+                                              fontWeight: FontWeight.w600,
+                                              color: context
+                                                  .appColors.textSecondary,
+                                            ),
                                           ),
                                         ),
-                                      ),
-                                      IconButton(
-                                        icon: Icon(Icons.edit,
-                                            size: 20, color: context.appColors.textSecondary),
-                                        onPressed: _showEditOrderDialog,
-                                        padding: EdgeInsets.zero,
-                                        constraints: const BoxConstraints(),
-                                      ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 8),
+                                        IconButton(
+                                          icon: Icon(Icons.edit,
+                                              size: 20,
+                                              color: context
+                                                  .appColors.textSecondary),
+                                          onPressed: _showEditOrderDialog,
+                                          padding: EdgeInsets.zero,
+                                          constraints: const BoxConstraints(),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 8),
+                                  ],
                                   Row(
                                     crossAxisAlignment:
                                         CrossAxisAlignment.start,
@@ -5005,11 +5213,12 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                           // 6. Фото поломки от клиента (Google Drive)
                           _buildOrderPhotoSection(isDark),
 
-                          // 7. Назначенный мастер (+ Переназначить для админа/менеджера) — для услуг и заказов магазина
-                          if ((_orderData['assigned_name'] ?? '')
-                              .toString()
-                              .trim()
-                              .isNotEmpty) ...[
+                          // 7. Назначенный мастер (+ Переназначить) — скрыт для обычного сотрудника
+                          if (_canManageOrders &&
+                              (_orderData['assigned_name'] ?? '')
+                                  .toString()
+                                  .trim()
+                                  .isNotEmpty) ...[
                             const SizedBox(height: 12),
                             Container(
                               padding: const EdgeInsets.symmetric(
@@ -5143,9 +5352,9 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                           ),
                         ),
                         onPressed: _startStoreOrderDelivery,
-                        icon: const Icon(Icons.local_shipping_outlined),
+                        icon: const Icon(Icons.inventory_2_outlined),
                         label: const Text(
-                          'ПОДТВЕРДИТЬ И НАЧАТЬ СБОРКУ',
+                          'ПРИНЯТЬ ЗАКАЗ (ВЫПОЛНЯЕТСЯ)',
                           style: TextStyle(
                             fontSize: 15,
                             fontWeight: FontWeight.bold,
@@ -5260,7 +5469,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                       (status == 'new' ||
                           status == 'awaiting_approval' ||
                           (!_isStoreOrder &&
-                              status == 'in_progress' &&
+                              isInProgress &&
                               _orderData['assigned_to'] == null))) ...[
                     const SizedBox(height: 12),
                     OutlinedButton.icon(
@@ -5281,7 +5490,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                     ),
                   ],
 
-                  if (status == 'in_progress') ...[
+                  if (isInProgress) ...[
                     Container(
                       padding: const EdgeInsets.all(16),
                       decoration: BoxDecoration(
@@ -5292,7 +5501,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                         children: [
                           Icon(
                             _isStoreOrder
-                                ? Icons.local_shipping_outlined
+                                ? Icons.inventory_2_outlined
                                 : Icons.handyman,
                             color: context.appColors.accentText,
                             size: 28,
@@ -5301,7 +5510,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                           Expanded(
                             child: Text(
                               _isStoreOrder
-                                  ? 'Заказ подтверждён — сборка и доставка.'
+                                  ? 'Статус заказа: Выполняется.'
                                   : 'Заказ в процессе выполнения.',
                               style: TextStyle(
                                 fontWeight: FontWeight.bold,
@@ -5552,7 +5761,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
 
                   // ВСТРОЕННЫЕ ЧЕКБОКСЫ ЗАКРЫТИЯ ЗАКАЗА
                   // Для магазина — доступно в in_progress Владельцу/менеджеру и назначенному мастеру
-                  if (status == 'in_progress' &&
+                  if (isInProgress &&
                       (_isStoreOrder
                           ? _canActOnOrder
                           : (_orderData['assigned_to'] != null &&

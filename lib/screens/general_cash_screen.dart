@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../theme/app_theme.dart';
@@ -746,6 +747,7 @@ class _GeneralCashScreenState extends State<GeneralCashScreen> {
   // Контроллеры блока разбора заказов
   final Map<String, TextEditingController> _costControllers = {};
   final Map<String, TextEditingController> _commissionControllers = {};
+  final Map<String, TextEditingController> _clientBonusControllers = {};
   final Map<String, Set<String>> _selectedCatsByOrder = {};
   final Map<String, TextEditingController> _dailySalaryControllers = {};
   final Set<String> _savingOrderIds = {};
@@ -797,6 +799,9 @@ class _GeneralCashScreenState extends State<GeneralCashScreen> {
       ctrl.dispose();
     }
     for (final ctrl in _commissionControllers.values) {
+      ctrl.dispose();
+    }
+    for (final ctrl in _clientBonusControllers.values) {
       ctrl.dispose();
     }
     for (final ctrl in _dailySalaryControllers.values) {
@@ -1433,6 +1438,18 @@ class _GeneralCashScreenState extends State<GeneralCashScreen> {
     });
   }
 
+  TextEditingController _clientBonusControllerFor(
+    EnrichedAnalyticsOrder order, {
+    required bool isDebtFollowup,
+  }) {
+    final String key =
+        '${order.orderId}_${isDebtFollowup ? 'debt' : 'init'}';
+    return _clientBonusControllers.putIfAbsent(
+      key,
+      () => TextEditingController(text: ''),
+    );
+  }
+
   Set<String> _selectedCatsFor(EnrichedAnalyticsOrder order) {
     return _selectedCatsByOrder.putIfAbsent(
       order.orderId,
@@ -1564,6 +1581,33 @@ class _GeneralCashScreenState extends State<GeneralCashScreen> {
           : roundCashAmount(math.max(0.0, parseOrderAmount(rawComm)));
     }
 
+    final bonusCtrl = _clientBonusControllerFor(
+      order,
+      isDebtFollowup: isDebtFollowup,
+    );
+    final String rawBonusDigits =
+        bonusCtrl.text.trim().replaceAll(RegExp(r'\D'), '');
+    final int enteredClientBonus =
+        rawBonusDigits.isEmpty ? 0 : (int.tryParse(rawBonusDigits) ?? 0);
+    final String orderClientPhone =
+        (order.data['phone'] ?? order.data['client_phone'] ?? '')
+            .toString()
+            .trim();
+    final String orderClientName =
+        (order.data['client_name'] ?? '').toString().trim();
+
+    if (enteredClientBonus > 0 && orderClientPhone.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text(
+            'Невозможно начислить бонус: у заказа не указан телефон клиента',
+          ),
+          backgroundColor: context.appColors.warning,
+        ),
+      );
+      return;
+    }
+
     setState(() => _savingOrderIds.add(order.orderId));
     try {
       final Map<String, dynamic> updatePayload = {
@@ -1618,24 +1662,38 @@ class _GeneralCashScreenState extends State<GeneralCashScreen> {
         }
       }
 
-      await FirebaseFirestore.instance
-          .collection('orders')
-          .doc(order.orderId)
-          .update(updatePayload);
+      final int awardedBonus = await saveOrderReviewWithClientBonus(
+        db: FirebaseFirestore.instance,
+        orderId: order.orderId,
+        orderUpdatePayload: updatePayload,
+        orderLabel: _orderLabel(order),
+        rawClientPhone: orderClientPhone,
+        clientName: orderClientName,
+        clientBonusToAward: enteredClientBonus,
+        awardedBy: _myName,
+      );
 
-      // Сбрасываем контроллер доп. начисления долга, чтобы при повторной доплате поле снова было пустым
+      // Сбрасываем контроллеры после сохранения, чтобы при повторном разборе поля снова были пустыми
       if (isDebtFollowup) {
         final ctrl = _commissionControllers.remove('${order.orderId}_debt');
         ctrl?.dispose();
       }
+      final bCtrl = _clientBonusControllers.remove(
+        '${order.orderId}_${isDebtFollowup ? 'debt' : 'init'}',
+      );
+      bCtrl?.dispose();
 
       if (mounted) {
+        final String bonusNote = awardedBonus > 0
+            ? ' • Клиенту начислено +$awardedBonus TMT бонусов'
+            : '';
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              isDebtFollowup
-                  ? 'Погашение долга по ${_orderLabel(order)} разобрано и начисление обновлено'
-                  : 'Заказ ${_orderLabel(order)} разобран и сохранён',
+              (isDebtFollowup
+                      ? 'Погашение долга по ${_orderLabel(order)} разобрано и начисление обновлено'
+                      : 'Заказ ${_orderLabel(order)} разобран и сохранён') +
+                  bonusNote,
             ),
             backgroundColor: Colors.green,
           ),
@@ -3499,6 +3557,25 @@ class _GeneralCashScreenState extends State<GeneralCashScreen> {
                                 isDebtFollowup: isDebtFollowup,
                               )
                             : null;
+                        final bonusCtrl = _clientBonusControllerFor(
+                          order,
+                          isDebtFollowup: isDebtFollowup,
+                        );
+                        final int prevClientBonus =
+                            ((order.data['client_bonus_awarded'] ?? 0) as num?)
+                                    ?.toInt() ??
+                                0;
+                        final int enteredBonusPreview = int.tryParse(
+                              bonusCtrl.text
+                                  .trim()
+                                  .replaceAll(RegExp(r'\D'), ''),
+                            ) ??
+                            0;
+                        final String orderClientPhone = (order.data['phone'] ??
+                                order.data['client_phone'] ??
+                                '')
+                            .toString()
+                            .trim();
                         final selectedCats = _selectedCatsFor(order);
                         final double liveCost = roundCashAmount(
                           math.max(0.0, parseOrderAmount(costCtrl.text)),
@@ -3880,6 +3957,48 @@ class _GeneralCashScreenState extends State<GeneralCashScreen> {
                                   ),
                                 ),
                               ],
+
+                              // Начисление бонусов клиенту (для заказов Владельца и мастеров)
+                              const SizedBox(height: 10),
+                              if (prevClientBonus > 0)
+                                Padding(
+                                  padding: const EdgeInsets.only(bottom: 6),
+                                  child: Text(
+                                    'Ранее начислено бонусов: $prevClientBonus TMT'
+                                    '${enteredBonusPreview > 0 ? '  →  Станет: ${prevClientBonus + enteredBonusPreview} TMT' : ''}',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700,
+                                      color: c.warning,
+                                    ),
+                                  ),
+                                ),
+                              TextField(
+                                controller: bonusCtrl,
+                                enabled: !isSaving && orderClientPhone.isNotEmpty,
+                                keyboardType: TextInputType.number,
+                                inputFormatters: [
+                                  FilteringTextInputFormatter.digitsOnly,
+                                ],
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  color: c.textPrimary,
+                                ),
+                                onChanged: (_) => setState(() {}),
+                                decoration: InputDecoration(
+                                  labelText: 'Бонус клиенту (TMT)',
+                                  hintText: '0',
+                                  helperText: orderClientPhone.isEmpty
+                                      ? 'У заказа не указан телефон клиента'
+                                      : null,
+                                  isDense: true,
+                                  prefixIcon: Icon(
+                                    Icons.stars_rounded,
+                                    size: 18,
+                                    color: c.warning,
+                                  ),
+                                ),
+                              ),
 
                               const SizedBox(height: 10),
                               Align(

@@ -8,7 +8,7 @@ import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 
-import '../main.dart' show logWindowsError;
+import '../main.dart' show crmThemeNotifier, logWindowsError;
 import '../services/push_navigation_service.dart';
 import '../services/windows_desktop_service.dart';
 import '../theme/app_theme.dart';
@@ -24,6 +24,7 @@ import 'order_details_screen.dart';
 import 'debtors_screen.dart';
 import 'database_cleanup_screen.dart';
 import 'settings_screen.dart';
+import 'admin_notes_screen.dart';
 import 'chat_lists_screen.dart';
 import 'statistics_screen.dart';
 import 'tasks_screen.dart';
@@ -297,6 +298,20 @@ class _DashboardScreenState extends State<DashboardScreen> {
     return _myPermissions.contains(permission);
   }
 
+  bool get _isAdminSettingsRole {
+    return _myRole == 'Владелец' ||
+        _myRole == 'Администратор' ||
+        _myRole == 'Менеджер' ||
+        _hasPermission('manage_settings');
+  }
+
+  Future<void> _toggleThemeFromSidebar() async {
+    final nextDark = crmThemeNotifier.value != ThemeMode.dark;
+    crmThemeNotifier.value = nextDark ? ThemeMode.dark : ThemeMode.light;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('is_dark_mode', nextDark);
+  }
+
   Future<void> _initPushNotificationsOnce() async {
     if (kIsWeb || Platform.isWindows || _pushInitialized) return;
     if (_myPhone.isEmpty) return;
@@ -337,20 +352,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
     await revokeEmployeePushAccessSafely(phone);
   }
 
-  Future<void> _signOut() async {
-    if (_isLoggingOut) return;
-    await confirmAndSignOutEmployee(
-      context,
-      currentPhone: _myPhone,
-      onConfirmedBeforeCleanup: () {
-        _isLoggingOut = true;
-        _subscribedToAdminsTopic = false;
-        _cancelAllSubscriptions();
-        unawaited(CrmPushNavigationService.instance.clearSession());
-      },
-    );
-  }
-
   void _openFromSidebar(BuildContext context, bool isDrawer, Widget page) {
     if (isDrawer) Navigator.pop(context);
     Navigator.push(context, MaterialPageRoute(builder: (_) => page));
@@ -362,12 +363,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
     required bool isDrawer,
   }) {
     final c = context.appColors;
+    final bool isAdminSettings = _isAdminSettingsRole;
     return SafeArea(
       child: Column(
         children: [
           Container(
             width: double.infinity,
-            padding: const EdgeInsets.fromLTRB(20, 22, 20, 20),
+            padding: const EdgeInsets.fromLTRB(20, 18, 12, 18),
             decoration: BoxDecoration(
               color: c.surfaceSubtle,
               border: Border(bottom: BorderSide(color: c.border, width: 1)),
@@ -375,13 +377,33 @@ class _DashboardScreenState extends State<DashboardScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const BrandMonogram(height: 24, showWordmark: true),
-                const SizedBox(height: 12),
-                StatusBadge(
-                  label: _myRole,
-                  tone: StatusBadgeTone.inProgress,
-                  compact: true,
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    const Expanded(
+                      child: BrandMonogram(height: 24, showWordmark: true),
+                    ),
+                    IconButton(
+                      tooltip: isDark ? 'Светлая тема' : 'Тёмная тема',
+                      onPressed: _toggleThemeFromSidebar,
+                      icon: Icon(
+                        isDark
+                            ? Icons.light_mode_outlined
+                            : Icons.dark_mode_outlined,
+                        color: isDark ? c.warning : c.accentText,
+                        size: 22,
+                      ),
+                    ),
+                  ],
                 ),
+                if (isAdminSettings) ...[
+                  const SizedBox(height: 10),
+                  StatusBadge(
+                    label: _myRole,
+                    tone: StatusBadgeTone.inProgress,
+                    compact: true,
+                  ),
+                ],
               ],
             ),
           ),
@@ -440,7 +462,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   ),
                 if (_myRole != 'Владелец')
                   ListTile(
-                    leading: Icon(Icons.pie_chart_outline_rounded,
+                    leading: Icon(Icons.bar_chart_outlined,
                         color: c.accentText),
                     title: Text('Мои финансы',
                         style: TextStyle(
@@ -450,6 +472,17 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     onTap: () => _openFromSidebar(
                         context, isDrawer, const MyFinancesScreen()),
                   ),
+                ListTile(
+                  leading: Icon(Icons.help_outline_rounded,
+                      color: c.accentText),
+                  title: Text('Помощь',
+                      style: TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w600,
+                          color: c.textPrimary)),
+                  onTap: () => _openFromSidebar(
+                      context, isDrawer, const AdminNotesScreen()),
+                ),
                 if (_hasPermission('send_push'))
                   ListTile(
                     leading:
@@ -498,13 +531,20 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   ),
                 ],
                 ListTile(
-                  leading:
-                      Icon(Icons.settings_outlined, color: c.textSecondary),
-                  title: Text('Настройки',
-                      style: TextStyle(
-                          fontSize: 14.5,
-                          fontWeight: FontWeight.w600,
-                          color: c.textPrimary)),
+                  leading: Icon(
+                    isAdminSettings
+                        ? Icons.settings_outlined
+                        : Icons.person_outline_rounded,
+                    color: c.textSecondary,
+                  ),
+                  title: Text(
+                    isAdminSettings ? 'Настройки' : 'Информация о профиле',
+                    style: TextStyle(
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w600,
+                      color: c.textPrimary,
+                    ),
+                  ),
                   onTap: () => _openFromSidebar(
                       context, isDrawer, const SettingsScreen()),
                 ),
@@ -528,22 +568,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   context, isDrawer, const DatabaseCleanupScreen()),
             ),
           ],
-          Divider(height: 1, color: c.border),
-          ListTile(
-            leading: Icon(Icons.logout_rounded, color: c.danger),
-            title: Text(
-              'Выйти из аккаунта',
-              style: TextStyle(
-                color: c.danger,
-                fontSize: 14.5,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            onTap: () {
-              if (isDrawer) Navigator.of(context).pop();
-              _signOut();
-            },
-          ),
           const SizedBox(height: 6),
         ],
       ),
@@ -1234,9 +1258,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
             (d.data() as Map<String, dynamic>)['has_unread_update'] == true)
         .length;
 
-    final inProgressOrders = visibleOrders
-        .where((d) => (d.data() as Map<String, dynamic>)['status'] == 'in_progress')
-        .toList();
+    final inProgressOrders = visibleOrders.where((d) {
+      final s = (d.data() as Map<String, dynamic>)['status'];
+      return s == 'in_progress' || s == 'В доставке' || s == 'Выполняется';
+    }).toList();
     final inProgressUnread = inProgressOrders
         .where((d) =>
             (d.data() as Map<String, dynamic>)['has_unread_update'] == true)
@@ -1301,15 +1326,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
     final int urgentTasks = dueOrderReminders.length + dueTaskReminders.length;
 
-    // Активные заказы с назначенными мастерами (для точной видимости клиентских чатов, 0 индексов)
+    // Активные заказы с назначенными мастерами (для точной фильтрации клиентских чатов, 0 индексов).
+    // Кнопка «Чат с клиентами» отображается стабильно для каждого одобренного сотрудника
+    // (не исчезает при временном отсутствии активных заказов или гонке загрузки стримов),
+    // а внутри списка и бейджа непрочитанных действует строгий фильтр canEmployeeSeeClientChat.
     final Map<String, Set<String>> activeMastersByClient =
         buildActiveClientMastersMap(_ordersDocs);
-    final bool canOpenClientChats = _myRole == 'Владелец' ||
-        _hasPermission('manage_clients') ||
-        hasAssignedActiveOrderForEmployee(
-          employeePhone: _myPhone,
-          activeMastersByClient: activeMastersByClient,
-        );
+    final bool canOpenClientChats = _myPhone.isNotEmpty;
 
     // Непрочитанные чаты из единой подписки _chatRoomDocs
     int unreadClientChats = 0;

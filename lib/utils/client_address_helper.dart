@@ -421,45 +421,67 @@ class ClientAddressRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.appColors;
-    final content = Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-      decoration: BoxDecoration(
-        color: selected ? c.accent.withOpacity(0.08) : c.surfaceSubtle,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(
-          color: selected ? c.accent : c.border,
-          width: selected ? 1.4 : 1.0,
-        ),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          if (leading != null) ...[
-            leading!,
-            const SizedBox(width: 8),
-          ],
-          Expanded(
-            child: Text(
-              item.displayText,
-              softWrap: true,
-              style: TextStyle(
-                fontSize: 13.5,
-                fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
-                color: c.textPrimary,
-                height: 1.3,
-              ),
+    final content = LayoutBuilder(
+      builder: (context, constraints) {
+        final bool stackMapBelow =
+            item.hasMapPoint && constraints.maxWidth < 460;
+        return Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+          decoration: BoxDecoration(
+            color: selected ? c.accent.withOpacity(0.08) : c.surfaceSubtle,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: selected ? c.accent : c.border,
+              width: selected ? 1.4 : 1.0,
             ),
           ),
-          if (item.hasMapPoint) ...[
-            const SizedBox(width: 8),
-            FindOnMapButton(mapUrl: item.effectiveMapUrl),
-          ],
-          if (trailing != null) ...[
-            const SizedBox(width: 2),
-            trailing!,
-          ],
-        ],
-      ),
+          child: Row(
+            crossAxisAlignment: stackMapBelow
+                ? CrossAxisAlignment.start
+                : CrossAxisAlignment.center,
+            children: [
+              if (leading != null) ...[
+                Padding(
+                  padding: EdgeInsets.only(top: stackMapBelow ? 2 : 0),
+                  child: leading!,
+                ),
+                const SizedBox(width: 8),
+              ],
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      item.displayText,
+                      softWrap: true,
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight:
+                            selected ? FontWeight.w700 : FontWeight.w600,
+                        color: c.textPrimary,
+                        height: 1.3,
+                      ),
+                    ),
+                    if (stackMapBelow) ...[
+                      const SizedBox(height: 6),
+                      FindOnMapButton(mapUrl: item.effectiveMapUrl),
+                    ],
+                  ],
+                ),
+              ),
+              if (item.hasMapPoint && !stackMapBelow) ...[
+                const SizedBox(width: 8),
+                FindOnMapButton(mapUrl: item.effectiveMapUrl),
+              ],
+              if (trailing != null) ...[
+                const SizedBox(width: 2),
+                trailing!,
+              ],
+            ],
+          ),
+        );
+      },
     );
 
     if (onTap == null) return content;

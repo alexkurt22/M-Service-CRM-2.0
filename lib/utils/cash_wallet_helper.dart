@@ -1,5 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'debt_helper.dart';
+import 'loyalty_helper.dart';
 import 'phone_helper.dart';
 
 /// Единая нормализация ключа телефона мастера в `settings/cash_wallets`
@@ -4602,4 +4603,108 @@ Future<bool> paySafeMonthlyBill({
     await syncSafeMonthlyBills(db: db);
   }
   return becameFullyPaid;
+}
+
+/// Транзакционно сохраняет разбор заказа (`orders/{orderId}`) и при `clientBonusToAward > 0`
+/// начисляет бонусы на баланс клиента (`clients/{phone}.bonus_points` + `bonus_history`),
+/// фиксируя суммарно начисленные бонусы в `client_bonus_awarded` на документе заказа.
+/// 0 новых составных индексов Firestore.
+Future<int> saveOrderReviewWithClientBonus({
+  required FirebaseFirestore db,
+  required String orderId,
+  required Map<String, dynamic> orderUpdatePayload,
+  required String orderLabel,
+  String rawClientPhone = '',
+  String clientName = '',
+  int clientBonusToAward = 0,
+  String awardedBy = '',
+}) async {
+  final orderRef = db.collection('orders').doc(orderId);
+  final int safeBonus = clientBonusToAward > 0 ? clientBonusToAward : 0;
+
+  DocumentReference<Map<String, dynamic>>? clientRef;
+  String resolvedPhone = '';
+
+  if (safeBonus > 0 && rawClientPhone.trim().isNotEmpty) {
+    final cleanRaw = rawClientPhone.trim();
+    resolvedPhone = normalizeTmPhone(cleanRaw) ?? cleanRaw;
+
+    final directRef = db.collection('clients').doc(resolvedPhone);
+    final directSnap = await directRef.get();
+    if (directSnap.exists) {
+      clientRef = directRef;
+    } else if (cleanRaw != resolvedPhone) {
+      final rawRef = db.collection('clients').doc(cleanRaw);
+      final rawSnap = await rawRef.get();
+      if (rawSnap.exists) {
+        clientRef = rawRef;
+      }
+    }
+
+    if (clientRef == null) {
+      final q = await db
+          .collection('clients')
+          .where('phone', isEqualTo: resolvedPhone)
+          .limit(1)
+          .get();
+      if (q.docs.isNotEmpty) {
+        clientRef = q.docs.first.reference;
+      } else {
+        clientRef = directRef;
+      }
+    }
+  }
+
+  int actuallyAwarded = 0;
+
+  await db.runTransaction((tx) async {
+    // 1. Все чтения строго ДО записей
+    final orderSnap = await tx.get(orderRef);
+    DocumentSnapshot<Map<String, dynamic>>? clientSnap;
+    if (safeBonus > 0 && clientRef != null) {
+      clientSnap = await tx.get(clientRef);
+    }
+
+    final Map<String, dynamic> payload =
+        Map<String, dynamic>.from(orderUpdatePayload);
+
+    if (safeBonus > 0 && clientRef != null) {
+      final int prevOrderBonus =
+          ((orderSnap.data()?['client_bonus_awarded'] ?? 0) as num?)?.toInt() ??
+              0;
+      final int currentClientBonuses = getClientBonuses(clientSnap?.data());
+
+      payload['client_bonus_awarded'] = prevOrderBonus + safeBonus;
+      payload['client_bonus_awarded_at'] = FieldValue.serverTimestamp();
+      if (awardedBy.trim().isNotEmpty) {
+        payload['client_bonus_awarded_by'] = awardedBy.trim();
+      }
+
+      final bool clientExists = clientSnap != null && clientSnap.exists;
+      final Map<String, dynamic> clientPayload = {
+        'bonus_points': currentClientBonuses + safeBonus,
+        'updated_at': FieldValue.serverTimestamp(),
+        if (!clientExists && resolvedPhone.isNotEmpty) 'phone': resolvedPhone,
+        if (!clientExists && clientName.trim().isNotEmpty)
+          'name': clientName.trim(),
+        if (!clientExists) 'is_offline': true,
+      };
+      tx.set(clientRef, clientPayload, SetOptions(merge: true));
+
+      final histRef = clientRef.collection('bonus_history').doc();
+      tx.set(histRef, {
+        'amount': safeBonus,
+        'type': 'order_bonus',
+        'order_id': orderId,
+        'description': 'Бонус за заказ $orderLabel',
+        'created_at': FieldValue.serverTimestamp(),
+      });
+
+      actuallyAwarded = safeBonus;
+    }
+
+    tx.update(orderRef, payload);
+  });
+
+  return actuallyAwarded;
 }
