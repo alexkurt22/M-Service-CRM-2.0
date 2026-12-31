@@ -74,6 +74,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
   // Списание бонусов при закрытии обычного заказа в CRM
   bool _useClientBonuses = false;
   int _crmBonusesToUse = 0;
+  bool _bonusSliderTouched = false;
+  bool _didAutoEnableRequestedBonuses = false;
   bool _didPrefillStoreClosing = false;
 
   // Гибкая электронная гарантия (0 = «Стартовая» по умолчанию)
@@ -103,6 +105,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
   Stream<QuerySnapshot>? _clientOtherOrdersStream;
 
   final TextEditingController _jobDetailsCtrl = TextEditingController();
+  final TextEditingController _serviceTotalCtrl = TextEditingController();
   final TextEditingController _paidCtrl = TextEditingController();
   final TextEditingController _debtCtrl = TextEditingController();
   final TextEditingController _costPriceCtrl = TextEditingController();
@@ -166,6 +169,16 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
       _orderPrepaidBonuses > 0 &&
       _orderData['bonuses_refunded'] != true &&
       _orderData['bonuses_transferred'] != true;
+
+  bool get _isBonusRequestedByClient =>
+      !_isStoreOrder && _orderData['use_bonuses_requested'] == true;
+
+  bool get _canUseServiceBonuses =>
+      !_isStoreOrder &&
+      !_hasPrepaidBonuses &&
+      (!_isClientOffline || _isBonusRequestedByClient) &&
+      _clientBonuses > 0 &&
+      _maxDiscountPercent > 0;
 
   double get _orderTotalPrice => parseOrderAmount(_orderData['total_price'] ??
       _orderData['subtotal'] ??
@@ -2182,6 +2195,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     _internalNotesCtrl.dispose();
     _reminderNoteCtrl.dispose();
     _jobDetailsCtrl.dispose();
+    _serviceTotalCtrl.dispose();
     _paidCtrl.dispose();
     _debtCtrl.dispose();
     _costPriceCtrl.dispose();
@@ -3074,33 +3088,102 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     }
   }
 
-  int _calcCrmMaxAllowedBonuses(double cashPlusDebt) {
-    if (_isClientOffline ||
-        _hasPrepaidBonuses ||
-        _clientBonuses <= 0 ||
-        _maxDiscountPercent <= 0) {
+  int _calcCrmMaxAllowedByTotal(double totalOrderSum) {
+    if (!_canUseServiceBonuses || totalOrderSum <= 0) {
       return 0;
     }
-    if (_maxDiscountPercent >= 100) {
-      return _clientBonuses;
-    }
-    if (cashPlusDebt <= 0) return 0;
-    final byPercent =
-        ((cashPlusDebt * _maxDiscountPercent) / (100.0 - _maxDiscountPercent))
-            .floor();
+    final int byPercent =
+        ((totalOrderSum * _maxDiscountPercent) / 100.0).floor();
     return math.min(_clientBonuses, math.max(0, byPercent));
   }
 
-  void _setCrmBonuses(int value, int maxAllowed) {
+  void _syncBonusModePaymentFields({bool autoSetMaxIfUntouched = false}) {
+    final double total = roundCashAmount(
+      math.max(0.0, parseOrderAmount(_serviceTotalCtrl.text)),
+    );
+    final int maxAllowed = _calcCrmMaxAllowedByTotal(total);
+    int applied = _crmBonusesToUse;
+    if (autoSetMaxIfUntouched && !_bonusSliderTouched) {
+      applied = maxAllowed;
+    }
+    applied = applied.clamp(0, maxAllowed);
+    _crmBonusesToUse = applied;
+    final String bStr = applied.toString();
+    if (_crmBonusesCtrl.text != bStr) {
+      _crmBonusesCtrl.text = bStr;
+      _crmBonusesCtrl.selection = TextSelection.fromPosition(
+        TextPosition(offset: _crmBonusesCtrl.text.length),
+      );
+    }
+    final double cashDue = roundCashAmount(math.max(0.0, total - applied));
+    double manualDebt =
+        roundCashAmount(math.max(0.0, parseOrderAmount(_debtCtrl.text)));
+    if (manualDebt > cashDue) {
+      manualDebt = cashDue;
+      final String dStr =
+          manualDebt > 0.009 ? formatOrderAmount(manualDebt) : '';
+      if (_debtCtrl.text != dStr) {
+        _debtCtrl.text = dStr;
+        _debtCtrl.selection = TextSelection.fromPosition(
+          TextPosition(offset: _debtCtrl.text.length),
+        );
+      }
+    }
+    final double paidCash =
+        roundCashAmount(math.max(0.0, cashDue - manualDebt));
+    final String pStr = total > 0 ? formatOrderAmount(paidCash) : '';
+    if (_paidCtrl.text != pStr) {
+      _paidCtrl.text = pStr;
+      _paidCtrl.selection = TextSelection.fromPosition(
+        TextPosition(offset: _paidCtrl.text.length),
+      );
+    }
+  }
+
+  void _setCrmBonuses(int value, int maxAllowed, {bool userTouched = true}) {
     final clamped = value.clamp(0, maxAllowed);
     setState(() {
+      if (userTouched) _bonusSliderTouched = true;
       _crmBonusesToUse = clamped;
-      final s = clamped.toString();
-      if (_crmBonusesCtrl.text != s) {
-        _crmBonusesCtrl.text = s;
-        _crmBonusesCtrl.selection = TextSelection.fromPosition(
-          TextPosition(offset: _crmBonusesCtrl.text.length),
-        );
+      _syncBonusModePaymentFields();
+    });
+  }
+
+  Future<void> _refreshBonusClosingContext() async {
+    await Future.wait([
+      _fetchFreshClientSavedAddresses(),
+      _loadLoyaltySettings(),
+    ]);
+    if (!mounted) return;
+    setState(() {
+      if (_isTimely &&
+          _isBonusRequestedByClient &&
+          _canUseServiceBonuses &&
+          !_didAutoEnableRequestedBonuses) {
+        _didAutoEnableRequestedBonuses = true;
+        _useClientBonuses = true;
+        _bonusSliderTouched = false;
+        if (_serviceTotalCtrl.text.trim().isEmpty) {
+          final double initialTotal = roundCashAmount(
+            parseOrderAmount(_paidCtrl.text) + parseOrderAmount(_debtCtrl.text),
+          );
+          final double agreedPrice = _orderTotalPrice;
+          final double seed = initialTotal > 0
+              ? initialTotal
+              : (agreedPrice > 0 ? agreedPrice : 0.0);
+          if (seed > 0) {
+            _serviceTotalCtrl.text = formatOrderAmount(seed);
+          }
+        }
+        _syncBonusModePaymentFields(autoSetMaxIfUntouched: true);
+      } else if (_useClientBonuses) {
+        if (!_canUseServiceBonuses) {
+          _useClientBonuses = false;
+          _crmBonusesToUse = 0;
+          _crmBonusesCtrl.clear();
+        } else {
+          _syncBonusModePaymentFields(autoSetMaxIfUntouched: true);
+        }
       }
     });
   }
@@ -3110,6 +3193,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     required bool isDelayed,
     required bool isCanceled,
     String? jobDetails,
+    String? serviceTotalStr,
     String? paidStr,
     String? debtStr,
     int refillsAdded = 0,
@@ -3138,12 +3222,17 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
     }
 
     setState(() => _isLoading = true);
+    int? refreshedBalanceOnMismatch;
+    int? refreshedMaxPercentOnMismatch;
     try {
       final db = FirebaseFirestore.instance;
       final orderRef = db.collection('orders').doc(widget.orderId);
       final counterRef = db.collection('settings').doc('counters');
+      final loyaltyRef = db.collection('settings').doc('loyalty');
       final walletsRef = cashWalletsDocRef(db);
-      final phone = (_orderData['phone'] ?? '').toString().trim();
+      final rawPhone = (_orderData['phone'] ?? '').toString().trim();
+      final phone =
+          rawPhone.isNotEmpty ? (normalizeTmPhone(rawPhone) ?? rawPhone) : '';
       final DocumentReference? clientRef =
           phone.isNotEmpty ? db.collection('clients').doc(phone) : null;
       final int existingOrdersCount =
@@ -3190,6 +3279,13 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
             existingBonusesUsed > 0 && !alreadyRefundedOrTransferred;
         final bool transferStoreBonuses =
             _isStoreOrder && isDelayed && orderHasPrepaid;
+
+        final bool needLoyaltyRead =
+            !isCanceled && isTimely && !orderHasPrepaid && crmBonusesRequested > 0;
+        DocumentSnapshot<Map<String, dynamic>>? loyaltySnap;
+        if (needLoyaltyRead) {
+          loyaltySnap = await tx.get(loyaltyRef);
+        }
 
         final bool needClientRead = clientRef != null &&
             ((isCanceled && orderHasPrepaid) ||
@@ -3254,9 +3350,14 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
         }
 
         if (isTimely) {
-          // Новая математика закрытия без автоматического долга:
-          // paid_cash + manual_debt = cash_due; total_price = paid_cash + bonuses_used + manual_debt.
-          final double paidCash = (paidStr == null || paidStr.trim().isEmpty)
+          // Раздельный расчёт «Общая сумма / Бонусами / К оплате деньгами (касса + долг)».
+          final double explicitServiceTotal =
+              (serviceTotalStr == null || serviceTotalStr.trim().isEmpty)
+                  ? 0.0
+                  : roundCashAmount(
+                      math.max(0.0, parseOrderAmount(serviceTotalStr)),
+                    );
+          double paidCash = (paidStr == null || paidStr.trim().isEmpty)
               ? 0.0
               : roundCashAmount(math.max(0.0, parseOrderAmount(paidStr)));
           double manualDebt = (debtStr == null || debtStr.trim().isEmpty)
@@ -3265,44 +3366,76 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
           if (manualDebt < 0.01) manualDebt = 0.0;
 
           int bonusesUsed;
+          double cashDue;
+          double totalPrice;
+
           if (orderHasPrepaid) {
             // Бонусы уже были списаны ранее (в корзине магазина) — повторно НЕ списываем!
             bonusesUsed = transferStoreBonuses ? 0 : existingBonusesUsed;
+            cashDue = roundCashAmount(paidCash + manualDebt);
+            totalPrice = roundCashAmount(paidCash + bonusesUsed + manualDebt);
+          } else if (crmBonusesRequested > 0 && clientRef != null) {
+            final int freshBalance = getClientBonuses(clientData);
+            final int freshMaxPercent = ((loyaltySnap
+                        ?.data()?['max_discount_percent'] ??
+                    _maxDiscountPercent) as num)
+                .toInt()
+                .clamp(0, 100);
+            final double expectedTotal = explicitServiceTotal > 0
+                ? explicitServiceTotal
+                : roundCashAmount(paidCash + manualDebt + crmBonusesRequested);
+            final int maxByPercent = freshMaxPercent > 0
+                ? ((expectedTotal * freshMaxPercent) / 100.0).floor()
+                : 0;
+            final int maxAllowedTx =
+                math.min(freshBalance, math.max(0, maxByPercent));
+
+            // Жёсткая транзакционная защита: баланс клиента НИКОГДА не уходит в минус,
+            // а при одновременной трате бонусов в другом заказе расчёт безопасно обновляется.
+            if (crmBonusesRequested > maxAllowedTx) {
+              refreshedBalanceOnMismatch = freshBalance;
+              refreshedMaxPercentOnMismatch = freshMaxPercent;
+              throw Exception(
+                'Доступный лимит бонусов клиента изменился (доступно $maxAllowedTx TMT при балансе $freshBalance TMT). Проверьте расчёт и повторите закрытие.',
+              );
+            }
+
+            bonusesUsed = crmBonusesRequested;
+            if (bonusesUsed > 0) {
+              final int nextBalance = math.max(0, freshBalance - bonusesUsed);
+              tx.set(
+                clientRef,
+                {'bonus_points': nextBalance},
+                SetOptions(merge: true),
+              );
+              final histRef = clientRef.collection('bonus_history').doc();
+              tx.set(histRef, {
+                'type': 'spend',
+                'amount': -bonusesUsed,
+                'order_id': widget.orderId,
+                'description': 'Оплата заказа бонусами',
+                'created_at': FieldValue.serverTimestamp(),
+              });
+            }
+
+            // Строго: в кассу и долг идёт ТОЛЬКО денежный остаток (total - bonusUsed)
+            totalPrice = expectedTotal;
+            cashDue = roundCashAmount(math.max(0.0, totalPrice - bonusesUsed));
+            if (manualDebt > cashDue) manualDebt = cashDue;
+            paidCash = roundCashAmount(math.max(0.0, cashDue - manualDebt));
           } else {
             bonusesUsed = 0;
-            if (crmBonusesRequested > 0 &&
-                clientRef != null &&
-                _maxDiscountPercent > 0) {
-              final int freshBalance = getClientBonuses(clientData);
-              final double cashPlusDebt = roundCashAmount(paidCash + manualDebt);
-              final int maxByPercent = _maxDiscountPercent >= 100
-                  ? freshBalance
-                  : ((cashPlusDebt * _maxDiscountPercent) /
-                          (100.0 - _maxDiscountPercent))
-                      .floor();
-              bonusesUsed = math.min(
-                crmBonusesRequested,
-                math.min(freshBalance, math.max(0, maxByPercent)),
-              );
-              if (bonusesUsed > 0) {
-                tx.set(
-                  clientRef,
-                  {'bonus_points': freshBalance - bonusesUsed},
-                  SetOptions(merge: true),
-                );
-                final histRef = clientRef.collection('bonus_history').doc();
-                tx.set(histRef, {
-                  'amount': -bonusesUsed,
-                  'description': 'Оплата заказа бонусами',
-                  'created_at': FieldValue.serverTimestamp(),
-                });
-              }
+            if (explicitServiceTotal > 0) {
+              totalPrice = explicitServiceTotal;
+              cashDue = totalPrice;
+              if (manualDebt > cashDue) manualDebt = cashDue;
+              paidCash = roundCashAmount(math.max(0.0, cashDue - manualDebt));
+            } else {
+              cashDue = roundCashAmount(paidCash + manualDebt);
+              totalPrice = cashDue;
             }
           }
 
-          final double cashDue = roundCashAmount(paidCash + manualDebt);
-          final double totalPrice =
-              roundCashAmount(paidCash + bonusesUsed + manualDebt);
           final bool hasDebt = manualDebt > 0.009;
 
           final String cleanedJobDetails =
@@ -3588,6 +3721,10 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                 'category': _orderData['category'],
               if (_orderData['payment_method'] != null)
                 'payment_method': _orderData['payment_method'],
+              if (_orderData['use_bonuses_requested'] == true)
+                'use_bonuses_requested': true,
+              if (_orderData['max_bonus_percent'] != null)
+                'max_bonus_percent': _orderData['max_bonus_percent'],
               'status': 'new',
               'created_at': FieldValue.serverTimestamp(),
               'problem': nextProblem,
@@ -3631,8 +3768,31 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
       }
     } catch (e) {
       if (mounted) {
+        if (refreshedBalanceOnMismatch != null ||
+            refreshedMaxPercentOnMismatch != null) {
+          setState(() {
+            if (refreshedBalanceOnMismatch != null) {
+              _clientBonuses = refreshedBalanceOnMismatch!;
+            }
+            if (refreshedMaxPercentOnMismatch != null) {
+              _maxDiscountPercent = refreshedMaxPercentOnMismatch!;
+            }
+            if (!_canUseServiceBonuses) {
+              _useClientBonuses = false;
+              _crmBonusesToUse = 0;
+              _crmBonusesCtrl.clear();
+            } else {
+              _syncBonusModePaymentFields();
+            }
+          });
+        }
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Ошибка: $e'), backgroundColor: Colors.red),
+          SnackBar(
+            content: Text(
+              'Ошибка: ${e.toString().replaceFirst('Exception: ', '')}',
+            ),
+            backgroundColor: Colors.red,
+          ),
         );
       }
     } finally {
@@ -5644,7 +5804,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                         ),
                                         child: Text(
                                           bUsed > 0
-                                              ? 'Итого: ${formatOrderAmount(_orderTotalPrice)} TMT  •  Деньгами: ${formatOrderAmount(paidCashVal)} TMT ($payMethod)  •  Бонусами: $bUsed'
+                                              ? 'Итого: ${formatOrderAmount(_orderTotalPrice)} TMT  •  Деньгами: ${formatOrderAmount(paidCashVal)} TMT ($payMethod)  •  Бонусами: $bUsed TMT'
                                               : 'Оплачено: ${formatOrderAmount(paidCashVal)} TMT ($payMethod)',
                                           style: TextStyle(
                                             fontSize: 12,
@@ -5801,6 +5961,47 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                               ),
                             ],
                           ),
+                          if (_isBonusRequestedByClient) ...[
+                            const SizedBox(height: 10),
+                            Container(
+                              width: double.infinity,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 8,
+                              ),
+                              decoration: BoxDecoration(
+                                color: context.appColors.warning
+                                    .withOpacity(0.14),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: context.appColors.warning
+                                      .withOpacity(0.55),
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    Icons.stars_rounded,
+                                    size: 18,
+                                    color: context.appColors.warning,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      _clientBonuses > 0
+                                          ? 'Клиент хочет списать бонусы (баланс: $_clientBonuses TMT, лимит до $_maxDiscountPercent%)'
+                                          : 'Клиент отметил списание бонусов (текущий баланс: 0 TMT)',
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: context.appColors.warning,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
                           const SizedBox(height: 16),
                           CheckboxListTile(
                             contentPadding: EdgeInsets.zero,
@@ -5834,7 +6035,31 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                           _didPrefillStoreClosing = true;
                                         }
                                       }
+                                      if (checked &&
+                                          _isBonusRequestedByClient &&
+                                          _canUseServiceBonuses &&
+                                          !_didAutoEnableRequestedBonuses) {
+                                        _didAutoEnableRequestedBonuses = true;
+                                        _useClientBonuses = true;
+                                        _bonusSliderTouched = false;
+                                        if (_serviceTotalCtrl.text
+                                            .trim()
+                                            .isEmpty) {
+                                          final double agreed =
+                                              _orderTotalPrice;
+                                          if (agreed > 0) {
+                                            _serviceTotalCtrl.text =
+                                                formatOrderAmount(agreed);
+                                          }
+                                        }
+                                        _syncBonusModePaymentFields(
+                                          autoSetMaxIfUntouched: true,
+                                        );
+                                      }
                                     });
+                                    if (checked && !_isStoreOrder) {
+                                      _refreshBonusClosingContext();
+                                    }
                                   },
                           ),
                           if (_isTimely)
@@ -6131,21 +6356,51 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                         ),
                                       ),
                                     ),
+                                  if (_useClientBonuses && _canUseServiceBonuses) ...[
+                                    TextField(
+                                      controller: _serviceTotalCtrl,
+                                      onChanged: (_) {
+                                        setState(() {
+                                          _syncBonusModePaymentFields(
+                                            autoSetMaxIfUntouched: true,
+                                          );
+                                        });
+                                      },
+                                      style: TextStyle(
+                                        color: context.appColors.textPrimary,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                      keyboardType:
+                                          const TextInputType.numberWithOptions(
+                                        decimal: true,
+                                      ),
+                                      decoration: InputDecoration(
+                                        labelText:
+                                            'Итоговая сумма заказа (TMT)',
+                                        labelStyle: TextStyle(
+                                          color:
+                                              context.appColors.textSecondary,
+                                        ),
+                                        prefixIcon: Icon(
+                                          Icons.receipt_long_rounded,
+                                          color: context.appColors.accentText,
+                                        ),
+                                        helperText:
+                                            'Полная стоимость услуги до вычета бонусов',
+                                        helperStyle: TextStyle(
+                                          color: isDark
+                                              ? Colors.white38
+                                              : context.appColors.textSecondary,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 10),
+                                  ],
                                   TextField(
                                     controller: _paidCtrl,
+                                    readOnly: _useClientBonuses &&
+                                        _canUseServiceBonuses,
                                     onChanged: (_) {
-                                      if (_useClientBonuses) {
-                                        final double curCashPlusDebt =
-                                            parseOrderAmount(_paidCtrl.text) +
-                                                parseOrderAmount(_debtCtrl.text);
-                                        final int maxA =
-                                            _calcCrmMaxAllowedBonuses(
-                                                curCashPlusDebt);
-                                        if (_crmBonusesToUse > maxA) {
-                                          _setCrmBonuses(maxA, maxA);
-                                          return;
-                                        }
-                                      }
                                       setState(() {});
                                     },
                                     style: TextStyle(
@@ -6165,10 +6420,13 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                         Icons.account_balance_wallet,
                                         color: context.appColors.success,
                                       ),
-                                      helperText: _hasPrepaidBonuses &&
-                                              _orderCashDue < 0.009
-                                          ? 'Заказ оплачен бонусами — можно оставить 0 TMT'
-                                          : 'Может быть 0 (если оплатят позже или бесплатная заправка)',
+                                      helperText: (_useClientBonuses &&
+                                              _canUseServiceBonuses)
+                                          ? 'Рассчитывается автоматически: Общая сумма − Бонусы − Долг'
+                                          : (_hasPrepaidBonuses &&
+                                                  _orderCashDue < 0.009
+                                              ? 'Заказ оплачен бонусами — можно оставить 0 TMT'
+                                              : 'Может быть 0 (если оплатят позже или бесплатная заправка)'),
                                       helperMaxLines: 2,
                                       helperStyle: TextStyle(
                                         color: isDark
@@ -6181,19 +6439,12 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                   TextField(
                                     controller: _debtCtrl,
                                     onChanged: (_) {
-                                      if (_useClientBonuses) {
-                                        final double curCashPlusDebt =
-                                            parseOrderAmount(_paidCtrl.text) +
-                                                parseOrderAmount(_debtCtrl.text);
-                                        final int maxA =
-                                            _calcCrmMaxAllowedBonuses(
-                                                curCashPlusDebt);
-                                        if (_crmBonusesToUse > maxA) {
-                                          _setCrmBonuses(maxA, maxA);
-                                          return;
+                                      setState(() {
+                                        if (_useClientBonuses &&
+                                            _canUseServiceBonuses) {
+                                          _syncBonusModePaymentFields();
                                         }
-                                      }
-                                      setState(() {});
+                                      });
                                     },
                                     style: TextStyle(
                                       color: context.appColors.textPrimary,
@@ -6212,8 +6463,10 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                         Icons.money_off_csred_outlined,
                                         color: context.appColors.danger,
                                       ),
-                                      helperText:
-                                          'Оставьте пустым, если долга нет. Заполняется вручную.',
+                                      helperText: (_useClientBonuses &&
+                                              _canUseServiceBonuses)
+                                          ? 'Считается строго от денежного остатка (Общая сумма − Бонусы)'
+                                          : 'Оставьте пустым, если долга нет. Заполняется вручную.',
                                       helperMaxLines: 2,
                                       helperStyle: TextStyle(
                                         color: isDark
@@ -6291,44 +6544,64 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                     ),
                                   ],
 
-                                  // СПИСАНИЕ БОНУСОВ КЛИЕНТА ПРИ ЗАКРЫТИИ ОБЫЧНОГО ЗАКАЗА
-                                  if (!_hasPrepaidBonuses &&
-                                      !_isClientOffline &&
-                                      _clientBonuses > 0 &&
-                                      _maxDiscountPercent > 0)
+                                  // СПИСАНИЕ БОНУСОВ КЛИЕНТА ПРИ ЗАКРЫТИИ УСЛУГИ (ПОЛЗУНОК + РАСЧЁТ В РЕАЛЬНОМ ВРЕМЕНИ)
+                                  if (_canUseServiceBonuses)
                                     Builder(
                                       builder: (_) {
-                                        final double enteredPaid =
-                                            parseOrderAmount(_paidCtrl.text);
-                                        final double enteredDebt =
-                                            parseOrderAmount(_debtCtrl.text);
+                                        final double totalSum = roundCashAmount(
+                                          math.max(
+                                            0.0,
+                                            parseOrderAmount(
+                                              _serviceTotalCtrl.text,
+                                            ),
+                                          ),
+                                        );
                                         final int maxAllowed =
-                                            _calcCrmMaxAllowedBonuses(
-                                                enteredPaid + enteredDebt);
+                                            _calcCrmMaxAllowedByTotal(totalSum);
                                         final int appliedBonuses =
                                             _useClientBonuses
                                                 ? _crmBonusesToUse.clamp(
-                                                    0, maxAllowed)
+                                                    0,
+                                                    maxAllowed,
+                                                  )
                                                 : 0;
-                                        final double totalSumPreview =
-                                            roundCashAmount(enteredPaid +
-                                                enteredDebt +
-                                                appliedBonuses);
+                                        final double cashDuePreview =
+                                            roundCashAmount(
+                                          math.max(
+                                            0.0,
+                                            totalSum - appliedBonuses,
+                                          ),
+                                        );
+                                        final double enteredDebt =
+                                            roundCashAmount(
+                                          math.max(
+                                            0.0,
+                                            parseOrderAmount(_debtCtrl.text),
+                                          ),
+                                        );
 
                                         return Container(
                                           margin:
                                               const EdgeInsets.only(top: 10),
-                                          padding: const EdgeInsets.all(10),
+                                          padding: const EdgeInsets.all(12),
                                           decoration: BoxDecoration(
                                             color: isDark
-                                                ? context.appColors.surfaceSubtle
+                                                ? context
+                                                    .appColors.surfaceSubtle
                                                 : context.appColors.warning
-                                                    .withOpacity(0.12),
+                                                    .withOpacity(0.11),
                                             borderRadius:
                                                 BorderRadius.circular(12),
                                             border: Border.all(
                                               color: context.appColors.warning
-                                                  .withOpacity(0.45),
+                                                  .withOpacity(
+                                                _isBonusRequestedByClient
+                                                    ? 0.7
+                                                    : 0.45,
+                                              ),
+                                              width: _isBonusRequestedByClient
+                                                  ? 1.4
+                                                  : 1.0,
                                             ),
                                           ),
                                           child: Column(
@@ -6344,18 +6617,23 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                                       context.appColors.warning,
                                                 ),
                                                 title: Text(
-                                                  'Списать бонусы клиента',
+                                                  _isBonusRequestedByClient
+                                                      ? 'Клиент хочет списать бонусы'
+                                                      : 'Списать бонусы клиента',
                                                   style: TextStyle(
                                                     fontWeight: FontWeight.bold,
-                                                    fontSize: 13,
+                                                    fontSize: 13.5,
                                                     color: context
                                                         .appColors.textPrimary,
                                                   ),
                                                 ),
                                                 subtitle: Text(
-                                                  'Баланс: $_clientBonuses бонусов • Лимит до $_maxDiscountPercent%',
-                                                  style: const TextStyle(
-                                                      fontSize: 11),
+                                                  'Баланс: $_clientBonuses TMT • Лимит до $_maxDiscountPercent%',
+                                                  style: TextStyle(
+                                                    fontSize: 11.5,
+                                                    color: context
+                                                        .appColors.textSecondary,
+                                                  ),
                                                 ),
                                                 activeColor:
                                                     context.appColors.warning,
@@ -6364,29 +6642,88 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                                   setState(() {
                                                     _useClientBonuses = val;
                                                     if (val) {
-                                                      _crmBonusesToUse =
-                                                          maxAllowed;
-                                                      _crmBonusesCtrl.text =
-                                                          maxAllowed.toString();
+                                                      _bonusSliderTouched =
+                                                          false;
+                                                      if (_serviceTotalCtrl.text
+                                                          .trim()
+                                                          .isEmpty) {
+                                                        final double prevTotal =
+                                                            roundCashAmount(
+                                                          parseOrderAmount(
+                                                                _paidCtrl.text,
+                                                              ) +
+                                                              parseOrderAmount(
+                                                                _debtCtrl.text,
+                                                              ),
+                                                        );
+                                                        final double seed =
+                                                            prevTotal > 0
+                                                                ? prevTotal
+                                                                : _orderTotalPrice;
+                                                        if (seed > 0) {
+                                                          _serviceTotalCtrl
+                                                                  .text =
+                                                              formatOrderAmount(
+                                                            seed,
+                                                          );
+                                                        }
+                                                      }
+                                                      _syncBonusModePaymentFields(
+                                                        autoSetMaxIfUntouched:
+                                                            true,
+                                                      );
                                                     } else {
+                                                      final double restored =
+                                                          roundCashAmount(
+                                                        math.max(
+                                                          0.0,
+                                                          parseOrderAmount(
+                                                                _serviceTotalCtrl
+                                                                    .text,
+                                                              ) -
+                                                              parseOrderAmount(
+                                                                _debtCtrl.text,
+                                                              ),
+                                                        ),
+                                                      );
                                                       _crmBonusesToUse = 0;
                                                       _crmBonusesCtrl.clear();
+                                                      if (restored > 0) {
+                                                        _paidCtrl.text =
+                                                            formatOrderAmount(
+                                                          restored,
+                                                        );
+                                                      }
                                                     }
                                                   });
                                                 },
                                               ),
                                               if (_useClientBonuses) ...[
-                                                if (maxAllowed <= 0)
+                                                if (totalSum <= 0 ||
+                                                    maxAllowed <= 0)
                                                   Text(
-                                                    'Введите сумму оплаты или долга выше, чтобы рассчитать доступные бонусы.',
+                                                    'Введите «Итоговую сумму заказа (TMT)» выше, чтобы рассчитать доступное списание бонусов.',
                                                     style: TextStyle(
-                                                      fontSize: 11,
+                                                      fontSize: 11.5,
                                                       color: context.appColors
                                                           .textSecondary,
                                                     ),
                                                   )
                                                 else ...[
                                                   const SizedBox(height: 6),
+                                                  Slider(
+                                                    value: appliedBonuses
+                                                        .toDouble(),
+                                                    min: 0,
+                                                    max: maxAllowed.toDouble(),
+                                                    activeColor: context
+                                                        .appColors.warning,
+                                                    onChanged: (v) =>
+                                                        _setCrmBonuses(
+                                                      v.round(),
+                                                      maxAllowed,
+                                                    ),
+                                                  ),
                                                   Row(
                                                     children: [
                                                       Expanded(
@@ -6403,31 +6740,25 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                                           onChanged: (raw) {
                                                             final parsed =
                                                                 int.tryParse(
-                                                                        raw) ??
+                                                                      raw,
+                                                                    ) ??
                                                                     0;
-                                                            if (parsed >
-                                                                maxAllowed) {
-                                                              _setCrmBonuses(
-                                                                  maxAllowed,
-                                                                  maxAllowed);
-                                                            } else {
-                                                              setState(() =>
-                                                                  _crmBonusesToUse =
-                                                                      parsed);
-                                                            }
+                                                            _setCrmBonuses(
+                                                              parsed,
+                                                              maxAllowed,
+                                                            );
                                                           },
                                                           style: TextStyle(
                                                             fontWeight:
                                                                 FontWeight.bold,
-                                                            color: isDark
-                                                                ? Colors.white
-                                                                : Colors
-                                                                    .black87,
+                                                            color: context
+                                                                .appColors
+                                                                .textPrimary,
                                                           ),
                                                           decoration:
                                                               InputDecoration(
                                                             labelText:
-                                                                'Бонусов к списанию',
+                                                                'Списать бонусами (TMT)',
                                                             isDense: true,
                                                             suffixText:
                                                                 'макс $maxAllowed',
@@ -6439,8 +6770,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                                         style: ElevatedButton
                                                             .styleFrom(
                                                           backgroundColor:
-                                                              Colors
-                                                                  .orange[700],
+                                                              context.appColors
+                                                                  .warning,
                                                           foregroundColor:
                                                               Colors.white,
                                                           padding:
@@ -6452,10 +6783,11 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                                         ),
                                                         onPressed: () =>
                                                             _setCrmBonuses(
-                                                                maxAllowed,
-                                                                maxAllowed),
+                                                          maxAllowed,
+                                                          maxAllowed,
+                                                        ),
                                                         child: const Text(
-                                                          'Макс',
+                                                          'Максимум',
                                                           style: TextStyle(
                                                             fontWeight:
                                                                 FontWeight.bold,
@@ -6464,30 +6796,160 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                                       ),
                                                     ],
                                                   ),
-                                                  const SizedBox(height: 8),
+                                                  const SizedBox(height: 10),
                                                   Container(
                                                     width: double.infinity,
-                                                    padding: const EdgeInsets
-                                                        .symmetric(
-                                                      horizontal: 10,
-                                                      vertical: 7,
+                                                    padding:
+                                                        const EdgeInsets.all(
+                                                      10,
                                                     ),
                                                     decoration: BoxDecoration(
-                                                      color: Colors.green
-                                                          .withOpacity(0.14),
+                                                      color: context
+                                                          .appColors.surface,
                                                       borderRadius:
                                                           BorderRadius.circular(
-                                                              8),
-                                                    ),
-                                                    child: Text(
-                                                      'Итого по заказу: ${formatOrderAmount(totalSumPreview)} TMT (Бонусы: $appliedBonuses${enteredDebt > 0 ? ' • Долг: ${formatOrderAmount(enteredDebt)}' : ''})',
-                                                      style: TextStyle(
-                                                        fontSize: 12,
-                                                        fontWeight:
-                                                            FontWeight.w900,
-                                                        color: context
-                                                            .appColors.success,
+                                                        10,
                                                       ),
+                                                      border: Border.all(
+                                                        color: context
+                                                            .appColors.border,
+                                                      ),
+                                                    ),
+                                                    child: Column(
+                                                      children: [
+                                                        Row(
+                                                          mainAxisAlignment:
+                                                              MainAxisAlignment
+                                                                  .spaceBetween,
+                                                          children: [
+                                                            Text(
+                                                              'Общая сумма:',
+                                                              style: TextStyle(
+                                                                fontSize: 12.5,
+                                                                color: context
+                                                                    .appColors
+                                                                    .textSecondary,
+                                                              ),
+                                                            ),
+                                                            Text(
+                                                              '${formatOrderAmount(totalSum)} TMT',
+                                                              style: TextStyle(
+                                                                fontSize: 13,
+                                                                fontWeight:
+                                                                    FontWeight
+                                                                        .w700,
+                                                                color: context
+                                                                    .appColors
+                                                                    .textPrimary,
+                                                              ),
+                                                            ),
+                                                          ],
+                                                        ),
+                                                        const SizedBox(
+                                                          height: 4,
+                                                        ),
+                                                        Row(
+                                                          mainAxisAlignment:
+                                                              MainAxisAlignment
+                                                                  .spaceBetween,
+                                                          children: [
+                                                            Text(
+                                                              'Списание бонусами:',
+                                                              style: TextStyle(
+                                                                fontSize: 12.5,
+                                                                fontWeight:
+                                                                    FontWeight
+                                                                        .w600,
+                                                                color: context
+                                                                    .appColors
+                                                                    .warning,
+                                                              ),
+                                                            ),
+                                                            Text(
+                                                              '−$appliedBonuses TMT',
+                                                              style: TextStyle(
+                                                                fontSize: 13,
+                                                                fontWeight:
+                                                                    FontWeight
+                                                                        .w800,
+                                                                color: context
+                                                                    .appColors
+                                                                    .warning,
+                                                              ),
+                                                            ),
+                                                          ],
+                                                        ),
+                                                        const Divider(
+                                                          height: 12,
+                                                        ),
+                                                        Row(
+                                                          mainAxisAlignment:
+                                                              MainAxisAlignment
+                                                                  .spaceBetween,
+                                                          children: [
+                                                            Text(
+                                                              'К оплате деньгами:',
+                                                              style: TextStyle(
+                                                                fontSize: 13,
+                                                                fontWeight:
+                                                                    FontWeight
+                                                                        .w700,
+                                                                color: context
+                                                                    .appColors
+                                                                    .textPrimary,
+                                                              ),
+                                                            ),
+                                                            Text(
+                                                              '${formatOrderAmount(cashDuePreview)} TMT',
+                                                              style: TextStyle(
+                                                                fontSize: 15,
+                                                                fontWeight:
+                                                                    FontWeight
+                                                                        .w900,
+                                                                color: context
+                                                                    .appColors
+                                                                    .success,
+                                                              ),
+                                                            ),
+                                                          ],
+                                                        ),
+                                                        if (enteredDebt >
+                                                            0.009) ...[
+                                                          const SizedBox(
+                                                            height: 4,
+                                                          ),
+                                                          Row(
+                                                            mainAxisAlignment:
+                                                                MainAxisAlignment
+                                                                    .spaceBetween,
+                                                            children: [
+                                                              Text(
+                                                                'Из них в долг:',
+                                                                style:
+                                                                    TextStyle(
+                                                                  fontSize: 12,
+                                                                  color: context
+                                                                      .appColors
+                                                                      .danger,
+                                                                ),
+                                                              ),
+                                                              Text(
+                                                                '${formatOrderAmount(math.min(enteredDebt, cashDuePreview))} TMT',
+                                                                style:
+                                                                    TextStyle(
+                                                                  fontSize: 12,
+                                                                  fontWeight:
+                                                                      FontWeight
+                                                                          .w700,
+                                                                  color: context
+                                                                      .appColors
+                                                                      .danger,
+                                                                ),
+                                                              ),
+                                                            ],
+                                                          ),
+                                                        ],
+                                                      ],
                                                     ),
                                                   ),
                                                 ],
@@ -7036,26 +7498,35 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                                     }
                                   }
 
-                                  final double enteredPaid =
-                                      parseOrderAmount(_paidCtrl.text);
-                                  final double enteredDebt =
-                                      parseOrderAmount(_debtCtrl.text);
-                                  final int maxCrmBonuses =
-                                      _calcCrmMaxAllowedBonuses(
-                                          enteredPaid + enteredDebt);
-                                  final int crmBonusesToApply =
-                                      (_isTimely &&
-                                              !_hasPrepaidBonuses &&
-                                              _useClientBonuses)
-                                          ? _crmBonusesToUse.clamp(
-                                              0, maxCrmBonuses)
-                                          : 0;
+                                  final bool bonusModeActive = _isTimely &&
+                                      _canUseServiceBonuses &&
+                                      _useClientBonuses;
+                                  final double enteredServiceTotal =
+                                      bonusModeActive
+                                          ? parseOrderAmount(
+                                              _serviceTotalCtrl.text,
+                                            )
+                                          : 0.0;
+                                  final int maxCrmBonuses = bonusModeActive
+                                      ? _calcCrmMaxAllowedByTotal(
+                                          enteredServiceTotal,
+                                        )
+                                      : 0;
+                                  final int crmBonusesToApply = bonusModeActive
+                                      ? _crmBonusesToUse.clamp(
+                                          0,
+                                          maxCrmBonuses,
+                                        )
+                                      : 0;
 
                                   await _processAdvancedCompletion(
                                     isTimely: _isTimely,
                                     isDelayed: _isDelayed,
                                     isCanceled: _isCanceled,
                                     jobDetails: _jobDetailsCtrl.text.trim(),
+                                    serviceTotalStr: bonusModeActive
+                                        ? _serviceTotalCtrl.text.trim()
+                                        : null,
                                     paidStr: _paidCtrl.text.trim(),
                                     debtStr: _debtCtrl.text.trim(),
                                     refillsAdded: _isTimely ? _refillsAdded : 0,
